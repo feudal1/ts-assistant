@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import MathText from "./MathText";
+import ScratchPad from "./ScratchPad";
 import {
   fetchDailyQuiz,
   postDailyQuizResult,
@@ -51,6 +52,7 @@ const BTN: React.CSSProperties = {
 export default function DailyQuizPage() {
   const [day, setDay] = useState<DailyQuizDay | null>(null);
   const [phase, setPhase] = useState<Phase>({ kind: "loading" });
+  const [scratch, setScratch] = useState(false); // 做题时翻草稿纸
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const phaseRef = useRef<Phase>(phase);
   phaseRef.current = phase;
@@ -106,6 +108,9 @@ export default function DailyQuizPage() {
     const p = phaseRef.current;
     if (p.kind === "video") setPhase(p.next);
   }, []);
+
+  // 换题/换阶段时收回草稿纸
+  useEffect(() => setScratch(false), [phase]);
 
   // video 段切换：换 src 并播放（开始时已有点击手势，后续 play() 不再被拦）
   useEffect(() => {
@@ -206,34 +211,55 @@ export default function DailyQuizPage() {
           </div>
         ) : phase.kind === "question" && current ? (
           <div style={{ ...OVERLAY, justifyContent: "flex-start", padding: "20px 48px" }}>
-            <div style={{ fontSize: 13, color: "#e3b97e", fontWeight: 600 }}>
-              第 {phase.qi + 1} 题{current.difficulty ? ` · ${current.difficulty}` : ""}
-              {current.origin ? ` · ${current.origin}` : ""}
+            <div style={{ display: "flex", alignItems: "center", gap: 12, alignSelf: "stretch" }}>
+              <div style={{ fontSize: 13, color: "#e3b97e", fontWeight: 600 }}>
+                第 {phase.qi + 1} 题{current.difficulty ? ` · ${current.difficulty}` : ""}
+                {current.origin ? ` · ${current.origin}` : ""}
+              </div>
+              <div style={{ flex: 1 }} />
+              <button
+                type="button"
+                onClick={() => setScratch((v) => !v)}
+                style={{
+                  ...BTN,
+                  padding: "5px 14px",
+                  fontSize: 13,
+                  background: scratch ? "#e3b97e" : "#1e2536",
+                  color: scratch ? "#20180c" : "#f6f1e8",
+                  border: `1px solid ${scratch ? "#e3b97e" : "#3a4258"}`,
+                }}
+              >
+                {scratch ? "返回题面" : "草稿纸"}
+              </button>
             </div>
-            <div
-              style={{
-                flex: 1,
-                display: "flex",
-                flexDirection: "column",
-                alignItems: "center",
-                justifyContent: "center",
-                fontSize: 19,
-                lineHeight: 2,
-                maxWidth: 900,
-                overflowY: "auto",
-              }}
-            >
-              <MathText text={current.stem} />
-              {current.choices?.length ? (
-                <div style={{ marginTop: 10, textAlign: "left", fontSize: 17, lineHeight: 2 }}>
-                  {current.choices.map((c) => (
-                    <div key={c.key}>
-                      {c.key}. <MathText text={c.text} />
-                    </div>
-                  ))}
-                </div>
-              ) : null}
-            </div>
+            {scratch ? (
+              <ScratchPad storageKey={`dqscratch:${day?.date ?? ""}:${phase.qi}`} />
+            ) : (
+              <div
+                style={{
+                  flex: 1,
+                  display: "flex",
+                  flexDirection: "column",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  fontSize: 19,
+                  lineHeight: 2,
+                  maxWidth: 900,
+                  overflowY: "auto",
+                }}
+              >
+                <MathText text={current.stem} />
+                {current.choices?.length ? (
+                  <div style={{ marginTop: 10, textAlign: "left", fontSize: 17, lineHeight: 2 }}>
+                    {current.choices.map((c) => (
+                      <div key={c.key}>
+                        {c.key}. <MathText text={c.text} />
+                      </div>
+                    ))}
+                  </div>
+                ) : null}
+              </div>
+            )}
             <button
               type="button"
               onClick={() => playSeg("reveal", { kind: "answer", qi: phase.qi })}

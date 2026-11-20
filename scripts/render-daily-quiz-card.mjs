@@ -101,10 +101,11 @@ async function main() {
     enableLargerThanScreen: true, // 离屏渲染也要允许超过屏幕尺寸
     webPreferences: { offscreen: true },
   });
-  // 离屏窗口实际尺寸可能被屏幕钳到 <1920，按实际宽度缩放让 1920 排版完整落进视野
+  // 离屏窗口实际尺寸可能被屏幕钳到 <1920（1708x913）：要在 loadURL 之后再 setZoomFactor
+  // （load 前设会被新页面重置 → 1920 排版被右/下裁掉一截，foot 直接出画面）
   const [realW] = win.getContentSize();
-  win.webContents.setZoomFactor(Math.min(1, realW / WIDTH));
   await win.loadURL("data:text/html;charset=utf-8," + encodeURIComponent(pageHtml(spec.cards)));
+  win.webContents.setZoomFactor(Math.min(1, realW / WIDTH));
   // 字体/KaTeX 就绪
   await win.webContents.executeJavaScript("document.fonts ? document.fonts.ready.then(()=>1) : 1");
   await new Promise((r) => setTimeout(r, 500));
