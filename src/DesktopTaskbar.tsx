@@ -18,6 +18,7 @@ import type {
   TaskbarVolume,
 } from "./electronApiTypes";
 import { ROOT_NAV_ITEMS, ROOT_TAB_LABELS, isRootTabOpenAsPopup, type RootTab } from "./rootTabs";
+import { pageIconUrl } from "./pageIcons";
 import {
   SCHEDULE_CATEGORY_COLORS,
   defaultSchedule,
@@ -34,6 +35,19 @@ import {
 import { openRootTabAsPopup } from "./openRootTabAsPopup";
 import { useClickVsDrag } from "./useClickVsDrag";
 import "./desktopTaskbar.css";
+
+/** 本应用自己的浏览器标签页（标题 = <页签名> · 工作项目助手 · <版本>）：
+ *  按钮图标直接用仓库 page-icons 的 100px 原图，比浏览器 Favicons 库只存的 32px 清晰。 */
+const OWN_TAB_LABELS = Object.entries(ROOT_TAB_LABELS) as [RootTab, string][];
+function ownAppTabIcon(title: string): string | null {
+  if (!title.includes("工作项目助手")) return null;
+  for (const [tab, label] of OWN_TAB_LABELS) {
+    if (title === label || title.startsWith(`${label} ·`) || title.startsWith(`${label}-`)) {
+      return pageIconUrl(tab);
+    }
+  }
+  return null;
+}
 
 function isPageMenuWindow(): boolean {
   try {
@@ -1557,7 +1571,9 @@ function TaskbarChrome() {
       </div>
       <div className="desktop-taskbar-windows-wrap">
         <div className="desktop-taskbar-windows" ref={windowsRef} onScroll={updateWindowsScroll}>
-          {visibleWindows.map((item) => (
+          {visibleWindows.map((item) => {
+            const icon = ownAppTabIcon(item.title) ?? item.iconDataUrl;
+            return (
             <button
               key={item.hwnd}
               type="button"
@@ -1574,9 +1590,10 @@ function TaskbarChrome() {
                 windowMenu(item);
               }}
             >
-              {item.iconDataUrl ? <img src={item.iconDataUrl} alt="" /> : <span>{item.title.slice(0, 1)}</span>}
+              {icon ? <img src={icon} alt="" /> : <span>{item.title.slice(0, 1)}</span>}
             </button>
-          ))}
+            );
+          })}
         </div>
         {windowsScroll.left ? (
           <button
