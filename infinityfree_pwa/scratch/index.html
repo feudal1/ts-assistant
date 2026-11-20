@@ -2,8 +2,10 @@
 <!--
   每日两题草稿纸：B站互动视频配套手写草稿页。
   ?v=2026-11-19&q=1 → 每天每题一张独立草稿纸；?q=1/2 页头可互切。
-  笔迹只存访客 localStorage（本机浏览器），服务器不写数据、不需要访问 key。
-  部署：node scripts/deploy-ifree-scratch.mjs <域名>
+  「题目」面板列当天题卡（管线每天 FTP 传 q/<日期>/q1.png q2.png），
+  点一下或拖到纸面 = 悬浮题卡层（可拖可缩放可关，橡皮擦不掉，存图时合进 PNG）。
+  笔迹与题卡摆放只存访客 localStorage，服务器不写数据。
+  部署：node scripts/deploy-ifree-scratch.mjs feudalscratch.infy.click --root
 -->
 <html lang="zh">
 <head>
@@ -34,12 +36,41 @@
       linear-gradient(90deg, rgba(70,90,140,.10) 1px, transparent 1px) 0 0/28px 100%,
       #f8f6ef; }
   #cv { position:absolute; inset:0; width:100%; height:100%; touch-action:none; cursor:crosshair; }
+  /* 题目面板 */
+  #qpanel { position:absolute; top:8px; right:8px; z-index:6; width:210px;
+    background:rgba(20,26,42,.96); border:1px solid #3a4258; border-radius:10px;
+    padding:8px; display:none; box-shadow:0 8px 30px rgba(0,0,0,.4); }
+  #qpanel.open { display:block; }
+  #qpanel .h { color:#e3b97e; font-size:12px; font-weight:600; margin:0 4px 6px; }
+  #qpanel .qi { display:flex; align-items:center; gap:8px; padding:6px;
+    border-radius:8px; cursor:pointer; touch-action:none; }
+  #qpanel .qi:hover { background:#2a334a; }
+  #qpanel .qi img { width:64px; border-radius:6px; background:#f8f6ef; pointer-events:none; }
+  #qpanel .qi .nm { color:#f6f1e8; font-size:13px; }
+  #qpanel .qi .hint { color:#8a93ad; font-size:11px; }
+  #qpanel .qi.placed { outline:1px solid #e3b97e; }
+  #qpanel .qi.miss { opacity:.45; cursor:default; }
+  /* 纸面上的悬浮题卡 */
+  .qcard { position:absolute; z-index:4; border-radius:8px; overflow:hidden;
+    box-shadow:0 4px 18px rgba(0,0,0,.35); background:#fff; touch-action:none; }
+  .qcard img { display:block; width:100%; height:100%; object-fit:contain;
+    -webkit-user-drag:none; user-select:none; pointer-events:none; }
+  .qcard .x { position:absolute; top:4px; right:4px; width:22px; height:22px;
+    border-radius:50%; background:rgba(20,26,42,.75); color:#fff; font-size:13px;
+    line-height:22px; text-align:center; cursor:pointer; }
+  .qcard .grip { position:absolute; right:0; bottom:0; width:24px; height:24px;
+    cursor:nwse-resize; border-bottom-right-radius:8px;
+    background:linear-gradient(135deg, transparent 55%, rgba(20,26,42,.65) 55%); }
+  /* 拖拽中的影子 */
+  #ghost { position:fixed; z-index:9; width:140px; border-radius:8px; opacity:.85;
+    pointer-events:none; display:none; box-shadow:0 8px 24px rgba(0,0,0,.5); }
 </style>
 </head>
 <body>
 <div id="bar">
   <span class="t" id="title">草稿纸</span>
   <span class="qs" id="qs"></span>
+  <button class="btn" id="qbtn" style="display:none">题目</button>
   <span class="sp"></span>
   <button class="btn pen" data-c="#1a1a1a" style="background:#1a1a1a" title="黑笔"></button>
   <button class="btn pen" data-c="#c0392b" style="background:#c0392b" title="红笔"></button>
@@ -50,13 +81,15 @@
   <button class="btn" id="clear">清空</button>
   <button class="btn" id="save">存图</button>
 </div>
-<div id="wrap"><canvas id="cv"></canvas></div>
+<div id="wrap"><canvas id="cv"></canvas><div id="qpanel"></div></div>
+<img id="ghost" alt="">
 <script>
 (function () {
   var P = new URLSearchParams(location.search);
   var v = (P.get("v") || "").replace(/[^\w-]/g, "").slice(0, 32) || "misc";
   var q = (P.get("q") || "").replace(/[^\w-]/g, "").slice(0, 8) || "1";
   var KEY = "scratchpad:" + v + ":" + q;
+  var CARD_KEY = KEY + ":cards";
 
   document.getElementById("title").textContent =
     "草稿纸 · " + (v === "misc" ? "自由" : v) + " · 第 " + q + " 题";
@@ -76,6 +109,7 @@
   var strokes = [];           // {c, w, e, pts:[[fx,fy]..]}  坐标=相对纸面 0..1
   var cur = null;             // 正在画的一笔
   var color = "#1a1a1a", penW = 3, erasing = false;
+  var qcards = [];            // 纸面上的题卡 {src, x, y, w, h, el}  坐标=相对纸面 0..1
 
   function size() {
     var r = wrap.getBoundingClientRect();
@@ -115,6 +149,13 @@
       try { localStorage.setItem(KEY, JSON.stringify(strokes)); } catch (e) {}
     }, 200);
   }
+  function saveCards() {
+    try {
+      localStorage.setItem(CARD_KEY, JSON.stringify(
+        qcards.map(function (c) { return { src: c.src, x: c.x, y: c.y, w: c.w, h: c.h }; })
+      ));
+    } catch (e) {}
+  }
 
   function pos(e) {
     var r = cv.getBoundingClientRect();
@@ -148,6 +189,154 @@
   cv.addEventListener("pointerup", lift);
   cv.addEventListener("pointercancel", lift);
 
+  // ---------- 悬浮题卡 ----------
+  function cardAt(src) {
+    for (var i = 0; i < qcards.length; i++) if (qcards[i].src === src) return qcards[i];
+    return null;
+  }
+  function placeCard(src, x, y) {
+    var r = wrap.getBoundingClientRect();
+    var c = cardAt(src);
+    if (c) {  // 已在纸上：挪到放的位置
+      c.x = Math.max(0, Math.min(1 - c.w, x));
+      c.y = Math.max(0, Math.min(1 - c.h, y));
+      c.el.style.left = c.x * 100 + "%";
+      c.el.style.top = c.y * 100 + "%";
+      saveCards(); return;
+    }
+    var el = document.createElement("div");
+    el.className = "qcard";
+    var im = document.createElement("img");
+    im.src = src; im.draggable = false;
+    var xb = document.createElement("div");
+    xb.className = "x"; xb.textContent = "×";
+    var grip = document.createElement("div");
+    grip.className = "grip";
+    el.appendChild(im); el.appendChild(xb); el.appendChild(grip);
+    wrap.appendChild(el);
+
+    c = { src: src, x: x, y: y, w: 0.5, h: 0.3, el: el };
+    function applySize() {
+      var ratio = im.naturalHeight && im.naturalWidth ? im.naturalHeight / im.naturalWidth : 0.6;
+      c.h = c.w * ratio * (r.width / r.height);
+      el.style.width = c.w * 100 + "%";
+      el.style.height = c.h * 100 + "%";
+    }
+    if (im.complete) applySize(); else im.onload = applySize;
+    el.style.left = c.x * 100 + "%";
+    el.style.top = c.y * 100 + "%";
+    qcards.push(c);
+    refreshPanel();
+
+    xb.addEventListener("pointerdown", function (e) { e.stopPropagation(); });
+    xb.addEventListener("click", function () {
+      el.remove();
+      qcards.splice(qcards.indexOf(c), 1);
+      saveCards(); refreshPanel();
+    });
+
+    var drag = null;   // {ox, oy} 相对卡片左上角的抓取偏移（纸面分数）
+    el.addEventListener("pointerdown", function (e) {
+      if (e.target === grip || e.target === xb) return;
+      var rr = wrap.getBoundingClientRect();
+      drag = { ox: (e.clientX - rr.left) / rr.width - c.x,
+               oy: (e.clientY - rr.top) / rr.height - c.y };
+      el.setPointerCapture(e.pointerId);
+      e.preventDefault();
+    });
+    el.addEventListener("pointermove", function (e) {
+      if (!drag) return;
+      var rr = wrap.getBoundingClientRect();
+      c.x = Math.max(-0.05, Math.min(1 - c.w * 0.3, (e.clientX - rr.left) / rr.width - drag.ox));
+      c.y = Math.max(0, Math.min(1 - c.h * 0.3, (e.clientY - rr.top) / rr.height - drag.oy));
+      el.style.left = c.x * 100 + "%";
+      el.style.top = c.y * 100 + "%";
+      e.preventDefault();
+    });
+    el.addEventListener("pointerup", function () { if (drag) { drag = null; saveCards(); } });
+    el.addEventListener("pointercancel", function () { drag = null; });
+
+    grip.addEventListener("pointerdown", function (e) {
+      var rr = wrap.getBoundingClientRect();
+      var startX = e.clientX, startW = c.w;
+      grip.setPointerCapture(e.pointerId);
+      var mv = function (ev) {
+        c.w = Math.max(0.15, Math.min(0.95, startW + (ev.clientX - startX) / rr.width));
+        applySize(); saveCards();
+        ev.preventDefault();
+      };
+      var up = function () {
+        grip.removeEventListener("pointermove", mv);
+        grip.removeEventListener("pointerup", up);
+      };
+      grip.addEventListener("pointermove", mv);
+      grip.addEventListener("pointerup", up);
+      e.preventDefault(); e.stopPropagation();
+    });
+    saveCards();
+  }
+
+  // ---------- 题目面板 ----------
+  var panel = document.getElementById("qpanel");
+  var qbtn = document.getElementById("qbtn");
+  var ghost = document.getElementById("ghost");
+  var QSRC = function (n) { return "q/" + v + "/q" + n + ".png"; };
+
+  function refreshPanel() {
+    panel.querySelectorAll(".qi").forEach(function (qi) {
+      qi.classList.toggle("placed", !!cardAt(qi.dataset.src));
+    });
+  }
+
+  if (v !== "misc") {
+    qbtn.style.display = "";
+    qbtn.onclick = function () {
+      panel.classList.toggle("open");
+      qbtn.classList.toggle("on", panel.classList.contains("open"));
+    };
+    [1, 2].forEach(function (n) {
+      var src = QSRC(n);
+      var qi = document.createElement("div");
+      qi.className = "qi"; qi.dataset.src = src;
+      qi.innerHTML = '<img src="' + src + '" onerror="this.parentNode.classList.add(\'miss\');this.remove()">' +
+        '<div><div class="nm">第 ' + n + ' 题</div><div class="hint">拖到纸上 / 点一下放上</div></div>';
+      panel.appendChild(qi);
+
+      // 点击 = 放到纸面（已放则挪到中间偏下）
+      var downAt = 0;
+      qi.addEventListener("pointerdown", function (e) {
+        downAt = Date.now();
+        ghost.src = src;
+        ghost.style.display = "block";
+        ghost.style.left = (e.clientX - 70) + "px";
+        ghost.style.top = (e.clientY - 40) + "px";
+        var mv = function (ev) {
+          ghost.style.left = (ev.clientX - 70) + "px";
+          ghost.style.top = (ev.clientY - 40) + "px";
+        };
+        var up = function (ev) {
+          document.removeEventListener("pointermove", mv);
+          document.removeEventListener("pointerup", up);
+          ghost.style.display = "none";
+          if (qi.classList.contains("miss")) return;
+          var rr = wrap.getBoundingClientRect();
+          var inWrap = ev.clientX >= rr.left && ev.clientX <= rr.right &&
+                       ev.clientY >= rr.top && ev.clientY <= rr.bottom;
+          if (inWrap) {
+            placeCard(src,
+              Math.max(0, Math.min(0.5, (ev.clientX - rr.left) / rr.width - 0.25)),
+              Math.max(0, Math.min(0.7, (ev.clientY - rr.top) / rr.height - 0.15)));
+          } else if (Date.now() - downAt < 300) {
+            placeCard(src, 0.25, 0.55);   // 纯点击：放默认位
+          }
+        };
+        document.addEventListener("pointermove", mv);
+        document.addEventListener("pointerup", up);
+        e.preventDefault();
+      });
+    });
+  }
+
   // 工具
   var pens = document.querySelectorAll(".pen");
   function pick(c) {
@@ -179,14 +368,35 @@
     for (var x = 0; x < o.width; x += 28 * DPR) { c2.beginPath(); c2.moveTo(x, 0); c2.lineTo(x, o.height); c2.stroke(); }
     for (var y = 0; y < o.height; y += 28 * DPR) { c2.beginPath(); c2.moveTo(0, y); c2.lineTo(o.width, y); c2.stroke(); }
     c2.drawImage(cv, 0, 0);
-    var a = document.createElement("a");
-    a.download = "scratch-" + v + "-q" + q + ".png";
-    a.href = o.toDataURL("image/png");
-    a.click();
+    var pending = qcards.length;
+    function fin() {
+      var a = document.createElement("a");
+      a.download = "scratch-" + v + "-q" + q + ".png";
+      a.href = o.toDataURL("image/png");
+      a.click();
+    }
+    if (!pending) return fin();
+    qcards.forEach(function (c) {
+      var im = new Image();
+      im.onload = im.onerror = function () {
+        if (im.naturalWidth) c2.drawImage(im, c.x * o.width, c.y * o.height, c.w * o.width, c.h * o.height);
+        if (--pending === 0) fin();
+      };
+      im.src = c.src;
+    });
   };
 
   pick("#1a1a1a");
   try { strokes = JSON.parse(localStorage.getItem(KEY) || "[]") || []; } catch (e) {}
+  try {
+    (JSON.parse(localStorage.getItem(CARD_KEY) || "[]") || []).forEach(function (c) {
+      placeCard(c.src, c.x, c.y);
+      var last = qcards[qcards.length - 1];
+      last.w = c.w; last.h = c.h;
+      last.el.style.width = c.w * 100 + "%";
+      last.el.style.height = c.h * 100 + "%";
+    });
+  } catch (e) {}
   window.addEventListener("resize", size);
   window.addEventListener("orientationchange", function () { setTimeout(size, 300); });
   size();
