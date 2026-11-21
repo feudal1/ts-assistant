@@ -248,6 +248,42 @@
         "similarity": 0.647887323943662,
         "deduped": false
       }
+    },
+    {
+      "id": "kq_mwqhwavf_iur4",
+      "date": "2026-11-21",
+      "generatedAt": "2026-11-21T14:20:25.995Z",
+      "seq": 6,
+      "subject": "math",
+      "difficulty": "easy",
+      "model": "bigmodel个人:glm-5.3",
+      "stem": "设随机变量 \\(X\\) 服从参数为 \\(2\\) 的泊松分布，则 \\(E\\left(X^{2}\\right)=\\)（  ）",
+      "choices": [
+        {
+          "key": "A",
+          "text": "\\(4\\)"
+        },
+        {
+          "key": "B",
+          "text": "\\(5\\)"
+        },
+        {
+          "key": "C",
+          "text": "\\(6\\)"
+        },
+        {
+          "key": "D",
+          "text": "\\(8\\)"
+        }
+      ],
+      "answer": "C",
+      "analysis": "泊松分布的期望与方差都等于其参数，即 \\(E(X)=2\\)，\\(D(X)=2\\)。由方差公式 \\(D(X)=E\\left(X^{2}\\right)-[E(X)]^{2}\\) 得 \\(E\\left(X^{2}\\right)=D(X)+[E(X)]^{2}=2+4=6\\)，故选 C。",
+      "copyText": "设随机变量 \\(X\\) 服从参数为 \\(2\\) 的泊松分布，则 \\(E\\left(X^{2}\\right)=\\)（  ）\nA. \\(4\\)\nB. \\(5\\)\nC. \\(6\\)\nD. \\(8\\)",
+      "dup": {
+        "attempts": 1,
+        "similarity": 0.2807017543859649,
+        "deduped": false
+      }
     }
   ]
 }
