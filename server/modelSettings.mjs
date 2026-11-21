@@ -74,8 +74,11 @@ export function providerLabelForBaseUrl(rawUrl) {
   return host || "云端";
 }
 
-/** 出题默认链的供应商（rab 网关优先，取法同 kaoyanQuiz 的 loadRabbit） */
+/** 出题默认链的供应商（rab 网关优先，取法同 kaoyanQuiz 的 loadRabbit；
+ * env 直连（KAOYAN_CHAT_URL/BASE_URL + KEY）优先展示直连端点的供应商） */
 export function chainProviderLabel() {
+  const envUrl = process.env.KAOYAN_CHAT_URL || process.env.KAOYAN_BASE_URL || "";
+  if (envUrl && process.env.KAOYAN_API_KEY) return providerLabelForBaseUrl(envUrl);
   for (const r of loadProviderRules()) {
     const name = String(r?.providerName || "");
     const b = String(r?.config?.api?.baseUrl || "");
