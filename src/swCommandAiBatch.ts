@@ -13,8 +13,9 @@ function getChatProxyBase(): string {
   return "http://127.0.0.1:8789";
 }
 
-/** 拉取 SolidWorks 工具栏 POST 入队的名称并清空队列（与 C# SwToolbarEnqueueClient 对应） */
-async function pullToolbarQueueFromProxy(): Promise<string[]> {
+/** 拉取 SolidWorks 工具栏 POST 入队的名称并清空队列（与 C# SwToolbarEnqueueClient 对应）。
+ *  返回 null = 桥不通；[] = 通了但队列空 */
+async function pullToolbarQueueFromProxy(): Promise<string[] | null> {
   const api = getElectronApi();
   if (api?.swToolbarDrain) {
     try {
@@ -25,18 +26,17 @@ async function pullToolbarQueueFromProxy(): Promise<string[]> {
     }
   }
   const base = getChatProxyBase();
-  if (!base) return [];
+  if (!base) return null;
   try {
     const r = await fetch(`${base}/api/sw-command-drain`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
     });
-    if (!r.ok) return [];
+    if (!r.ok) return null;
     const j = (await r.json()) as { names?: unknown };
     return Array.isArray(j.names) ? j.names.map((x) => String(x)) : [];
-  } catch (e) {
-    console.warn("[sw-command-drain] fetch 失败（请确认 SolidWorks 插件已加载且 HTTP 桥已监听）", e);
-    return [];
+  } catch {
+    return null;
   }
 }
 
@@ -78,35 +78,53 @@ export function ensureSwCommandAiBatchSchedulerStarted(): void {
   if (schedulerStarted) return;
   schedulerStarted = true;
 
+  /** 连不上 8789 的失败计数：退避探活用（SW 插件没起时 4s 硬刷只会把控制台刷红） */
+  let failStreak = 0;
+  let pollTimer: number | null = null;
+
   const tick = async () => {
     try {
       const names = await pullToolbarQueueFromProxy();
-      for (const n of names) {
-        const baseName = n.split("|")[0].trim().toLowerCase();
-        if (!FRONTEND_SIDE_EFFECT_COMMANDS.has(baseName)) {
-          continue;
+      if (names === null) {
+        failStreak += 1;
+        if (failStreak === 1) {
+          console.warn("[sw-command-drain] HTTP 桥不通（SolidWorks 插件没起？），降为低频探活");
         }
-        window.dispatchEvent(
-          new CustomEvent(SW_TOOLBAR_REFRESH_MODEL, { detail: n }),
-        );
+      } else {
+        if (failStreak > 0) console.warn("[sw-command-drain] 桥恢复，回到正常轮询");
+        failStreak = 0;
+        for (const n of names) {
+          const baseName = n.split("|")[0].trim().toLowerCase();
+          if (!FRONTEND_SIDE_EFFECT_COMMANDS.has(baseName)) {
+            continue;
+          }
+          window.dispatchEvent(
+            new CustomEvent(SW_TOOLBAR_REFRESH_MODEL, { detail: n }),
+          );
+        }
       }
     } catch (e) {
       console.error("[swToolbarChatPoller] tick failed", e);
+      failStreak += 1;
     }
+    // 桥在 4s 一轮；桥不通按 8s→16s→32s→60s 退避探活，通了自己回来
+    const delay = failStreak
+      ? Math.min(60_000, 4000 * 2 ** Math.min(failStreak, 4))
+      : 4000;
+    pollTimer = window.setTimeout(() => void tick(), delay);
+    takeoverWindowInterval(pollTimer);
   };
 
-  const intervalId = window.setInterval(() => void tick(), 4000);
-  const idNum = intervalId as unknown as number;
-  takeoverWindowInterval(idNum);
   void tick();
 
   const hot =
     typeof import.meta !== "undefined" ? (import.meta as ImportMeta).hot : undefined;
   if (hot) {
     hot.dispose(() => {
-      window.clearInterval(intervalId);
       const w = window as unknown as Record<string, number | undefined>;
-      if (w[WINDOW_INTERVAL_KEY] === idNum) {
+      const handle = w[WINDOW_INTERVAL_KEY] ?? pollTimer ?? undefined;
+      if (handle != null) window.clearTimeout(handle);
+      if (w[WINDOW_INTERVAL_KEY] === pollTimer) {
         w[WINDOW_INTERVAL_KEY] = undefined;
       }
       schedulerStarted = false;

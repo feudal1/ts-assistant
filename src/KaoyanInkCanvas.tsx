@@ -289,6 +289,9 @@ export default function KaoyanInkCanvas({
   // pointerrawupdate 收到过就让它独占收点：move 是帧对齐的（最多慢一帧），
   // rawupdate 按板子上报节奏来更跟手；不支持的浏览器自然回落 pointermove
   const sawRaw = useRef(false);
+  // pointermove 走原生监听：React 合成事件派发（fiber 遍历+合成对象）在笔
+  // 一两百 Hz 的上报率下持续白吃主线程；ref 每轮渲染换最新闭包，订阅只做一次
+  const moveRef = useRef<(e: PointerEvent) => void>(() => {});
 
   /** 把一条原生 pointer 事件（含 coalesced 合并点）追加进正在写的笔画 */
   const appendLive = useCallback((native: PointerEvent) => {
@@ -322,8 +325,13 @@ export default function KaoyanInkCanvas({
       sawRaw.current = true;
       appendLive(e);
     };
+    const onMove = (e: PointerEvent) => moveRef.current(e);
     svg.addEventListener("pointerrawupdate", onRaw as EventListener);
-    return () => svg.removeEventListener("pointerrawupdate", onRaw as EventListener);
+    svg.addEventListener("pointermove", onMove);
+    return () => {
+      svg.removeEventListener("pointerrawupdate", onRaw as EventListener);
+      svg.removeEventListener("pointermove", onMove);
+    };
   }, [appendLive]);
   const [band, setBand] = useState<{ x1: number; y1: number; x2: number; y2: number } | null>(null);
   const [selIds, setSelIds] = useState<string[]>([]);
@@ -519,12 +527,12 @@ export default function KaoyanInkCanvas({
     }
   }
 
-  function onPointerMove(e: ReactPointerEvent<SVGSVGElement>) {
-    const [x, y] = pos(e);
+  function onPointerMoveNative(e: PointerEvent) {
+    const [x, y] = posAt(e.clientX, e.clientY);
     if (liveRef.current) {
       // rawupdate 通道在跑就让它独占收点（帧对齐的 move 最多慢一帧）；
       // 不支持 rawupdate 的环境这里继续兜底，getCoalescedEvents 的合并点全收
-      if (!sawRaw.current) appendLive(e.nativeEvent);
+      if (!sawRaw.current) appendLive(e);
       return;
     }
     if (scaleRef.current && selBox) {
@@ -552,6 +560,7 @@ export default function KaoyanInkCanvas({
       setDragOffset({ dx: dragRef.current.dx, dy: dragRef.current.dy });
     }
   }
+  moveRef.current = onPointerMoveNative;
 
   function onPointerUp(e: ReactPointerEvent<SVGSVGElement>) {
     if (scaleRef.current) {
@@ -798,7 +807,6 @@ export default function KaoyanInkCanvas({
             cursor: tool === "pen" ? "crosshair" : tool === "eraser" ? "cell" : "default",
           }}
           onPointerDown={onPointerDown}
-          onPointerMove={onPointerMove}
           onPointerUp={onPointerUp}
           onPointerCancel={onPointerUp}
         >
