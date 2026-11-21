@@ -212,6 +212,42 @@
         "similarity": 0.2,
         "deduped": false
       }
+    },
+    {
+      "id": "kq_mwqhkeo2_ez5d",
+      "date": "2026-11-21",
+      "generatedAt": "2026-11-21T14:11:11.042Z",
+      "seq": 5,
+      "subject": "math",
+      "difficulty": "easy",
+      "model": "bigmodel个人:glm-5.3",
+      "stem": "设矩阵 \\(A=\\begin{pmatrix}3 & -1\\\\ -1 & 3\\end{pmatrix}\\)，则 \\(A\\) 的全部特征值为（  ）",
+      "choices": [
+        {
+          "key": "A",
+          "text": "1 与 5"
+        },
+        {
+          "key": "B",
+          "text": "2 与 4"
+        },
+        {
+          "key": "C",
+          "text": "-2 与 4"
+        },
+        {
+          "key": "D",
+          "text": "3 与 3"
+        }
+      ],
+      "answer": "B",
+      "analysis": "由特征方程 \\(|A-\\lambda E|=\\begin{vmatrix}3-\\lambda & -1\\\\ -1 & 3-\\lambda\\end{vmatrix}=(3-\\lambda)^2-1=\\lambda^2-6\\lambda+8=(\\lambda-2)(\\lambda-4)=0\\)，得特征值为 \\(\\lambda_1=2,\\ \\lambda_2=4\\)，故选 B。",
+      "copyText": "设矩阵 \\(A=\\begin{pmatrix}3 & -1\\\\ -1 & 3\\end{pmatrix}\\)，则 \\(A\\) 的全部特征值为（  ）\nA. 1 与 5\nB. 2 与 4\nC. -2 与 4\nD. 3 与 3",
+      "dup": {
+        "attempts": 1,
+        "similarity": 0.647887323943662,
+        "deduped": false
+      }
     }
   ]
 }
