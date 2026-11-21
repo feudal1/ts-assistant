@@ -13,8 +13,9 @@ import { directCheckKaoyanWork, hasDirectConfig } from "./kaoyanDirectGenerate";
 
 export type DraftBlock = { id: string; text: string };
 
-/** 停笔/停输多久后才落盘；关闭草稿纸或离开页面前会把等待中的内容立即补存 */
-const SAVE_DEBOUNCE_MS = 3000;
+/** 停笔/停输多久后才发服务器落盘；内容一变就先写 localStorage 兜底，
+ *  关闭草稿纸或离开页面前会把等待中的内容立即补存 */
+const SAVE_DEBOUNCE_MS = 15000;
 /** 题目图片渲染字体的内嵌 CSS 只算一次（KaTeX 字体抓取较慢） */
 let cachedFontCss: string | null = null;
 
@@ -568,13 +569,23 @@ export default function KaoyanScratchPaper({
   const scheduleSave = useCallback(
     (nextBlocks: DraftBlock[], nextDoc: InkDoc) => {
       pendingSave.current = { blocks: nextBlocks, doc: nextDoc };
+      // 本机留底立即写（同步、便宜，崩了/误关也不丢）；发服务器的 PUT 才走防抖，
+      // 不然写一笔隔几秒就 PUT 一次
+      try {
+        window.localStorage.setItem(
+          localKey(questionId),
+          JSON.stringify({ blocks: nextBlocks, strokes: nextDoc.strokes, images: nextDoc.images }),
+        );
+      } catch {
+        // 写不进去还有防抖里的 persistNow 兜底
+      }
       if (saveTimer.current != null) window.clearTimeout(saveTimer.current);
       setSaveState("saving");
       saveTimer.current = window.setTimeout(() => {
         void persistNow(nextBlocks, nextDoc);
       }, SAVE_DEBOUNCE_MS);
     },
-    [persistNow],
+    [persistNow, questionId],
   );
 
   // 防抖拉长了，关草稿纸前把等待中的内容立即存掉，别丢最后一笔
