@@ -344,7 +344,9 @@ export default function KaoyanScratchPaper({
   const [videoBusy, setVideoBusy] = useState(false);
   const [videoMsg, setVideoMsg] = useState("");
   const saveTimer = useRef<number | null>(null);
-  const lastSaved = useRef<string>("");
+  /** 上次成功落盘（服务器）的三段引用；三段全没变 = 没脏，跳过 stringify 和 PUT。
+   *  之前用整包字符串比较，每次补存都把几 MB 题图 dataURL stringify 一遍，切题时卡一下 */
+  const lastSavedRefs = useRef<{ blocks: DraftBlock[]; strokes: InkStroke[]; images: InkImage[] } | null>(null);
   /** 防抖等待中的最新内容；已存过的补存是 no-op，所以不用清掉 */
   const pendingSave = useRef<{ blocks: DraftBlock[]; doc: InkDoc } | null>(null);
   const renderRef = useRef<HTMLDivElement>(null);
@@ -483,12 +485,21 @@ export default function KaoyanScratchPaper({
       }
       setBlocks(initBlocks);
       setInkDoc({ strokes: initStrokes, images: initImages });
-      lastSaved.current = JSON.stringify({
+      lastSavedRefs.current = {
         blocks: initBlocks,
         strokes: initStrokes,
         images: initImages,
-      });
+      };
+      localImagesSaved.current = initImages;
       setSaveState("saved");
+      // localStorage img 键里可能是上次会话的旧题图，延迟两秒同步一次，别占挂载热路径
+      window.setTimeout(() => {
+        try {
+          window.localStorage.setItem(localImgKey(questionId), JSON.stringify(initImages));
+        } catch {
+          // 同步失败就算了，下次改动还会写
+        }
+      }, 2000);
     })();
     return () => {
       alive = false;
@@ -548,15 +559,16 @@ export default function KaoyanScratchPaper({
   /** 已写进 img 键的 images 引用：引用没变说明贴图没动过，不重复 stringify */
   const localImagesSaved = useRef<InkImage[] | null>(null);
   /** 本机留底拆两份写：笔迹/文本每笔写（量小）；images 单独存 img 键，引用没变就跳过。
-   *  整包 stringify 会把几 MB 的题图 dataURL 每笔都过一遍，主线程同步写——写一笔卡一下的元凶 */
+   *  withImages=false 时不动 img 键——贴图 dataURL 几 MB， stringify+同步写放防抖/卸载
+   *  这些冷路径里做，不占每笔的热路径 */
   const stashLocal = useCallback(
-    (nextBlocks: DraftBlock[], nextDoc: InkDoc) => {
+    (nextBlocks: DraftBlock[], nextDoc: InkDoc, withImages = false) => {
       try {
         window.localStorage.setItem(
           localKey(questionId),
           JSON.stringify({ blocks: nextBlocks, strokes: nextDoc.strokes }),
         );
-        if (localImagesSaved.current !== nextDoc.images) {
+        if (withImages && localImagesSaved.current !== nextDoc.images) {
           window.localStorage.setItem(localImgKey(questionId), JSON.stringify(nextDoc.images));
           localImagesSaved.current = nextDoc.images;
         }
@@ -569,17 +581,18 @@ export default function KaoyanScratchPaper({
 
   const persistNow = useCallback(
     async (nextBlocks: DraftBlock[], nextDoc: InkDoc) => {
-      const payload = JSON.stringify({
-        blocks: nextBlocks,
-        strokes: nextDoc.strokes,
-        images: nextDoc.images,
-      });
-      if (payload === lastSaved.current) {
+      const prev = lastSavedRefs.current;
+      if (
+        prev &&
+        prev.blocks === nextBlocks &&
+        prev.strokes === nextDoc.strokes &&
+        prev.images === nextDoc.images
+      ) {
         setSaveState("saved");
         return;
       }
       try {
-        stashLocal(nextBlocks, nextDoc);
+        stashLocal(nextBlocks, nextDoc, true);
         const res = await fetchChatApi("/api/kaoyan/draft", {
           method: "PUT",
           headers: { "Content-Type": "application/json" },
@@ -594,7 +607,11 @@ export default function KaoyanScratchPaper({
         });
         const data = (await res.json()) as { ok?: boolean; message?: string };
         if (!res.ok || !data.ok) throw new Error(data.message || "保存失败");
-        lastSaved.current = payload;
+        lastSavedRefs.current = {
+          blocks: nextBlocks,
+          strokes: nextDoc.strokes,
+          images: nextDoc.images,
+        };
         setSaveState("saved");
       } catch {
         // App 里同步不上不算失败：localStorage 已留底，标「已存本机」而不是吓人的报错
@@ -633,7 +650,7 @@ export default function KaoyanScratchPaper({
     const onBeforeUnload = () => {
       const p = pendingSave.current;
       if (!p) return;
-      stashLocal(p.blocks, p.doc);
+      stashLocal(p.blocks, p.doc, true);
     };
     window.addEventListener("beforeunload", onBeforeUnload);
     return () => window.removeEventListener("beforeunload", onBeforeUnload);
