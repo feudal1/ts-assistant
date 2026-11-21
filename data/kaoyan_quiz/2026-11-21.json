@@ -140,6 +140,42 @@
         "similarity": 0.24489795918367346,
         "deduped": false
       }
+    },
+    {
+      "id": "kq_mwq9ajeg_46xx",
+      "date": "2026-11-21",
+      "generatedAt": "2026-11-21T10:19:33.688Z",
+      "seq": 3,
+      "subject": "math",
+      "difficulty": "easy",
+      "model": "bigmodel个人:glm-5.3",
+      "stem": "设函数 \\(y=x\\ln x\\)，则 \\(y'\\left(1\\right)=\\)（  ）",
+      "choices": [
+        {
+          "key": "A",
+          "text": "\\(0\\)"
+        },
+        {
+          "key": "B",
+          "text": "\\(1\\)"
+        },
+        {
+          "key": "C",
+          "text": "\\(e\\)"
+        },
+        {
+          "key": "D",
+          "text": "\\(\\dfrac{1}{e}\\)"
+        }
+      ],
+      "answer": "B",
+      "analysis": "由乘积求导法则，\\(y'=\\ln x+x\\cdot\\dfrac{1}{x}=\\ln x+1\\)。代入 \\(x=1\\)，得 \\(y'(1)=\\ln 1+1=1\\)，故选 B。",
+      "copyText": "设函数 \\(y=x\\ln x\\)，则 \\(y'\\left(1\\right)=\\)（  ）\nA. \\(0\\)\nB. \\(1\\)\nC. \\(e\\)\nD. \\(\\dfrac{1}{e}\\)",
+      "dup": {
+        "attempts": 1,
+        "similarity": 0.3333333333333333,
+        "deduped": false
+      }
     }
   ]
 }
