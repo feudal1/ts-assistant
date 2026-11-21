@@ -1,4 +1,5 @@
 import {
+  memo,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -35,6 +36,31 @@ function pathD(pts: number[][]): string {
   if (!pts.length) return "";
   return pts.map((p, i) => `${i ? "L" : "M"}${p[0]} ${p[1]}`).join(" ");
 }
+
+/** 单个笔画：memo 按引用比较 stroke 对象，每笔提交时没动过的笔画不重算 d 字符串。
+ *  纸面笔画越多，省得越多（不然写一笔整页 d 全量重拼） */
+const StrokePath = memo(function StrokePath({
+  s,
+  sel,
+  xform,
+}: {
+  s: InkStroke;
+  sel: boolean;
+  xform?: string;
+}) {
+  return (
+    <path
+      d={pathD(s.pts)}
+      stroke={sel ? "#3a5a9a" : INK_COLOR}
+      strokeWidth={s.w}
+      fill="none"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      transform={xform}
+      opacity={sel ? 0.9 : 1}
+    />
+  );
+});
 
 type Box = { x: number; y: number; w: number; h: number };
 
@@ -699,19 +725,7 @@ export default function KaoyanInkCanvas({
           })}
           {strokes.map((s) => {
             const sel = selIds.includes(s.id);
-            return (
-              <path
-                key={s.id}
-                d={pathD(s.pts)}
-                stroke={sel ? "#3a5a9a" : INK_COLOR}
-                strokeWidth={s.w}
-                fill="none"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                transform={sel ? xform : undefined}
-                opacity={sel ? 0.9 : 1}
-              />
-            );
+            return <StrokePath key={s.id} s={s} sel={sel} xform={sel ? xform : undefined} />;
           })}
           {/* 画中的这一笔：d/stroke-width 由 pointermove 直接写 DOM，不走 React，抬笔时清空 */}
           <path

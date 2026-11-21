@@ -23,6 +23,11 @@ function localKey(id: string): string {
   return `kaoyan-draft-${id}`;
 }
 
+/** 贴图（题图等，dataURL 几 MB）单独存这个键，不跟着每笔笔迹重写 */
+function localImgKey(id: string): string {
+  return `kaoyan-draft-img-${id}`;
+}
+
 /** AI 批改结果的 localStorage 留底键（服务器 reviews/ 目录的兜底） */
 function reviewLocalKey(id: string): string {
   return `kaoyan-review-${id}`;
@@ -435,8 +440,19 @@ export default function KaoyanScratchPaper({
           const parsed = raw
             ? (JSON.parse(raw) as { blocks?: DraftBlock[]; strokes?: InkStroke[]; images?: unknown[]; qImage?: unknown })
             : null;
-          if (parsed && (parsed.blocks?.length || parsed.strokes?.length || parsed.images?.length || parsed.qImage)) {
-            loaded = parsed;
+          // 贴图单独存 img 键（每笔不重复写）；旧版整包里的 images/qImage 兜底
+          let imgs: unknown[] | null = null;
+          const iraw = window.localStorage.getItem(localImgKey(questionId));
+          if (iraw) {
+            const iparsed: unknown = JSON.parse(iraw);
+            if (Array.isArray(iparsed)) imgs = iparsed;
+          }
+          const images = imgs ?? parsed?.images ?? null;
+          if (
+            parsed &&
+            (parsed.blocks?.length || parsed.strokes?.length || images?.length || parsed.qImage)
+          ) {
+            loaded = { ...parsed, images: images ?? undefined };
           }
         } catch {
           // 本地也没有就开新纸
@@ -529,6 +545,28 @@ export default function KaoyanScratchPaper({
     return () => window.removeEventListener("keydown", onKey);
   }, [onClose]);
 
+  /** 已写进 img 键的 images 引用：引用没变说明贴图没动过，不重复 stringify */
+  const localImagesSaved = useRef<InkImage[] | null>(null);
+  /** 本机留底拆两份写：笔迹/文本每笔写（量小）；images 单独存 img 键，引用没变就跳过。
+   *  整包 stringify 会把几 MB 的题图 dataURL 每笔都过一遍，主线程同步写——写一笔卡一下的元凶 */
+  const stashLocal = useCallback(
+    (nextBlocks: DraftBlock[], nextDoc: InkDoc) => {
+      try {
+        window.localStorage.setItem(
+          localKey(questionId),
+          JSON.stringify({ blocks: nextBlocks, strokes: nextDoc.strokes }),
+        );
+        if (localImagesSaved.current !== nextDoc.images) {
+          window.localStorage.setItem(localImgKey(questionId), JSON.stringify(nextDoc.images));
+          localImagesSaved.current = nextDoc.images;
+        }
+      } catch {
+        // 写不进去还有防抖里的 persistNow 兜底
+      }
+    },
+    [questionId],
+  );
+
   const persistNow = useCallback(
     async (nextBlocks: DraftBlock[], nextDoc: InkDoc) => {
       const payload = JSON.stringify({
@@ -541,7 +579,7 @@ export default function KaoyanScratchPaper({
         return;
       }
       try {
-        window.localStorage.setItem(localKey(questionId), payload);
+        stashLocal(nextBlocks, nextDoc);
         const res = await fetchChatApi("/api/kaoyan/draft", {
           method: "PUT",
           headers: { "Content-Type": "application/json" },
@@ -563,29 +601,21 @@ export default function KaoyanScratchPaper({
         setSaveState(isCapacitorNative() ? "local" : "error");
       }
     },
-    [questionId, subject],
+    [questionId, subject, stashLocal],
   );
 
   const scheduleSave = useCallback(
     (nextBlocks: DraftBlock[], nextDoc: InkDoc) => {
       pendingSave.current = { blocks: nextBlocks, doc: nextDoc };
-      // 本机留底立即写（同步、便宜，崩了/误关也不丢）；发服务器的 PUT 才走防抖，
-      // 不然写一笔隔几秒就 PUT 一次
-      try {
-        window.localStorage.setItem(
-          localKey(questionId),
-          JSON.stringify({ blocks: nextBlocks, strokes: nextDoc.strokes, images: nextDoc.images }),
-        );
-      } catch {
-        // 写不进去还有防抖里的 persistNow 兜底
-      }
+      // 本机留底立即写（崩了/误关也不丢）；发服务器的 PUT 才走防抖
+      stashLocal(nextBlocks, nextDoc);
       if (saveTimer.current != null) window.clearTimeout(saveTimer.current);
       setSaveState("saving");
       saveTimer.current = window.setTimeout(() => {
         void persistNow(nextBlocks, nextDoc);
       }, SAVE_DEBOUNCE_MS);
     },
-    [persistNow, questionId],
+    [persistNow, stashLocal],
   );
 
   // 防抖拉长了，关草稿纸前把等待中的内容立即存掉，别丢最后一笔
@@ -603,18 +633,11 @@ export default function KaoyanScratchPaper({
     const onBeforeUnload = () => {
       const p = pendingSave.current;
       if (!p) return;
-      try {
-        window.localStorage.setItem(
-          localKey(questionId),
-          JSON.stringify({ blocks: p.blocks, strokes: p.doc.strokes, images: p.doc.images }),
-        );
-      } catch {
-        // 写不进去就算了
-      }
+      stashLocal(p.blocks, p.doc);
     };
     window.addEventListener("beforeunload", onBeforeUnload);
     return () => window.removeEventListener("beforeunload", onBeforeUnload);
-  }, [questionId]);
+  }, [stashLocal]);
 
   function flashPaste(text: string) {
     setPasteHint(text);
