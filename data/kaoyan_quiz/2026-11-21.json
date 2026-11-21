@@ -68,6 +68,42 @@
       "difficulty": "中等",
       "model": "",
       "req": ""
+    },
+    {
+      "id": "kq_mwq8niod_3oab",
+      "date": "2026-11-21",
+      "generatedAt": "2026-11-21T10:01:39.661Z",
+      "seq": 1,
+      "subject": "math",
+      "difficulty": "easy",
+      "model": "bigmodel个人:glm-5.3",
+      "stem": "求极限 \\(\\lim\\limits_{x\\to 0}\\dfrac{e^{3x}-1}{\\ln(1+2x)}=\\)（ ）",
+      "choices": [
+        {
+          "key": "A",
+          "text": "\\(\\dfrac{2}{3}\\)"
+        },
+        {
+          "key": "B",
+          "text": "\\(\\dfrac{3}{2}\\)"
+        },
+        {
+          "key": "C",
+          "text": "\\(1\\)"
+        },
+        {
+          "key": "D",
+          "text": "\\(\\dfrac{6}{5}\\)"
+        }
+      ],
+      "answer": "B",
+      "analysis": "当 \\(x\\to 0\\) 时，\\(e^{3x}-1\\sim 3x\\)，\\(\\ln(1+2x)\\sim 2x\\)，由等价无穷小替换得原极限为 \\(\\dfrac{3x}{2x}=\\dfrac{3}{2}\\)，故选 B。",
+      "copyText": "求极限 \\(\\lim\\limits_{x\\to 0}\\dfrac{e^{3x}-1}{\\ln(1+2x)}=\\)（ ）\nA. \\(\\dfrac{2}{3}\\)\nB. \\(\\dfrac{3}{2}\\)\nC. \\(1\\)\nD. \\(\\dfrac{6}{5}\\)",
+      "dup": {
+        "attempts": 1,
+        "similarity": 0.2222222222222222,
+        "deduped": false
+      }
     }
   ]
 }
