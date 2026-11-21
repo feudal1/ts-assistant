@@ -1,0 +1,73 @@
+{
+  "date": "2026-11-21",
+  "questions": [
+    {
+      "id": "kq_mwppl2s5_tmve_5cpw",
+      "date": "2026-11-21",
+      "generatedAt": "2026-11-21T01:07:53.044Z",
+      "source": "import",
+      "origin": "每日两题 2026-11-21",
+      "folder": "fd_mwn06ahn_ko7u",
+      "subject": "math",
+      "stem": "设函数 \\(y=y(x)\\) 满足初值问题 \\[\\begin{cases} y''+4y=\\cos 2x,\\\\ y(0)=0,\\quad y'(0)=1, \\end{cases}\\] 则 \\(y\\left(\\frac{\\pi}{4}\\right)=\\)（ ）",
+      "answer": "B",
+      "analysis": "齐次通解为 \\(C_1\\cos 2x+C_2\\sin 2x\\)。由于右端项与齐次解发生共振，设特解 \\(y_p=\\frac{x}{4}\\sin 2x\\)，代入可知其满足非齐次方程。由初值 \\(y(0)=0,\\ y'(0)=1\\) 得 \\(y=\\frac{x+2}{4}\\sin 2x\\)，故 \\(y\\left(\\frac{\\pi}{4}\\right)=\\frac{\\pi+8}{16}\\)。",
+      "copyText": "设函数 \\(y=y(x)\\) 满足初值问题 \\[\\begin{cases} y''+4y=\\cos 2x,\\\\ y(0)=0,\\quad y'(0)=1, \\end{cases}\\] 则 \\(y\\left(\\frac{\\pi}{4}\\right)=\\)（ ）",
+      "choices": [
+        {
+          "key": "A",
+          "text": "\\(\\frac{\\pi+4}{8}\\)"
+        },
+        {
+          "key": "B",
+          "text": "\\(\\frac{\\pi+8}{16}\\)"
+        },
+        {
+          "key": "C",
+          "text": "\\(\\frac{\\pi+2}{4}\\)"
+        },
+        {
+          "key": "D",
+          "text": "\\(\\frac{\\pi}{8}+\\frac14\\)"
+        }
+      ],
+      "difficulty": "中等",
+      "model": "",
+      "req": ""
+    },
+    {
+      "id": "kq_mwppl2s5_eko2_azre",
+      "date": "2026-11-21",
+      "generatedAt": "2026-11-21T01:07:53.044Z",
+      "source": "import",
+      "origin": "每日两题 2026-11-21",
+      "folder": "fd_mwn06ahn_ko7u",
+      "subject": "math",
+      "stem": "设总体 \\(X\\) 的概率密度为当 \\(0<x<1\\) 时 \\(f(x;\\theta)=\\theta x^{\\theta-1}\\)，其他位置为 \\(0\\)，其中 \\(\\theta>0\\) 为未知参数。从该总体中抽取容量为 \\(n\\) 的简单随机样本 \\(X_1,X_2,\\ldots,X_n\\)，样本均值记为 \\(\\bar X\\)，则 \\(\\theta\\) 的矩估计量为（ ）",
+      "answer": "A",
+      "analysis": "由 \\(E(X)=\\int_0^1 x\\theta x^{\\theta-1}\\,dx=\\frac{\\theta}{\\theta+1}\\)，令其等于样本均值 \\(\\bar X\\)，解得 \\(\\hat\\theta=\\frac{\\bar X}{1-\\bar X}\\)，故选 A。",
+      "copyText": "设总体 \\(X\\) 的概率密度为当 \\(0<x<1\\) 时 \\(f(x;\\theta)=\\theta x^{\\theta-1}\\)，其他位置为 \\(0\\)，其中 \\(\\theta>0\\) 为未知参数。从该总体中抽取容量为 \\(n\\) 的简单随机样本 \\(X_1,X_2,\\ldots,X_n\\)，样本均值记为 \\(\\bar X\\)，则 \\(\\theta\\) 的矩估计量为（ ）",
+      "choices": [
+        {
+          "key": "A",
+          "text": "\\(\\frac{\\bar X}{1-\\bar X}\\)"
+        },
+        {
+          "key": "B",
+          "text": "\\(\\frac{1-\\bar X}{\\bar X}\\)"
+        },
+        {
+          "key": "C",
+          "text": "\\(\\frac{2\\bar X}{1-\\bar X}\\)"
+        },
+        {
+          "key": "D",
+          "text": "\\(\\frac{\\bar X}{2(1-\\bar X)}\\)"
+        }
+      ],
+      "difficulty": "中等",
+      "model": "",
+      "req": ""
+    }
+  ]
+}
