@@ -286,6 +286,45 @@ export default function KaoyanInkCanvas({
   // 画中的 d 字符串增量维护：每来一个新点只追加 "Lx y"，不整段重拼
   // （整段 pathD 是 O(笔画点数)，每个 move 跑一次 = 笔画越长越卡）
   const liveD = useRef("");
+  // pointerrawupdate 收到过就让它独占收点：move 是帧对齐的（最多慢一帧），
+  // rawupdate 按板子上报节奏来更跟手；不支持的浏览器自然回落 pointermove
+  const sawRaw = useRef(false);
+
+  /** 把一条原生 pointer 事件（含 coalesced 合并点）追加进正在写的笔画 */
+  const appendLive = useCallback((native: PointerEvent) => {
+    if (!liveRef.current) return;
+    const coalesced =
+      typeof native.getCoalescedEvents === "function" ? native.getCoalescedEvents() : null;
+    const rect = svgRef.current?.getBoundingClientRect();
+    const pts = liveRef.current.pts;
+    let d = liveD.current;
+    for (const ev of coalesced && coalesced.length ? coalesced : [native]) {
+      if (!rect) break;
+      const px = Math.round(ev.clientX - rect.left);
+      const py = Math.round(ev.clientY - rect.top);
+      const last = pts[pts.length - 1];
+      if (Math.hypot(px - last[0], py - last[1]) >= 1.5) {
+        pts.push([px, py]);
+        d += ` L${px} ${py}`;
+      }
+    }
+    liveD.current = d;
+    livePathRef.current?.setAttribute("d", d);
+    const tail = pts[pts.length - 1];
+    setHeight((h) => Math.max(h, tail[1] + 300));
+  }, []);
+
+  useEffect(() => {
+    const svg = svgRef.current;
+    if (!svg) return;
+    const onRaw = (e: PointerEvent) => {
+      if (!liveRef.current) return;
+      sawRaw.current = true;
+      appendLive(e);
+    };
+    svg.addEventListener("pointerrawupdate", onRaw as EventListener);
+    return () => svg.removeEventListener("pointerrawupdate", onRaw as EventListener);
+  }, [appendLive]);
   const [band, setBand] = useState<{ x1: number; y1: number; x2: number; y2: number } | null>(null);
   const [selIds, setSelIds] = useState<string[]>([]);
   const [selImageIds, setSelImageIds] = useState<string[]>([]);
@@ -450,6 +489,7 @@ export default function KaoyanInkCanvas({
       const w = Math.max(1.6, Math.min(4.5, 1.6 + (e.pressure || 0.4) * 3));
       liveRef.current = { id: newStrokeId(), w, pts: [[x, y]] };
       liveD.current = `M${x} ${y}`;
+      sawRaw.current = false;
       const path = livePathRef.current;
       if (path) {
         path.setAttribute("stroke-width", String(w));
@@ -482,27 +522,9 @@ export default function KaoyanInkCanvas({
   function onPointerMove(e: ReactPointerEvent<SVGSVGElement>) {
     const [x, y] = pos(e);
     if (liveRef.current) {
-      // getCoalescedEvents 一次塞回来的多个原始点全收，手写板上报快时也不丢点
-      const native = e.nativeEvent;
-      const coalesced =
-        typeof native.getCoalescedEvents === "function" ? native.getCoalescedEvents() : null;
-      const rect = svgRef.current?.getBoundingClientRect();
-      const pts = liveRef.current.pts;
-      let d = liveD.current;
-      for (const ev of coalesced && coalesced.length ? coalesced : [native]) {
-        if (!rect) break;
-        const px = Math.round(ev.clientX - rect.left);
-        const py = Math.round(ev.clientY - rect.top);
-        const last = pts[pts.length - 1];
-        if (Math.hypot(px - last[0], py - last[1]) >= 1.5) {
-          pts.push([px, py]);
-          d += ` L${px} ${py}`;
-        }
-      }
-      liveD.current = d;
-      livePathRef.current?.setAttribute("d", d);
-      const tail = pts[pts.length - 1];
-      setHeight((h) => Math.max(h, tail[1] + 300));
+      // rawupdate 通道在跑就让它独占收点（帧对齐的 move 最多慢一帧）；
+      // 不支持 rawupdate 的环境这里继续兜底，getCoalescedEvents 的合并点全收
+      if (!sawRaw.current) appendLive(e.nativeEvent);
       return;
     }
     if (scaleRef.current && selBox) {
