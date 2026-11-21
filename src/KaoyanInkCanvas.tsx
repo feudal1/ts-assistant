@@ -283,6 +283,9 @@ export default function KaoyanInkCanvas({
   // 纸面内容越多笔迹跟手写板就越慢一拍
   const liveRef = useRef<InkStroke | null>(null);
   const livePathRef = useRef<SVGPathElement>(null);
+  // 画中的 d 字符串增量维护：每来一个新点只追加 "Lx y"，不整段重拼
+  // （整段 pathD 是 O(笔画点数)，每个 move 跑一次 = 笔画越长越卡）
+  const liveD = useRef("");
   const [band, setBand] = useState<{ x1: number; y1: number; x2: number; y2: number } | null>(null);
   const [selIds, setSelIds] = useState<string[]>([]);
   const [selImageIds, setSelImageIds] = useState<string[]>([]);
@@ -446,10 +449,11 @@ export default function KaoyanInkCanvas({
       }
       const w = Math.max(1.6, Math.min(4.5, 1.6 + (e.pressure || 0.4) * 3));
       liveRef.current = { id: newStrokeId(), w, pts: [[x, y]] };
+      liveD.current = `M${x} ${y}`;
       const path = livePathRef.current;
       if (path) {
         path.setAttribute("stroke-width", String(w));
-        path.setAttribute("d", pathD(liveRef.current.pts));
+        path.setAttribute("d", liveD.current);
       }
       setHeight((h) => Math.max(h, y + 400));
       return;
@@ -482,13 +486,21 @@ export default function KaoyanInkCanvas({
       const native = e.nativeEvent;
       const coalesced =
         typeof native.getCoalescedEvents === "function" ? native.getCoalescedEvents() : null;
+      const rect = svgRef.current?.getBoundingClientRect();
       const pts = liveRef.current.pts;
+      let d = liveD.current;
       for (const ev of coalesced && coalesced.length ? coalesced : [native]) {
-        const [px, py] = posAt(ev.clientX, ev.clientY);
+        if (!rect) break;
+        const px = Math.round(ev.clientX - rect.left);
+        const py = Math.round(ev.clientY - rect.top);
         const last = pts[pts.length - 1];
-        if (Math.hypot(px - last[0], py - last[1]) >= 1.5) pts.push([px, py]);
+        if (Math.hypot(px - last[0], py - last[1]) >= 1.5) {
+          pts.push([px, py]);
+          d += ` L${px} ${py}`;
+        }
       }
-      livePathRef.current?.setAttribute("d", pathD(pts));
+      liveD.current = d;
+      livePathRef.current?.setAttribute("d", d);
       const tail = pts[pts.length - 1];
       setHeight((h) => Math.max(h, tail[1] + 300));
       return;
@@ -537,6 +549,7 @@ export default function KaoyanInkCanvas({
       if (Math.hypot(ux - last[0], uy - last[1]) >= 1) pts.push([ux, uy]);
       const stroke = liveRef.current;
       liveRef.current = null;
+      liveD.current = "";
       livePathRef.current?.setAttribute("d", "");
       if (pts.length > 1) commit({ ...doc, strokes: [...strokes, stroke] });
       return;
