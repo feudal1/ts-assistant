@@ -582,15 +582,21 @@ export default function KaoyanScratchPaper({
   const persistNow = useCallback(
     async (nextBlocks: DraftBlock[], nextDoc: InkDoc) => {
       const prev = lastSavedRefs.current;
+      const clearPending = () => {
+        const p = pendingSave.current;
+        if (p && p.blocks === nextBlocks && p.doc === nextDoc) pendingSave.current = null;
+      };
       if (
         prev &&
         prev.blocks === nextBlocks &&
         prev.strokes === nextDoc.strokes &&
         prev.images === nextDoc.images
       ) {
+        clearPending();
         setSaveState("saved");
         return;
       }
+      setSaveState("saving");
       try {
         stashLocal(nextBlocks, nextDoc, true);
         const res = await fetchChatApi("/api/kaoyan/draft", {
@@ -612,6 +618,7 @@ export default function KaoyanScratchPaper({
           strokes: nextDoc.strokes,
           images: nextDoc.images,
         };
+        clearPending();
         setSaveState("saved");
       } catch {
         // App 里同步不上不算失败：localStorage 已留底，标「已存本机」而不是吓人的报错
@@ -621,10 +628,10 @@ export default function KaoyanScratchPaper({
     [questionId, subject, stashLocal],
   );
 
-  /** 每笔改动只记 pendingSave + 标脏，写字路径不碰任何 IO/计时器 */
+  /** 每笔改动只记 pendingSave，写字路径不碰任何 IO/计时器/setState。
+   *  「保存中」标签由 persistNow 真正落盘时翻，写字时不再每笔跳一下 */
   const scheduleSave = useCallback((nextBlocks: DraftBlock[], nextDoc: InkDoc) => {
     pendingSave.current = { blocks: nextBlocks, doc: nextDoc };
-    setSaveState("saving");
   }, []);
 
   // 后台固定间隔落盘（本机 img 键 + 服务器一把）；persistNow 引用判脏，没改就是空转
