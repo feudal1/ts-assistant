@@ -104,6 +104,42 @@
         "similarity": 0.2222222222222222,
         "deduped": false
       }
+    },
+    {
+      "id": "kq_mwq8pwux_05jh",
+      "date": "2026-11-21",
+      "generatedAt": "2026-11-21T10:03:31.353Z",
+      "seq": 2,
+      "subject": "math",
+      "difficulty": "easy",
+      "model": "bigmodel个人:glm-5.3",
+      "stem": "求定积分 \\(\\int_0^{1} x e^{x}\\,dx\\) 的值为（ ）",
+      "choices": [
+        {
+          "key": "A",
+          "text": "\\(1\\)"
+        },
+        {
+          "key": "B",
+          "text": "\\(e-1\\)"
+        },
+        {
+          "key": "C",
+          "text": "\\(e\\)"
+        },
+        {
+          "key": "D",
+          "text": "\\(e+1\\)"
+        }
+      ],
+      "answer": "A，即 \\(1\\)",
+      "analysis": "用分部积分法：取 \\(u=x\\)，\\(dv=e^{x}dx\\)，则 \\(\\int_0^{1} x e^{x}\\,dx=[x e^{x}]_0^{1}-\\int_0^{1} e^{x}\\,dx=e-(e-1)=1\\)，故选 A。",
+      "copyText": "求定积分 \\(\\int_0^{1} x e^{x}\\,dx\\) 的值为（ ）\nA. \\(1\\)\nB. \\(e-1\\)\nC. \\(e\\)\nD. \\(e+1\\)",
+      "dup": {
+        "attempts": 1,
+        "similarity": 0.24489795918367346,
+        "deduped": false
+      }
     }
   ]
 }
