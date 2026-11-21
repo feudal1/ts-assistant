@@ -52,7 +52,7 @@ public class MainActivity extends Activity {
         root.addView(statusView);
 
         Button permBtn = new Button(this);
-        permBtn.setText("申请权限（电话 / 通话记录 / 通知）");
+        permBtn.setText("申请权限（电话 / 通话记录 / 短信 / 通知）");
         permBtn.setOnClickListener(v -> requestPerms());
         root.addView(permBtn);
 
@@ -123,15 +123,17 @@ public class MainActivity extends Activity {
                 == PackageManager.PERMISSION_GRANTED;
         boolean callLog = checkSelfPermission(Manifest.permission.READ_CALL_LOG)
                 == PackageManager.PERMISSION_GRANTED;
+        boolean sms = checkSelfPermission(Manifest.permission.RECEIVE_SMS)
+                == PackageManager.PERMISSION_GRANTED;
         boolean notif = Build.VERSION.SDK_INT < 33
                 || checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
                         == PackageManager.PERMISSION_GRANTED;
         PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
         boolean batteryOk = pm != null && pm.isIgnoringBatteryOptimizations(getPackageName());
         statusView.setText(String.format(
-                "权限: 电话=%s 通话记录=%s 通知=%s 电池优化已忽略=%s\n%s",
-                ok(phone), ok(callLog), ok(notif), ok(batteryOk),
-                phone && callLog ? "状态 OK，来电会推送" : "权限不全，先点上面申请权限"));
+                "权限: 电话=%s 通话记录=%s 短信=%s 通知=%s 电池优化已忽略=%s\n%s",
+                ok(phone), ok(callLog), ok(sms), ok(notif), ok(batteryOk),
+                phone && callLog && sms ? "状态 OK，来电/短信会推送" : "权限不全，先点上面申请权限"));
     }
 
     private String ok(boolean b) {
@@ -146,9 +148,11 @@ public class MainActivity extends Activity {
         String[] perms = Build.VERSION.SDK_INT >= 33
                 ? new String[]{Manifest.permission.READ_PHONE_STATE,
                         Manifest.permission.READ_CALL_LOG,
+                        Manifest.permission.RECEIVE_SMS,
                         Manifest.permission.POST_NOTIFICATIONS}
                 : new String[]{Manifest.permission.READ_PHONE_STATE,
-                        Manifest.permission.READ_CALL_LOG};
+                        Manifest.permission.READ_CALL_LOG,
+                        Manifest.permission.RECEIVE_SMS};
         requestPermissions(perms, 1);
     }
 
