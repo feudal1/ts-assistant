@@ -252,7 +252,11 @@ export default function KaoyanInkCanvas({
   }, [toolbarHost]);
   const svgRef = useRef<SVGSVGElement>(null);
   const undoStack = useRef<InkDoc[]>([]);
-  const [live, setLive] = useState<InkStroke | null>(null);
+  // 正在写的这一笔不进 React state：笔尖轨迹直接改 DOM 的 d，写完一笔才进 strokes。
+  // 走 state 的话每个 pointermove 都重排整张 SVG（所有 path 的 d 全量重拼），
+  // 纸面内容越多笔迹跟手写板就越慢一拍
+  const liveRef = useRef<InkStroke | null>(null);
+  const livePathRef = useRef<SVGPathElement>(null);
   const [band, setBand] = useState<{ x1: number; y1: number; x2: number; y2: number } | null>(null);
   const [selIds, setSelIds] = useState<string[]>([]);
   const [selImageIds, setSelImageIds] = useState<string[]>([]);
@@ -394,10 +398,14 @@ export default function KaoyanInkCanvas({
     return () => window.removeEventListener("keydown", onKey);
   }, [undo, scaleSelection, copyAsImage]);
 
-  function pos(e: ReactPointerEvent<SVGSVGElement>): [number, number] {
+  function posAt(clientX: number, clientY: number): [number, number] {
     const rect = svgRef.current?.getBoundingClientRect();
     if (!rect) return [0, 0];
-    return [Math.round(e.clientX - rect.left), Math.round(e.clientY - rect.top)];
+    return [Math.round(clientX - rect.left), Math.round(clientY - rect.top)];
+  }
+
+  function pos(e: ReactPointerEvent<SVGSVGElement>): [number, number] {
+    return posAt(e.clientX, e.clientY);
   }
 
   function onPointerDown(e: ReactPointerEvent<SVGSVGElement>) {
@@ -411,7 +419,12 @@ export default function KaoyanInkCanvas({
         setSelImageIds([]);
       }
       const w = Math.max(1.6, Math.min(4.5, 1.6 + (e.pressure || 0.4) * 3));
-      setLive({ id: newStrokeId(), w, pts: [[x, y]] });
+      liveRef.current = { id: newStrokeId(), w, pts: [[x, y]] };
+      const path = livePathRef.current;
+      if (path) {
+        path.setAttribute("stroke-width", String(w));
+        path.setAttribute("d", pathD(liveRef.current.pts));
+      }
       setHeight((h) => Math.max(h, y + 400));
       return;
     }
@@ -438,12 +451,20 @@ export default function KaoyanInkCanvas({
 
   function onPointerMove(e: ReactPointerEvent<SVGSVGElement>) {
     const [x, y] = pos(e);
-    if (live) {
-      const pts = live.pts;
-      const last = pts[pts.length - 1];
-      if (Math.hypot(x - last[0], y - last[1]) < 1.5) return;
-      setLive({ ...live, pts: [...pts, [x, y]] });
-      setHeight((h) => Math.max(h, y + 300));
+    if (liveRef.current) {
+      // getCoalescedEvents 一次塞回来的多个原始点全收，手写板上报快时也不丢点
+      const native = e.nativeEvent;
+      const coalesced =
+        typeof native.getCoalescedEvents === "function" ? native.getCoalescedEvents() : null;
+      const pts = liveRef.current.pts;
+      for (const ev of coalesced && coalesced.length ? coalesced : [native]) {
+        const [px, py] = posAt(ev.clientX, ev.clientY);
+        const last = pts[pts.length - 1];
+        if (Math.hypot(px - last[0], py - last[1]) >= 1.5) pts.push([px, py]);
+      }
+      livePathRef.current?.setAttribute("d", pathD(pts));
+      const tail = pts[pts.length - 1];
+      setHeight((h) => Math.max(h, tail[1] + 300));
       return;
     }
     if (scaleRef.current && selBox) {
@@ -472,7 +493,7 @@ export default function KaoyanInkCanvas({
     }
   }
 
-  function onPointerUp() {
+  function onPointerUp(e: ReactPointerEvent<SVGSVGElement>) {
     if (scaleRef.current) {
       const { cx, cy, factor } = scaleRef.current;
       scaleRef.current = null;
@@ -482,9 +503,16 @@ export default function KaoyanInkCanvas({
       }
       return;
     }
-    if (live) {
-      if (live.pts.length > 1) commit({ ...doc, strokes: [...strokes, live] });
-      setLive(null);
+    if (liveRef.current) {
+      // 提笔这一下的落点也补上，不然笔尾总比实际短一截
+      const pts = liveRef.current.pts;
+      const [ux, uy] = pos(e);
+      const last = pts[pts.length - 1];
+      if (Math.hypot(ux - last[0], uy - last[1]) >= 1) pts.push([ux, uy]);
+      const stroke = liveRef.current;
+      liveRef.current = null;
+      livePathRef.current?.setAttribute("d", "");
+      if (pts.length > 1) commit({ ...doc, strokes: [...strokes, stroke] });
       return;
     }
     if (band) {
@@ -685,16 +713,15 @@ export default function KaoyanInkCanvas({
               />
             );
           })}
-          {live ? (
-            <path
-              d={pathD(live.pts)}
-              stroke={INK_COLOR}
-              strokeWidth={live.w}
-              fill="none"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            />
-          ) : null}
+          {/* 画中的这一笔：d/stroke-width 由 pointermove 直接写 DOM，不走 React，抬笔时清空 */}
+          <path
+            ref={livePathRef}
+            stroke={INK_COLOR}
+            fill="none"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            pointerEvents="none"
+          />
           {band ? (
             <rect
               x={Math.min(band.x1, band.x2)}
