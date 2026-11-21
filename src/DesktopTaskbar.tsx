@@ -1295,11 +1295,15 @@ function TaskbarChrome() {
 
   useEffect(() => {
     let cancelled = false;
+    // helper 重置/重启会有一批瞬时失败，直接清空就是「动不动没按钮」；
+    // 保留上次结果，连续 ~10 次（10 秒）全败才当真清空。
+    let fails = 0;
     const load = () => {
       void getElectronApi()
         ?.listOpenWindows?.()
         .then((rows) => {
           if (cancelled) return;
+          fails = 0;
           const list = rows ?? [];
           // 稳定排序：helper 按 Z 序枚举，最小化/激活会让图标跳位；
           // 按首次出现的顺序固定位置，点缩小不换位置
@@ -1315,7 +1319,7 @@ function TaskbarChrome() {
           setOpenWindows(list);
         })
         .catch(() => {
-          if (!cancelled) setOpenWindows([]);
+          if (!cancelled && ++fails >= 10) setOpenWindows([]);
         });
     };
     load();
@@ -1328,15 +1332,16 @@ function TaskbarChrome() {
 
   useEffect(() => {
     let cancelled = false;
+    let trayFails = 0; // 同窗口列表：瞬时失败保留旧图标，连续 ~6 次（18 秒）全败才清
     const load = () => {
       const api = getElectronApi();
       void api
         ?.listTrayIcons?.()
         .then((rows) => {
-          if (!cancelled) setTrayIcons(rows ?? []);
+          if (!cancelled) { trayFails = 0; setTrayIcons(rows ?? []); }
         })
         .catch(() => {
-          if (!cancelled) setTrayIcons([]);
+          if (!cancelled && ++trayFails >= 6) setTrayIcons([]);
         });
       void api
         ?.barInfo?.()
