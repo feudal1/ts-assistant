@@ -176,6 +176,42 @@
         "similarity": 0.3333333333333333,
         "deduped": false
       }
+    },
+    {
+      "id": "kq_mwq9oft3_zv9w",
+      "date": "2026-11-21",
+      "generatedAt": "2026-11-21T10:30:22.215Z",
+      "seq": 4,
+      "subject": "math",
+      "difficulty": "easy",
+      "model": "bigmodel个人:glm-5.3",
+      "stem": "设二元函数 \\(z=x^{2}y+e^{xy}\\)，则 \\(\\dfrac{\\partial z}{\\partial x}\\big|_{(1,1)}=\\)（  ）",
+      "choices": [
+        {
+          "key": "A",
+          "text": "\\(2+e\\)"
+        },
+        {
+          "key": "B",
+          "text": "\\(2-e\\)"
+        },
+        {
+          "key": "C",
+          "text": "\\(1+e\\)"
+        },
+        {
+          "key": "D",
+          "text": "\\(2+2e\\)"
+        }
+      ],
+      "answer": "A",
+      "analysis": "把 \\(y\\) 看作常数，对 \\(x\\) 求偏导得 \\(\\dfrac{\\partial z}{\\partial x}=2xy+y\\,e^{xy}\\)。代入 \\(x=1,y=1\\)，得 \\(2\\cdot1\\cdot1+1\\cdot e^{1}=2+e\\)，故选 A。",
+      "copyText": "设二元函数 \\(z=x^{2}y+e^{xy}\\)，则 \\(\\dfrac{\\partial z}{\\partial x}\\big|_{(1,1)}=\\)（  ）\nA. \\(2+e\\)\nB. \\(2-e\\)\nC. \\(1+e\\)\nD. \\(2+2e\\)",
+      "dup": {
+        "attempts": 1,
+        "similarity": 0.2,
+        "deduped": false
+      }
     }
   ]
 }
