@@ -13,9 +13,10 @@ import { directCheckKaoyanWork, hasDirectConfig } from "./kaoyanDirectGenerate";
 
 export type DraftBlock = { id: string; text: string };
 
-/** 停笔/停输多久后才发服务器落盘；内容一变就先写 localStorage 兜底，
- *  关闭草稿纸或离开页面前会把等待中的内容立即补存 */
-const SAVE_DEBOUNCE_MS = 15000;
+/** 改动不立即落盘：只记 pendingSave，后台每隔这么久统一落（本机+服务器一把）。
+ *  写字热路径零 IO——之前每笔都重置防抖计时器+写 localStorage，写一笔卡一下。
+ *  关草稿纸/离开页面前 pendingSave 会立即补存 */
+const SAVE_FLUSH_MS = 10000;
 /** 题目图片渲染字体的内嵌 CSS 只算一次（KaTeX 字体抓取较慢） */
 let cachedFontCss: string | null = null;
 
@@ -343,11 +344,10 @@ export default function KaoyanScratchPaper({
   /** 「AI 出教学视频」下发中/下发结果提示：Devin 出片窗口在桌面弹出，进度看窗口，本页不等 */
   const [videoBusy, setVideoBusy] = useState(false);
   const [videoMsg, setVideoMsg] = useState("");
-  const saveTimer = useRef<number | null>(null);
   /** 上次成功落盘（服务器）的三段引用；三段全没变 = 没脏，跳过 stringify 和 PUT。
    *  之前用整包字符串比较，每次补存都把几 MB 题图 dataURL stringify 一遍，切题时卡一下 */
   const lastSavedRefs = useRef<{ blocks: DraftBlock[]; strokes: InkStroke[]; images: InkImage[] } | null>(null);
-  /** 防抖等待中的最新内容；已存过的补存是 no-op，所以不用清掉 */
+  /** 等待后台落盘的最新内容（每笔改动覆盖，落盘间隔读到它）；已存过的补存是 no-op */
   const pendingSave = useRef<{ blocks: DraftBlock[]; doc: InkDoc } | null>(null);
   const renderRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
@@ -621,24 +621,24 @@ export default function KaoyanScratchPaper({
     [questionId, subject, stashLocal],
   );
 
-  const scheduleSave = useCallback(
-    (nextBlocks: DraftBlock[], nextDoc: InkDoc) => {
-      pendingSave.current = { blocks: nextBlocks, doc: nextDoc };
-      // 本机留底立即写（崩了/误关也不丢）；发服务器的 PUT 才走防抖
-      stashLocal(nextBlocks, nextDoc);
-      if (saveTimer.current != null) window.clearTimeout(saveTimer.current);
-      setSaveState("saving");
-      saveTimer.current = window.setTimeout(() => {
-        void persistNow(nextBlocks, nextDoc);
-      }, SAVE_DEBOUNCE_MS);
-    },
-    [persistNow, stashLocal],
-  );
+  /** 每笔改动只记 pendingSave + 标脏，写字路径不碰任何 IO/计时器 */
+  const scheduleSave = useCallback((nextBlocks: DraftBlock[], nextDoc: InkDoc) => {
+    pendingSave.current = { blocks: nextBlocks, doc: nextDoc };
+    setSaveState("saving");
+  }, []);
 
-  // 防抖拉长了，关草稿纸前把等待中的内容立即存掉，别丢最后一笔
+  // 后台固定间隔落盘（本机 img 键 + 服务器一把）；persistNow 引用判脏，没改就是空转
+  useEffect(() => {
+    const t = window.setInterval(() => {
+      const p = pendingSave.current;
+      if (p) void persistNow(p.blocks, p.doc);
+    }, SAVE_FLUSH_MS);
+    return () => window.clearInterval(t);
+  }, [persistNow]);
+
+  // 关草稿纸前把等待中的内容立即存掉，别丢最后一笔
   useEffect(
     () => () => {
-      if (saveTimer.current != null) window.clearTimeout(saveTimer.current);
       const p = pendingSave.current;
       if (p) void persistNow(p.blocks, p.doc);
     },
