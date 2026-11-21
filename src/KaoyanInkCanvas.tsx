@@ -707,19 +707,11 @@ export default function KaoyanInkCanvas({
     <div>
       {toolbarHostEl ? createPortal(toolbarNode, toolbarHostEl) : toolbarNode}
       <div style={paperStyle}>
+        {/* 底层：已落笔迹+贴图+选框，内容变才重绘；pointerEvents 全交给上层 */}
         <svg
-          ref={svgRef}
           width="100%"
           height={height}
-          style={{
-            display: "block",
-            touchAction: "none",
-            cursor: tool === "pen" ? "crosshair" : tool === "eraser" ? "cell" : "default",
-          }}
-          onPointerDown={onPointerDown}
-          onPointerMove={onPointerMove}
-          onPointerUp={onPointerUp}
-          onPointerCancel={onPointerUp}
+          style={{ display: "block", pointerEvents: "none" }}
         >
           {images.map((im) => {
             const sel = selImageIds.includes(im.id);
@@ -740,26 +732,6 @@ export default function KaoyanInkCanvas({
             const sel = selIds.includes(s.id);
             return <StrokePath key={s.id} s={s} sel={sel} xform={sel ? xform : undefined} />;
           })}
-          {/* 画中的这一笔：d/stroke-width 由 pointermove 直接写 DOM，不走 React，抬笔时清空 */}
-          <path
-            ref={livePathRef}
-            stroke={INK_COLOR}
-            fill="none"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            pointerEvents="none"
-          />
-          {band ? (
-            <rect
-              x={Math.min(band.x1, band.x2)}
-              y={Math.min(band.y1, band.y2)}
-              width={Math.abs(band.x2 - band.x1)}
-              height={Math.abs(band.y2 - band.y1)}
-              fill="rgba(58,90,154,0.06)"
-              stroke="#3a5a9a"
-              strokeDasharray="6 4"
-            />
-          ) : null}
           {selBox ? (
             <g transform={xform}>
               <rect
@@ -788,6 +760,46 @@ export default function KaoyanInkCanvas({
               ) : null}
             </g>
           ) : null}
+        </svg>
+        {/* 上层：正在写的这一笔 + 框选带 + 全部指针事件。独立一层，
+            在线笔迹每帧只重绘这层，不带动底下几 MB 的题图位图重画 */}
+        <svg
+          ref={svgRef}
+          width="100%"
+          height={height}
+          style={{
+            position: "absolute",
+            left: 0,
+            top: 0,
+            display: "block",
+            touchAction: "none",
+            cursor: tool === "pen" ? "crosshair" : tool === "eraser" ? "cell" : "default",
+          }}
+          onPointerDown={onPointerDown}
+          onPointerMove={onPointerMove}
+          onPointerUp={onPointerUp}
+          onPointerCancel={onPointerUp}
+        >
+          {band ? (
+            <rect
+              x={Math.min(band.x1, band.x2)}
+              y={Math.min(band.y1, band.y2)}
+              width={Math.abs(band.x2 - band.x1)}
+              height={Math.abs(band.y2 - band.y1)}
+              fill="rgba(58,90,154,0.06)"
+              stroke="#3a5a9a"
+              strokeDasharray="6 4"
+            />
+          ) : null}
+          {/* 画中的这一笔：d/stroke-width 由 pointermove 直接写 DOM，不走 React，抬笔时清空 */}
+          <path
+            ref={livePathRef}
+            stroke={INK_COLOR}
+            fill="none"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            pointerEvents="none"
+          />
         </svg>
       </div>
       <p style={{ margin: "8px 2px 0", font: "0.75rem system-ui,sans-serif", color: "#8a94a4" }}>
@@ -824,6 +836,7 @@ const activeTool: CSSProperties = {
 };
 
 const paperStyle: CSSProperties = {
+  position: "relative",
   background: "#fffdf6",
   border: "1px solid #e2ddcc",
   borderRadius: 12,
