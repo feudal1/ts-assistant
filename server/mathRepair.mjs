@@ -103,5 +103,25 @@ export function repairMathDelims(raw) {
     out += text[i];
     i += 1;
   }
-  return out;
+  return repairMatrixSeps(out);
+}
+
+/**
+ * 矩阵/分段环境内被吃掉的换行 \\ 还原（2026-11-21 glm-5.3 实测翻车样例）：
+ * 模型在 JSON 字符串里把矩阵换行写成 \\（合法 JSON 转义，解析后只剩一个 \，
+ * strict parse 不报错、parseLoose 转义修复也走不到），多行矩阵被 KaTeX 挤成
+ * 一行（(1 34 5) 形态）。规则：环境体内孤立的 \ + 行首字符（数字/±/括号），
+ * 或 \ + 空白再跟行首字符，补成 \\。\\[2pt] 行距写法（\[ 前面是 \）、\{ \} 字面
+ * 花括号、\, \; \& \ 控制空格这类合法转义不受影响；\ + 字母是正常 LaTeX 命令，不动。
+ */
+const MATRIX_ENV_RE =
+  /\\begin\{(pmatrix|bmatrix|vmatrix|Bmatrix|Vmatrix|smallmatrix|matrix|array|cases|dcases|aligned|gathered|split|eqnarray)\}([\s\S]*?)\\end\{\1\}/g;
+
+function repairMatrixSeps(text) {
+  return text.replace(MATRIX_ENV_RE, (_whole, env, body) => {
+    const fixed = body
+      .replace(/(?<!\\)\\(?=[0-9+\-()])/g, "\\\\")
+      .replace(/(?<!\\)\\([ \t\n])(?=[0-9+\-(])/g, "\\\\$1");
+    return `\\begin{${env}}${fixed}\\end{${env}}`;
+  });
 }

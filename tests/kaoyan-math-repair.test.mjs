@@ -145,3 +145,61 @@ test("正常换行与制表符不是坏数据，原样保留", () => {
   const ok = "第一行\n第二行\t缩进内容";
   assert.equal(repairMathDelims(ok), ok);
 });
+
+test("矩阵换行被 JSON 吃成单个 \\ 时还原（2026-11-21 glm-5.3 真实翻车样例）", () => {
+  // glm-5.3 出题真实形态：JSON 里 pmatrix 行分隔写成 \\（合法转义→解析成 \），
+  // 多行矩阵被 KaTeX 挤成一行（(1 34 5) 形态）。
+  const bad =
+    "\\(A=\\begin{pmatrix}2 & 0 & 0\\ 0 & 2 & 0\\ 0 & 0 & 4\\end{pmatrix}\\)，\\(B=\\begin{pmatrix}1 & 3 \\ 4 & 5\\end{pmatrix}\\)";
+  const fixed =
+    "\\(A=\\begin{pmatrix}2 & 0 & 0\\\\ 0 & 2 & 0\\\\ 0 & 0 & 4\\end{pmatrix}\\)，\\(B=\\begin{pmatrix}1 & 3 \\\\ 4 & 5\\end{pmatrix}\\)";
+  assert.equal(repairMathDelims(bad), fixed);
+});
+
+test("矩阵换行 \\ 被吃成 \\ + 数字 / 负号 / 括号 同样还原", () => {
+  assert.equal(
+    repairMathDelims("\\(\\begin{pmatrix}1\\3\\4\\5\\end{pmatrix}\\)"),
+    "\\(\\begin{pmatrix}1\\\\3\\\\4\\\\5\\end{pmatrix}\\)",
+  );
+  assert.equal(
+    repairMathDelims("\\(\\begin{pmatrix}1\\-1\\end{pmatrix}\\)"),
+    "\\(\\begin{pmatrix}1\\\\-1\\end{pmatrix}\\)",
+  );
+  assert.equal(
+    repairMathDelims("\\(\\begin{pmatrix}1&2\\ (3,4)\\end{pmatrix}\\)"),
+    "\\(\\begin{pmatrix}1&2\\\\ (3,4)\\end{pmatrix}\\)",
+  );
+});
+
+test("矩阵环境内合法写法不受影响：\\\\[2pt] 行距、\\ 控制空格、正常命令", () => {
+  const ok =
+    "\\(\\begin{pmatrix}\\frac{2}{3}&-\\frac{1}{3}\\\\[2pt]-\\frac{1}{3}&\\frac{2}{3}\\end{pmatrix}\\)";
+  assert.equal(repairMathDelims(ok), ok);
+  // cases 环境里 \\ + \\dfrac 的控制空格是题库真实用法，不能改成换行
+  const okCases =
+    "\\(f(x)=\\begin{cases}\\dfrac{1}{x},&x>0,\\ \\dfrac{1}{x^2},&x<0\\\\0,&x=0\\end{cases}\\)";
+  assert.equal(repairMathDelims(okCases), okCases);
+});
+
+test("矩阵环境外的 \\ 空格不受影响", () => {
+  const ok = "\\(a\\ b+c\\)，其中 \\(a\\) 与 \\(b\\)。 ";
+  assert.equal(repairMathDelims(ok), ok);
+});
+
+test("矩阵修复幂等：修过的结果再修不变", () => {
+  const once = repairMathDelims(
+    "\\(\\begin{pmatrix}2 & 0 & 0\\ 0 & 2 & 0\\end{pmatrix}\\)",
+  );
+  assert.equal(repairMathDelims(once), once);
+});
+
+test("集成：JSON 里 \\ 写法的矩阵，parse + 修复后还原成 \\\\", () => {
+  const raw =
+    '{"stem":"设矩阵 \\\\(A=\\\\begin{pmatrix}2&1\\\\\\\\1&2\\\\end{pmatrix}\\\\) 与 \\\\(B=\\\\begin{pmatrix}1 & 3 \\\\ 4 & 5\\\\end{pmatrix}\\\\)"}';
+  const q = extractJson(raw);
+  // 写法正确的 \\\\ → \\ 不受影响；写法坏的 \\ → \ 被还原回 \\
+  assert.equal(
+    repairMathDelims(q.stem),
+    "设矩阵 \\(A=\\begin{pmatrix}2&1\\\\1&2\\end{pmatrix}\\) 与 \\(B=\\begin{pmatrix}1 & 3 \\\\ 4 & 5\\end{pmatrix}\\)",
+  );
+});
