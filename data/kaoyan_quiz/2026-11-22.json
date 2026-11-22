@@ -1,0 +1,73 @@
+{
+  "date": "2026-11-22",
+  "questions": [
+    {
+      "id": "kq_mwr2vnov_q3fe_a8kt",
+      "date": "2026-11-22",
+      "generatedAt": "2026-11-22T00:07:47.887Z",
+      "source": "import",
+      "origin": "每日两题 2026-11-22",
+      "folder": "fd_mwn06ahn_ko7u",
+      "subject": "math",
+      "stem": "设三阶矩阵 \\(A\\) 满足 \\(A^2=A\\)，且 \\(r(A)=2\\)，则 \\(|A+2E|=\\)（ ）",
+      "answer": "18",
+      "analysis": "由 \\(A^2=A\\) 知 \\(A\\) 可对角化，且特征值只可能为 \\(0,1\\)。又 \\(r(A)=2\\)，故特征值为 \\(1,1,0\\)。于是 \\(A+2E\\) 的特征值为 \\(3,3,2\\)，所以 \\(|A+2E|=3\\times3\\times2=18\\)。",
+      "copyText": "设三阶矩阵 \\(A\\) 满足 \\(A^2=A\\)，且 \\(r(A)=2\\)，则 \\(|A+2E|=\\)（ ）",
+      "choices": [
+        {
+          "key": "A",
+          "text": "12"
+        },
+        {
+          "key": "B",
+          "text": "16"
+        },
+        {
+          "key": "C",
+          "text": "18"
+        },
+        {
+          "key": "D",
+          "text": "24"
+        }
+      ],
+      "difficulty": "中等",
+      "model": "",
+      "req": ""
+    },
+    {
+      "id": "kq_mwr2vnov_2eaw_jxsa",
+      "date": "2026-11-22",
+      "generatedAt": "2026-11-22T00:07:47.887Z",
+      "source": "import",
+      "origin": "每日两题 2026-11-22",
+      "folder": "fd_mwn06ahn_ko7u",
+      "subject": "math",
+      "stem": "设 \\(\\Sigma\\) 为球面 \\(x^2+y^2+z^2=4\\) 的外侧，则曲面积分 \\[I=\\iint_{\\Sigma} x^3\\,dy\\,dz+y^3\\,dz\\,dx+z^3\\,dx\\,dy\\] 的值为（ ）",
+      "answer": "A",
+      "analysis": "由高斯公式，散度为 \\(3(x^2+y^2+z^2)\\)。球体半径为 \\(2\\)，故 \\[I=3\\iiint_{x^2+y^2+z^2\\le 4}(x^2+y^2+z^2)\\,dV=3\\int_0^2 r^2\\cdot 4\\pi r^2\\,dr=\\frac{384\\pi}{5}.\\]",
+      "copyText": "设 \\(\\Sigma\\) 为球面 \\(x^2+y^2+z^2=4\\) 的外侧，则曲面积分 \\[I=\\iint_{\\Sigma} x^3\\,dy\\,dz+y^3\\,dz\\,dx+z^3\\,dx\\,dy\\] 的值为（ ）",
+      "choices": [
+        {
+          "key": "A",
+          "text": "\\(\\frac{384\\pi}{5}\\)"
+        },
+        {
+          "key": "B",
+          "text": "\\(\\frac{256\\pi}{5}\\)"
+        },
+        {
+          "key": "C",
+          "text": "\\(\\frac{512\\pi}{5}\\)"
+        },
+        {
+          "key": "D",
+          "text": "\\(\\frac{128\\pi}{5}\\)"
+        }
+      ],
+      "difficulty": "中等",
+      "model": "",
+      "req": ""
+    }
+  ]
+}
