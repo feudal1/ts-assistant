@@ -77,6 +77,7 @@ const MathVideosPage = lazy(() => import("./MathVideosPage"));
 const DailyQuizPage = lazy(() => import("./DailyQuizPage"));
 const ModMonitorPage = lazy(() => import("./ModMonitorPage"));
 const FileBrowserPage = lazy(() => import("./FileBrowserPage"));
+const AiModelPricePage = lazy(() => import("./AiModelPricePage"));
 import { installAgentPageApi, setAgentPageState } from "./agentPageApi";
 import { startFeudal3dViewSync } from "./feudal3dViewSync";
 import {
@@ -680,6 +681,8 @@ export default function App() {
       <ModMonitorPage />
     ) : tab === "fileBrowser" ? (
       <FileBrowserPage />
+    ) : tab === "aiModelPrice" ? (
+      <AiModelPricePage />
     ) : null;
 
   // musicRoom 不进上面的三元：常驻实例切页签不卸载（B站 iframe 重载会从头播）

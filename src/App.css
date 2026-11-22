@@ -10484,3 +10484,95 @@ html {
   color: #86909c;
 }
 .devin-sys--warn { color: #cb2634; }
+
+/* ===== AI 能力价格页 ===== */
+.ai-price-page {
+  padding: 16px;
+  overflow: auto;
+  min-height: 0;
+  box-sizing: border-box;
+}
+
+.ai-price-head {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+.ai-price-head h2 { margin: 0; font-size: 18px; }
+.ai-price-note { font-size: 12px; color: #86909c; }
+
+.ai-price-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+.ai-price-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border: 1px solid #e5e6eb;
+  border-radius: 999px;
+  background: #fff;
+  padding: 3px 10px;
+  font-size: 12px;
+  color: #4e5969;
+  cursor: pointer;
+}
+.ai-price-chip i {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  display: inline-block;
+}
+.ai-price-chip--active {
+  border-color: #165dff;
+  color: #165dff;
+  background: #f0f5ff;
+}
+
+.ai-price-chart {
+  width: 100%;
+  max-width: 1100px;
+  height: auto;
+  display: block;
+  background: #fff;
+  border: 1px solid #e5e6eb;
+  border-radius: 8px;
+}
+.ai-price-grid { stroke: #f0f1f5; stroke-width: 1; }
+.ai-price-frame { fill: none; stroke: #e5e6eb; stroke-width: 1; }
+.ai-price-tick { font-size: 12px; fill: #86909c; }
+.ai-price-axis { font-size: 12px; fill: #4e5969; }
+.ai-price-label { font-size: 10.5px; fill: #4e5969; pointer-events: none; }
+.ai-price-label--dim { fill: #d0d3d9; }
+.ai-price-label--hover { fill: #1d2129; font-weight: 700; }
+.ai-price-dot { stroke: #fff; stroke-width: 1.5; cursor: pointer; }
+.ai-price-dot--dim { opacity: 0.15; }
+
+.ai-price-table {
+  margin-top: 14px;
+  border-collapse: collapse;
+  font-size: 12px;
+  max-width: 1100px;
+  width: 100%;
+}
+.ai-price-table th,
+.ai-price-table td {
+  border-bottom: 1px solid #f0f1f5;
+  padding: 6px 10px;
+  text-align: left;
+  white-space: nowrap;
+}
+.ai-price-table th { color: #86909c; font-weight: 600; }
+.ai-price-table .num { text-align: right; font-variant-numeric: tabular-nums; }
+.ai-price-vdot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  display: inline-block;
+  margin-right: 6px;
+}
+.ai-price-row--hover { background: #f5f8ff; }

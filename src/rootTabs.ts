@@ -77,7 +77,8 @@ export type RootTab =
   | "mathVideos"
   | "dailyQuiz"
   | "fileBrowser"
-  | "modMonitor";
+  | "modMonitor"
+  | "aiModelPrice";
 
 export const ROOT_TAB_IDS: readonly RootTab[] = [
   "home",
@@ -157,6 +158,7 @@ export const ROOT_TAB_IDS: readonly RootTab[] = [
   "dailyQuiz",
   "fileBrowser",
   "modMonitor",
+  "aiModelPrice",
 ];
 
 export const ROOT_TAB_LABELS: Record<RootTab, string> = {
@@ -237,6 +239,7 @@ export const ROOT_TAB_LABELS: Record<RootTab, string> = {
   dailyQuiz: "每日两题",
   fileBrowser: "文件浏览器",
   modMonitor: "Mod 监控",
+  aiModelPrice: "AI 能力价格",
 };
 
 /** 主导航常用页：标签旁显示彩色 * */
@@ -319,6 +322,7 @@ export const ROOT_NAV_ITEMS: readonly RootNavItem[] = [
           "dailySchedule",
           "planCards",
           "planQuota",
+          "aiModelPrice",
           "partDrawing",
           "customBlankingBom",
           "partDrawingDimensions",
