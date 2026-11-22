@@ -310,6 +310,11 @@ export const ROOT_NAV_ITEMS: readonly RootNavItem[] = [
             url: "https://www.lazystones.com/project?category_type=mechanical_equipment&drawing_type=free",
             title: "懒石网 · 机械设备免费图纸/模型下载",
           },
+          {
+            id: "lazy3d-web",
+            label: "懒石3D",
+            title: "本地懒石3D阅读器（列表+3D视图右键拖拽缩放）：打开 http://127.0.0.1:8897；服务未启动时先启动再打开",
+          },
         ],
       },
       {

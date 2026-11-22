@@ -32,6 +32,7 @@ import { handleCompanion } from "./feudalworldCompanion.mjs";
 import { handleTeacher } from "./feudalworldTeacher.mjs";
 import { ensureDshWeb } from "./dshWeb.mjs";
 import { ensureStockWeb } from "./stockWeb.mjs";
+import { ensureLazy3dWeb } from "./lazy3dWeb.mjs";
 import { ensureDufsWeb } from "./dufsWeb.mjs";
 import { handleChatLite, handleChatLiteCapture, handleChatLiteHistory } from "./chatLiteHarness.mjs";
 import dotenv from "dotenv";
@@ -6752,6 +6753,22 @@ const server = createServer(async (req, res) => {
       json(res, 500, {
         ok: false,
         url: "http://localhost:5174",
+        message: err instanceof Error ? err.message : String(err),
+      });
+    }
+    return;
+  }
+
+  // 菜单「懒石3D」：8897 未响应时后台拉起 python-tools/lazy3d/serve.py，就绪后由页面打开。
+  const lazy3dWebPath = String(req.url || "").split(/[?#]/)[0];
+  if (lazy3dWebPath === "/api/lazy3d-web" && (req.method === "POST" || req.method === "GET")) {
+    try {
+      const result = await ensureLazy3dWeb();
+      json(res, result.ok ? 200 : 500, result);
+    } catch (err) {
+      json(res, 500, {
+        ok: false,
+        url: "http://127.0.0.1:8897",
         message: err instanceof Error ? err.message : String(err),
       });
     }

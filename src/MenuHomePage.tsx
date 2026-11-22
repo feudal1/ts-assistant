@@ -17,6 +17,7 @@ import { openRootTabAsPopup } from "./openRootTabAsPopup";
 import { fileAddressToDufsPath, requestFileBrowserJump } from "./fileBrowserAddress";
 import { openDshWeb } from "./dshWeb";
 import { openStockWeb } from "./stockWeb";
+import { openLazy3dWeb } from "./lazy3dWeb";
 import { pageIconUrl } from "./pageIcons";
 
 type MenuHomePageProps = {
@@ -41,6 +42,9 @@ export default function MenuHomePage({ tab, selectTab }: MenuHomePageProps) {
   const [stockBusy, setStockBusy] = useState(false);
   const [stockError, setStockError] = useState("");
   const [stockUrl, setStockUrl] = useState("");
+  const [lazy3dBusy, setLazy3dBusy] = useState(false);
+  const [lazy3dError, setLazy3dError] = useState("");
+  const [lazy3dUrl, setLazy3dUrl] = useState("");
   const chili3dProjectPath = useChili3dProjectPath();
 
   // 未配置 Chili3D 本地项目地址时不显示对应页（配置入口在通用设置）
@@ -101,6 +105,26 @@ export default function MenuHomePage({ tab, selectTab }: MenuHomePageProps) {
     }
   }, [stockBusy]);
 
+  const openLazy3d = useCallback(async () => {
+    if (lazy3dBusy) return;
+    setLazy3dBusy(true);
+    setLazy3dError("");
+    setLazy3dUrl("");
+    try {
+      const result = await openLazy3dWeb();
+      if (!result.ok) {
+        setLazy3dError(result.message);
+        return;
+      }
+      if (result.opened === false) {
+        setLazy3dError(result.message || "浏览器拦截了自动打开，请点下面的链接：");
+        setLazy3dUrl(result.url || "");
+      }
+    } finally {
+      setLazy3dBusy(false);
+    }
+  }, [lazy3dBusy]);
+
   const kw = search.trim().toLowerCase();
   const tabHit = (id: RootTab) => ROOT_TAB_LABELS[id].toLowerCase().includes(kw);
 
@@ -137,6 +161,20 @@ export default function MenuHomePage({ tab, selectTab }: MenuHomePageProps) {
           onClick={() => void openDsh()}
         >
           {dshBusy ? "正在启动…" : link.label}
+        </button>
+      );
+    }
+    if (link.id === "lazy3d-web") {
+      return (
+        <button
+          key={link.id}
+          type="button"
+          className="menu-home-item"
+          title={lazy3dError || link.title}
+          disabled={lazy3dBusy}
+          onClick={() => void openLazy3d()}
+        >
+          {lazy3dBusy ? "正在启动…" : link.label}
         </button>
       );
     }
@@ -241,6 +279,16 @@ export default function MenuHomePage({ tab, selectTab }: MenuHomePageProps) {
                   {dshUrl ? (
                     <a href={dshUrl} target="dsh_web" rel="noreferrer">
                       打开 DeepSeek Harness
+                    </a>
+                  ) : null}
+                </div>
+              ) : null}
+              {sec.links.some((link) => link.id === "lazy3d-web") && lazy3dError ? (
+                <div className="menu-home-link-error">
+                  {lazy3dError}
+                  {lazy3dUrl ? (
+                    <a href={lazy3dUrl} target="lazy3d_web" rel="noreferrer">
+                      打开 懒石3D
                     </a>
                   ) : null}
                 </div>
