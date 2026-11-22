@@ -349,7 +349,7 @@ async function readGitCodeVersion() {
   }
 }
 
-const GIT_PULL_OPTS = { windowsHide: true, timeout: 120_000, maxBuffer: 10 * 1024 * 1024 };const BUILD_WEB_OPTS = { windowsHide: true, timeout: 180_000, maxBuffer: 20 * 1024 * 1024 };
+const GIT_PULL_OPTS = { windowsHide: true, timeout: 120_000, maxBuffer: 10 * 1024 * 1024 };const BUILD_WEB_OPTS = { windowsHide: true, timeout: 600_000, maxBuffer: 20 * 1024 * 1024 };
 
 /** 「Git 记录」页：主仓库（code）+ 各子模块的提交记录 / 分支版本 / 时间，只读。 */
 const GIT_LOG_OPTS = { windowsHide: true, timeout: 15_000, maxBuffer: 20 * 1024 * 1024 };
@@ -463,19 +463,20 @@ async function runBuildWebNow() {
   if (buildWebInFlight) return buildWebInFlight;
   buildWebInFlight = (async () => {
     // Node 20.12+/22+/24 在 Windows 上 execFile("npm.cmd") 会抛 spawn EINVAL
-    //（CVE-2024-27980：.cmd/.bat 不能无 shell 直接 spawn）。改走 node.exe + 本地 vite。
-    const viteJs = path.join(PROJECT_ROOT, "node_modules", "vite", "bin", "vite.js");
-    if (!existsSync(viteJs)) {
+    //（CVE-2024-27980：.cmd/.bat 不能无 shell 直接 spawn）。改走 node.exe + 本地脚本。
+    // 脚本内部先打到临时目录、成功后整体换名，失败不清空在用的旧产物。
+    const buildScript = path.join(PROJECT_ROOT, "scripts", "build-web.mjs");
+    if (!existsSync(buildScript)) {
       return {
         success: false,
-        message: `找不到 ${viteJs}，请先在项目目录执行 npm install`,
+        message: `找不到 ${buildScript}`,
         builtAt: readDistWebBuiltAt(),
       };
     }
     try {
       const { stdout, stderr } = await execFileAsync(
         process.execPath,
-        [viteJs, "build", "--mode", "web", "--outDir", "dist-web"],
+        [buildScript],
         {
           ...BUILD_WEB_OPTS,
           cwd: PROJECT_ROOT,

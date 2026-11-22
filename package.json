@@ -19,7 +19,7 @@
     "dev:desktop": "npm run dev:all",
     "build": "tsc -b && vite build",
     "build:bundle": "vite build",
-    "build:web": "vite build --mode web --outDir dist-web",
+    "build:web": "node scripts/build-web.mjs",
     "typecheck": "tsc -b",
     "preview": "vite preview",
     "preview:web": "vite preview --mode web --outDir dist-web --port 4173 --strictPort --host",

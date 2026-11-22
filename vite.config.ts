@@ -560,7 +560,7 @@ export default defineConfig(({ mode }) => ({
     },
     watch: {
       // build:web / electron 主进程产物只是构建输出，变化不该触发 dev 页面整页 reload
-      ignored: ["**/dist-web/**", "**/dist-electron/**"],
+      ignored: ["**/dist-web/**", "**/dist-web.build-*/**", "**/dist-web.old-*/**", "**/dist-electron/**"],
     },
   },
   /**
