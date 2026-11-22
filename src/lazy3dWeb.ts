@@ -18,7 +18,10 @@ export type Lazy3dWebResult = {
 export async function openLazy3dWeb(): Promise<Lazy3dWebResult> {
   let data: Lazy3dWebResult;
   try {
-    const res = await fetch(`${getChatProxyOrigin()}/api/lazy3d-web`, { method: "POST" });
+    const res = await fetch(`${getChatProxyOrigin()}/api/lazy3d-web`, {
+      method: "POST",
+      signal: AbortSignal.timeout(45_000),
+    });
     data = (await res.json()) as Lazy3dWebResult;
     if (!res.ok && data.ok !== false) {
       data = { ok: false, message: `打开懒石3D失败：HTTP ${res.status}。` };
