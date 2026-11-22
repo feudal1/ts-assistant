@@ -10546,7 +10546,15 @@ html {
 .ai-price-frame { fill: none; stroke: #e5e6eb; stroke-width: 1; }
 .ai-price-tick { font-size: 12px; fill: #86909c; }
 .ai-price-axis { font-size: 12px; fill: #4e5969; }
-.ai-price-label { font-size: 10.5px; fill: #4e5969; pointer-events: none; }
+.ai-price-label {
+  font-size: 10.5px;
+  fill: #4e5969;
+  pointer-events: none;
+  paint-order: stroke;
+  stroke: #fff;
+  stroke-width: 3px;
+  stroke-linejoin: round;
+}
 .ai-price-label--dim { fill: #d0d3d9; }
 .ai-price-label--hover { fill: #1d2129; font-weight: 700; }
 .ai-price-dot { stroke: #fff; stroke-width: 1.5; cursor: pointer; }

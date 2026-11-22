@@ -46,24 +46,43 @@ function plotPoints(): Plotted[] {
   });
 }
 
-/** 简单标签避让：默认放点上；与已放标签重叠就挪到点下，再不行继续下移 */
-function layoutLabels(points: Plotted[]): Map<string, number> {
+type LabelPos = { x: number; y: number; anchor: "start" | "end" };
+
+/** 简单标签避让：候选 点右上→右下→左上→左下→继续上下错开，取第一个不与已放标签重叠的 */
+function layoutLabels(points: Plotted[]): Map<string, LabelPos> {
   const LABEL_H = 13;
   const rects: { x1: number; x2: number; y1: number; y2: number }[] = [];
-  const out = new Map<string, number>();
+  const out = new Map<string, LabelPos>();
   const ordered = [...points].sort((a, b) => a.x - b.x);
   for (const p of ordered) {
-    const x1 = p.x + 8;
     const w = p.name.length * 6.4;
-    const overlaps = (y1: number, y2: number) =>
-      rects.some((r) => x1 < r.x2 && x1 + w > r.x1 && y1 < r.y2 && y2 > r.y1);
-    let ly = p.y - 4; // 文字 baseline，默认点上方
-    if (overlaps(ly - LABEL_H, ly)) {
-      ly = p.y + LABEL_H + 2;
-      while (overlaps(ly - LABEL_H, ly) && ly < p.y + LABEL_H * 4) ly += LABEL_H;
+    const rightOverflows = p.x + 8 + w > MARGIN.left + PLOT_W;
+    // x1 = 文字盒左缘；anchor=end 时从点左侧向左排
+    const candidates: LabelPos[] = [];
+    const add = (anchor: "start" | "end", x1: number, y: number) =>
+      candidates.push({ anchor, x: anchor === "start" ? x1 : x1 + w, y });
+    for (const anchor of (rightOverflows ? ["end", "start"] : ["start", "end"]) as const) {
+      const lx = anchor === "start" ? p.x + 8 : p.x - 8 - w;
+      add(anchor, lx, p.y - 4);
+      add(anchor, lx, p.y + LABEL_H + 2);
+      for (let i = 1; i <= 4; i++) {
+        add(anchor, lx, p.y - 4 - i * LABEL_H);
+        add(anchor, lx, p.y + LABEL_H + 2 + i * LABEL_H);
+      }
     }
-    out.set(p.name, ly);
-    rects.push({ x1, x2: x1 + w, y1: ly - LABEL_H, y2: ly });
+    let best = candidates[0];
+    for (const c of candidates) {
+      const x1 = c.anchor === "start" ? c.x : c.x - w;
+      const x2 = x1 + w;
+      const y1 = c.y - LABEL_H;
+      if (!rects.some((r) => x1 < r.x2 && x2 > r.x1 && y1 < r.y2 && c.y > r.y1)) {
+        best = c;
+        break;
+      }
+    }
+    const bx1 = best.anchor === "start" ? best.x : best.x - w;
+    out.set(p.name, best);
+    rects.push({ x1: bx1, x2: bx1 + w, y1: best.y - LABEL_H, y2: best.y });
   }
   return out;
 }
@@ -161,24 +180,6 @@ export default function AiModelPricePage() {
           Artificial Analysis Intelligence Index → 越上越强
         </text>
 
-        {/* 标签（画在点下层，避让已算的 y） */}
-        {points.map((p) => (
-          <text
-            key={`l${p.name}`}
-            x={p.x + 8}
-            y={labelY.get(p.name) ?? p.y - 4}
-            className={
-              isDim(p)
-                ? "ai-price-label ai-price-label--dim"
-                : hoverName === p.name
-                  ? "ai-price-label ai-price-label--hover"
-                  : "ai-price-label"
-            }
-          >
-            {p.name}
-          </text>
-        ))}
-
         {/* 散点 */}
         {points.map((p) => (
           <circle
@@ -197,6 +198,28 @@ export default function AiModelPricePage() {
             </title>
           </circle>
         ))}
+
+        {/* 标签（画在点上层 + 白描边光晕，避让已算好的位置） */}
+        {points.map((p) => {
+          const lp = labelY.get(p.name);
+          return (
+            <text
+              key={`l${p.name}`}
+              x={lp?.x ?? p.x + 8}
+              y={lp?.y ?? p.y - 4}
+              textAnchor={lp?.anchor ?? "start"}
+              className={
+                isDim(p)
+                  ? "ai-price-label ai-price-label--dim"
+                  : hoverName === p.name
+                    ? "ai-price-label ai-price-label--hover"
+                    : "ai-price-label"
+              }
+            >
+              {p.name}
+            </text>
+          );
+        })}
       </svg>
 
       <table className="ai-price-table">
