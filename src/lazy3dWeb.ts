@@ -2,6 +2,11 @@ import { getChatProxyOrigin } from "./chatProxyUrl";
 import { getElectronApi } from "./electronApi";
 
 export const LAZY3D_URL = "http://127.0.0.1:8897";
+/** 打开地址跟随当前访问主机：组网/局域网设备拿到的 127.0.0.1 指向设备自己。 */
+function lazy3dOpenUrl(): string {
+  const host = typeof window !== "undefined" && window.location.hostname;
+  return `http://${host || "127.0.0.1"}:8897`;
+}
 /** 固定标签页名，每次点开都用同一个懒石3D标签页 */
 const LAZY3D_WINDOW_NAME = "lazy3d_web";
 
@@ -35,7 +40,7 @@ export async function openLazy3dWeb(): Promise<Lazy3dWebResult> {
   if (!data.ok) {
     return { ok: false, message: data.message || "打开懒石3D失败" };
   }
-  const url = data.url || LAZY3D_URL;
+  const url = lazy3dOpenUrl();
   const api = getElectronApi();
   if (api?.openExternalUrl) {
     void api.openExternalUrl(url);
