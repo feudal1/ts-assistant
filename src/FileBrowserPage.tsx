@@ -5,7 +5,11 @@
  */
 import { useCallback, useEffect, useState } from "react";
 import { getChatProxyOrigin } from "./chatProxyUrl";
-import { fileAddressToDufsPath } from "./fileBrowserAddress";
+import {
+  FILE_BROWSER_JUMP_EVENT,
+  fileAddressToDufsPath,
+  takePendingFileBrowserJump,
+} from "./fileBrowserAddress";
 
 const FILE_BROWSER_PORT = 8788;
 
@@ -49,16 +53,37 @@ export default function FileBrowserPage() {
     };
   }, []);
 
-  const jump = useCallback(() => {
-    const result = fileAddressToDufsPath(address);
-    if ("error" in result) {
-      setError(result.error);
-      return;
-    }
-    setError("");
-    const base = baseUrl || `http://${window.location.hostname}:${FILE_BROWSER_PORT}`;
-    setFrameUrl(`${base}${result.path}`);
-  }, [address, baseUrl]);
+  const jumpTo = useCallback(
+    (raw: string) => {
+      const result = fileAddressToDufsPath(raw);
+      if ("error" in result) {
+        setError(result.error);
+        return;
+      }
+      setError("");
+      const base = baseUrl || `http://${window.location.hostname}:${FILE_BROWSER_PORT}`;
+      setFrameUrl(`${base}${result.path}`);
+    },
+    [baseUrl],
+  );
+
+  const jump = useCallback(() => jumpTo(address), [address, jumpTo]);
+
+  // 跨页跳转：菜单主页搜索框识别到地址 → 带着地址切到本页；本页已打开时走事件
+  useEffect(() => {
+    const consume = (raw: string) => {
+      setAddress(raw);
+      jumpTo(raw);
+    };
+    const pending = takePendingFileBrowserJump();
+    if (pending) consume(pending);
+    const onJump = (event: Event) => {
+      const raw = (event as CustomEvent<string>).detail;
+      if (typeof raw === "string" && raw) consume(raw);
+    };
+    window.addEventListener(FILE_BROWSER_JUMP_EVENT, onJump);
+    return () => window.removeEventListener(FILE_BROWSER_JUMP_EVENT, onJump);
+  }, [jumpTo]);
 
   const openExternal = useCallback(() => {
     if (!frameUrl) return;

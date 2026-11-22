@@ -14,6 +14,7 @@ import {
   type RootTab,
 } from "./rootTabs";
 import { openRootTabAsPopup } from "./openRootTabAsPopup";
+import { fileAddressToDufsPath, requestFileBrowserJump } from "./fileBrowserAddress";
 import { openDshWeb } from "./dshWeb";
 import { openStockWeb } from "./stockWeb";
 import { pageIconUrl } from "./pageIcons";
@@ -103,6 +104,13 @@ export default function MenuHomePage({ tab, selectTab }: MenuHomePageProps) {
   const kw = search.trim().toLowerCase();
   const tabHit = (id: RootTab) => ROOT_TAB_LABELS[id].toLowerCase().includes(kw);
 
+  // 搜索框里粘的是文件地址（E:\…、search-ms:…、file://…）→ 给「在文件浏览器打开」直跳
+  const addrJump = kw ? fileAddressToDufsPath(search) : null;
+  const jumpToFileBrowser = useCallback(() => {
+    requestFileBrowserJump(search);
+    openTab("fileBrowser");
+  }, [search, openTab]);
+
   const renderLink = (link: RootNavLink) => {
     if (link.url) {
       return (
@@ -173,11 +181,26 @@ export default function MenuHomePage({ tab, selectTab }: MenuHomePageProps) {
       <input
         type="search"
         className="menu-home-search"
-        placeholder="搜索页面…"
+        placeholder="搜索页面…（粘文件地址 E:\… 可直接跳文件浏览器）"
         value={search}
         onChange={(event) => setSearch(event.target.value)}
+        onKeyDown={(event) => {
+          if (event.key === "Enter" && addrJump && "path" in addrJump) {
+            jumpToFileBrowser();
+          }
+        }}
         autoFocus={autoFocusSearch}
       />
+      {addrJump && "path" in addrJump ? (
+        <button
+          type="button"
+          className="menu-home-addr-jump"
+          title={`在文件浏览器打开 ${addrJump.path}`}
+          onClick={jumpToFileBrowser}
+        >
+          在文件浏览器打开：{addrJump.path}
+        </button>
+      ) : null}
       {pageUrlHint ? (
         <p className="menu-home-hint">
           每个页面都有独立地址，浏览器直接输入即可打开，如 {pageUrlHint}

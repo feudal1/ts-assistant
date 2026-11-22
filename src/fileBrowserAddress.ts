@@ -8,6 +8,23 @@
  */
 export type FileAddressResult = { path: string } | { error: string };
 
+/** 供其他页触发「文件浏览器」页地址跳转的自定义事件名（detail = 原始地址文本） */
+export const FILE_BROWSER_JUMP_EVENT = "file-browser:jump";
+
+/** 跨页待跳转地址：菜单主页识别到地址 → 切页签后由文件浏览器页读取并清掉 */
+let pendingJump: string | null = null;
+
+export function requestFileBrowserJump(rawAddress: string): void {
+  pendingJump = rawAddress;
+  window.dispatchEvent(new CustomEvent(FILE_BROWSER_JUMP_EVENT, { detail: rawAddress }));
+}
+
+export function takePendingFileBrowserJump(): string | null {
+  const value = pendingJump;
+  pendingJump = null;
+  return value;
+}
+
 function stripQuotes(raw: string): string {
   return raw.trim().replace(/^["'“”]+|["'“”]+$/g, "").trim();
 }
