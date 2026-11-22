@@ -55,7 +55,7 @@ function Start-DailyQuiz {
     "daily-quiz skipped: $today already on bilibili" | Out-File -FilePath $status -Append -Encoding utf8
     return
   }
-  # 后台跑互动视频管线：出题 -> 渲染卡 -> 13P 上传 -> 提交剧情树
+  # 后台跑每日两题B站管线：出题 -> 渲染卡 -> 6P 上传 -> 提交剧情树
   # （需 chat-proxy 起好出题；B站分P限速重试可能要十几分钟）
   Start-Process -FilePath 'conhost' -ArgumentList '--headless','py','-3.12','-X','utf8','E:\tools\biliup\daily_quiz_video.py' `
     -WorkingDirectory 'E:\tools\biliup' | Out-Null
