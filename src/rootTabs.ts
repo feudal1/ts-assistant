@@ -76,6 +76,7 @@ export type RootTab =
   | "aiMonitor"
   | "mathVideos"
   | "dailyQuiz"
+  | "fileBrowser"
   | "modMonitor";
 
 export const ROOT_TAB_IDS: readonly RootTab[] = [
@@ -154,6 +155,7 @@ export const ROOT_TAB_IDS: readonly RootTab[] = [
   "aiMonitor",
   "mathVideos",
   "dailyQuiz",
+  "fileBrowser",
   "modMonitor",
 ];
 
@@ -233,6 +235,7 @@ export const ROOT_TAB_LABELS: Record<RootTab, string> = {
   aiMonitor: "AI 监控室",
   mathVideos: "数学视频",
   dailyQuiz: "每日两题",
+  fileBrowser: "文件浏览器",
   modMonitor: "Mod 监控",
 };
 
@@ -321,6 +324,7 @@ export const ROOT_NAV_ITEMS: readonly RootNavItem[] = [
           "partDrawingDimensions",
           "drawingTolerance",
           "benddimVisuals",
+          "fileBrowser",
         ],
         links: [
           {

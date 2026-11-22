@@ -32,6 +32,7 @@ import { handleCompanion } from "./feudalworldCompanion.mjs";
 import { handleTeacher } from "./feudalworldTeacher.mjs";
 import { ensureDshWeb } from "./dshWeb.mjs";
 import { ensureStockWeb } from "./stockWeb.mjs";
+import { ensureDufsWeb } from "./dufsWeb.mjs";
 import { handleChatLite, handleChatLiteCapture, handleChatLiteHistory } from "./chatLiteHarness.mjs";
 import dotenv from "dotenv";
 import { XMLParser } from "fast-xml-parser";
@@ -6751,6 +6752,22 @@ const server = createServer(async (req, res) => {
       json(res, 500, {
         ok: false,
         url: "http://localhost:5174",
+        message: err instanceof Error ? err.message : String(err),
+      });
+    }
+    return;
+  }
+
+  // 「文件浏览器」页：8788 未响应时后台拉起 python-tools/bin/dufs.exe（junction 根 = 盘符目录），就绪后由页面 iframe 打开。
+  const fileBrowserPath = String(req.url || "").split(/[?#]/)[0];
+  if (fileBrowserPath === "/api/file-browser" && (req.method === "POST" || req.method === "GET")) {
+    try {
+      const result = await ensureDufsWeb();
+      json(res, result.ok ? 200 : 500, result);
+    } catch (err) {
+      json(res, 500, {
+        ok: false,
+        url: "http://127.0.0.1:8788",
         message: err instanceof Error ? err.message : String(err),
       });
     }

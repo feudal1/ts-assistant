@@ -76,6 +76,7 @@ const AiMonitorRoomPage = lazy(() => import("./AiMonitorRoomPage"));
 const MathVideosPage = lazy(() => import("./MathVideosPage"));
 const DailyQuizPage = lazy(() => import("./DailyQuizPage"));
 const ModMonitorPage = lazy(() => import("./ModMonitorPage"));
+const FileBrowserPage = lazy(() => import("./FileBrowserPage"));
 import { installAgentPageApi, setAgentPageState } from "./agentPageApi";
 import { startFeudal3dViewSync } from "./feudal3dViewSync";
 import {
@@ -426,6 +427,7 @@ export default function App() {
   const isSketchTab = tab === "sketch";
   const isKagurataisenTab = tab === "kagurataisen";
   const isGithubTab = tab === "github";
+  const isFileBrowserTab = tab === "fileBrowser";
 
   useEffect(() => {
     ensureSwCommandAiBatchSchedulerStarted();
@@ -523,7 +525,9 @@ export default function App() {
                 ? "root-main root-main--kagurataisen-tab"
                 : isGithubTab
                   ? "root-main root-main--github-tab"
-                  : "root-main";
+                  : isFileBrowserTab
+                    ? "root-main root-main--file-browser-tab"
+                    : "root-main";
 
   const tabBody =
     tab === DEFAULT_ROOT_TAB ? (
@@ -674,6 +678,8 @@ export default function App() {
       <DailyQuizPage />
     ) : tab === "modMonitor" ? (
       <ModMonitorPage />
+    ) : tab === "fileBrowser" ? (
+      <FileBrowserPage />
     ) : null;
 
   // musicRoom 不进上面的三元：常驻实例切页签不卸载（B站 iframe 重载会从头播）

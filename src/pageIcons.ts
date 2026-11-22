@@ -84,6 +84,7 @@ export const PAGE_ICON_FILE_BY_TAB: Record<RootTab, string> = {
   mathVideos: "chr_1030.png", // 米浴（复用：讲题视频 TTS 音色）
   dailyQuiz: "chr_1030.png", // 米浴（复用：每日两题互动视频同音色）
   modMonitor: "chr_1069.png", // 樱花千代王（复用：同为监控类页面）
+  fileBrowser: "file-browser.svg", // 文件浏览器（SVG 图标）
 };
 
 /** 页面图标完整 URL：兼容 Vite 开发（http 路径式地址）与 Electron 打包（file:// 相对路径） */

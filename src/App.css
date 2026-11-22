@@ -1816,6 +1816,83 @@ html.detached-window-orb #root {
   flex-direction: column;
 }
 
+/* 文件浏览器 iframe：铺满主区，禁止整页滚动 */
+.root-main--file-browser-tab {
+  overflow: hidden;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.file-browser-page {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.file-browser-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-bottom: 1px solid #e5e6eb;
+  background: #fff;
+}
+
+.file-browser-bar input {
+  flex: 1;
+  min-width: 0;
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid #c9cdd4;
+  border-radius: 6px;
+  font-size: 13px;
+}
+
+.file-browser-bar button {
+  height: 32px;
+  padding: 0 12px;
+  border: 1px solid #c9cdd4;
+  border-radius: 6px;
+  background: #fff;
+  cursor: pointer;
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.file-browser-bar button:hover:not(:disabled) {
+  color: #165dff;
+  border-color: #165dff;
+}
+
+.file-browser-bar button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.file-browser-status {
+  padding: 24px;
+  color: #86909c;
+  font-size: 13px;
+}
+
+.file-browser-error {
+  padding: 8px 12px;
+  color: #cb2634;
+  font-size: 13px;
+  background: #ffece8;
+}
+
+.file-browser-frame {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  border: 0;
+  background: #fff;
+}
+
 /* 神楽大戦 iframe：铺满主区，禁止整页滚动 */
 .root-main--kagurataisen-tab {
   overflow: hidden;

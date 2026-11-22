@@ -16,6 +16,12 @@
 - **手机来电/短信/App 通知上任务栏（SmsForwarder）**：安卓装 SmsForwarder（短信转发器，pppscn/SmsForwarder，Gitee 镜像 pp/SmsForwarder），发送通道加 Webhook → POST `http://<电脑IP>:8787/api/sms-forwarder`。chat-proxy 端点收默认 form（from/content）或 JSON（{"from","title","content"} 或整段 {"text"}），拼成 `[手机] …` 投 `/api/taskbar-notify` 队列（任务栏铃铛弹出来），历史落 `相关文档/设计笔记/phone-events.jsonl`。前提手机与电脑同网（防火墙已有 kaoyan-apk 8787 放行规则）；手机不在局域网可让手机走 Tailscale 打 `http://<tailscale-ip>:8787`。
 - 已下线模块：SW 命令页面（swCommands）、PA Agent 页面（工具本体在 `E:\别人的code\PA_Agent`，部署笔记见原仓库 `PA_AGENT_DEPLOY.md`）、KiraAI / Kira 对话页面与后端控制。
 
+## 文件浏览器
+
+- 「文件浏览器」页（`src/FileBrowserPage.tsx`）内嵌 dufs 网页文件浏览器（`../python-tools/bin/dufs.exe`，端口 8788，只读浏览/下载）；服务没跑时页面走 `POST /api/file-browser`（`server/dufsWeb.mjs` ensureDufsWeb）自动拉起，日志 `.local/dufs-web.log`。
+- dufs 服务根 = `../python-tools/bin/dufs-root`（运行时产物，gitignore）：里面是**每个盘一个 junction**（C → C:\、E → E:\，ensure 时自动补齐，Node `symlinkSync(..., "junction")`），网页路径 `/<盘符>/<路径>`，如 `E:\code\a` = `/E/code/a`。
+- 顶栏地址框粘贴即跳（`src/fileBrowserAddress.ts` fileAddressToDufsPath）：普通盘符路径、`file:///` 链接、资源管理器「搜索结果」`search-ms:` 地址（取 `crumb=location:` 解码）、dufs 链接全收；iframe 主机跟随当前访问主机（局域网手机直连也能看）。
+
 ## Feudal3D
 
 建模源码在同级仓库 `../feudal3d`（code 的子模块，`npm run dev` 单独开在 5183，不依赖本仓库）。本仓库 `src/Feudal3d*`、`src/feudal3d*` 只再导出那边的文件，页签仍从这里进。改功能改 `feudal3d` 仓库。
