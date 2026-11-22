@@ -1,323 +1,176 @@
-import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
-import { getChatProxyOrigin } from "./chatProxyUrl";
+import type { CSSProperties } from "react";
 
-type ModStep = {
-  seq: number;
-  label: string;
-  note?: string;
-  caller?: string;
-  ts: string;
-  meshes?: string[];
-  bones?: boolean;
-  branch?: string;
-  base?: number | null;
-  bad?: boolean;
-  views?: string[];
-  bviews?: string[];
-  ver?: number;
-  changes?: { bone_moves?: number; vg_changes?: number; lines?: string[] };
+type Term = {
+  name: string;
+  cn: string;
+  color?: string;
+  note: string;
 };
-type ModProject = { id: string; steps: ModStep[] };
 
-const VIEW_LABELS: Record<string, string> = {
-  front: "正面",
-  back: "背面",
-  side: "侧面",
-  top: "俯视",
-  pose_rot_back: "改动骨前弯·背",
-  pose_rot_front: "改动骨前弯·正",
-  pose_rot_side: "改动骨前弯·侧",
-  pose_rot2_back: "改动骨侧弯·背",
-  pose_rot2_front: "改动骨侧弯·正",
-  pose_rot2_side: "改动骨侧弯·侧",
-  phys_chest_front: "物理·胸·正",
-  phys_chest_side: "物理·胸·侧",
-  phys_chest_back: "物理·胸·背",
-  phys_veil_front: "物理·头纱·正",
-  phys_veil_side: "物理·头纱·侧",
-  phys_veil_back: "物理·头纱·背",
-  phys_sleeve_front: "物理·袖·正",
-  phys_sleeve_side: "物理·袖·侧",
-  phys_sleeve_back: "物理·袖·背",
-  elbow_front: "折肘90°·正",
-  elbow_back: "折肘90°·背",
-  elbow_side: "折肘90°·侧",
-  elbowu_front: "屈肘向上90°·正",
-  elbowu_back: "屈肘向上90°·背",
-  elbowu_side: "屈肘向上90°·侧",
-  elbow1_front: "右肘特写·前",
-  elbow1_side: "右肘特写·侧",
-  elbow1_back: "右肘特写·后",
-  phys_elbow_side: "折肘物理·侧",
-  phys_elbow_front: "折肘物理·前",
+// ---------- 头巾(_20) ----------
+const VEIL_TERMS: Term[] = [
+  { name: "VlIL", cn: "内带·左", color: "#e03333", note: "头巾内侧宽带·左,9 节链(VlIL_00~08+end),链组 VlIL_end,700 顶点" },
+  { name: "VlIR", cn: "内带·右", color: "#ff8c1a", note: "头巾内侧宽带·右,9 节链,链组 VlIR_end,700 顶点" },
+  { name: "VlTL", cn: "尾带·左", color: "#3380e0", note: "头巾外侧长尾带·左,9 节链,链组 VlTL_end,264 顶点" },
+  { name: "VlTR", cn: "尾带·右", color: "#33c2e0", note: "头巾外侧长尾带·右,9 节链,链组 VlTR_end,264 顶点" },
+  { name: "Head", cn: "头骨", color: "#bfbfbf", note: "带顶 12% 渐混 Head,贴头部分保持刚性;Vl 根节(VlXX_00)全挂 Head" },
+];
+
+// ---------- 白花/流苏(yifu) ----------
+const FLOWER_TERMS: Term[] = [
+  { name: "花头", cn: "星形+花瓣", color: "#ffd700", note: "yifu 头顶部(c6~c11,~220v),绑 Head,跟头部动,无物理(本来就该刚性)" },
+  { name: "FlL", cn: "流苏·左", color: "#ff4dd2", note: "花下垂吊穗·左(x<0),FlL_00~02+end 3 节,链组 FlL_end,532 顶点" },
+  { name: "FlR", cn: "流苏·右", color: "#33c2e0", note: "花下垂吊穗·右(x>0),FlR_00~02+end 3 节,链组 FlR_end,532 顶点" },
+  { name: "大蝴蝶结", cn: "背中灰蝶结", note: "yifu 中部大件,绑 Spine,刚性" },
+  { name: "后腰蝴蝶结", cn: "c0~c3", note: "yifu 下部 z0.97~1.04 四片(~750v),绑 Spine_0,刚性" },
+];
+
+// ---------- 头发(_20 hair 子网格) ----------
+const HAIR_TERMS: Term[] = [
+  { name: "Hair_B", cn: "背中链", color: "#f22626", note: "红色:背中主发链 9 节(B_00~07),后中下散发梢" },
+  { name: "Hair_La", cn: "左侧链·内", color: "#1ad933", note: "绿色:左侧一缕+麻花辫(7 节)" },
+  { name: "Hair_Lb", cn: "左侧链·辫", color: "#59f259", note: "浅绿:麻花辫主体(5 节)" },
+  { name: "Hair_Lc", cn: "左侧链·碎", color: "#99ff33", note: "黄绿:左侧碎发(5 节)" },
+  { name: "Hair_Ld", cn: "左侧链·外", color: "#00994d", note: "深绿:左外侧缕(9 节)" },
+  { name: "Hair_Ra", cn: "右侧链·内", color: "#1a80ff", note: "蓝:右侧一缕(9 节)" },
+  { name: "Hair_Rb", cn: "右侧链·中", color: "#4db3ff", note: "浅蓝(5 节)" },
+  { name: "Hair_Rc", cn: "右侧链·碎", color: "#00d9e6", note: "青(5 节)" },
+  { name: "Hair_Rd", cn: "右侧链·外", note: "#0059cc", note: "深蓝:右外侧缕(9 节)" },
+  { name: "Hair_F*", cn: "前/鬓链", note: "Fa~Fi 9 条短链(2~3 节),前额鬓角碎发(图上被头冠罩住)" },
+  { name: "hair·Head", cn: "发根部", color: "#8c8c8c", note: "灰:hair 内 ~7500v 绑 Head,贴头皮发根(刚性)" },
+  { name: "hair2", cn: "刘海/头冠壳", color: "#404040", note: "深灰:17291v 全绑 Head,整片刚性" },
+];
+
+// ---------- 袖子(_00) ----------
+const SLEEVE_TERMS: Term[] = [
+  { name: "SlvL_c_n / SlvR_c_n", cn: "袖链", note: "左右各 7 列(c0~6)×7 节(n0~6),共 98 骨;根节挂 L/R_UpperArm" },
+  { name: "Slv 限位", cn: "渐松", note: "angleLimitRad 0.10→1.57 梯度:列0-1 近刚性(锚定列),袖口渐松" },
+  { name: "Slv 碰撞", cn: "flag=-1", note: "撞一切;配 4 颗手臂胶囊防穿" },
+];
+
+// ---------- 其它子网格 ----------
+const MESH_TERMS: Term[] = [
+  { name: "Group_0_Sub_5__yifu", cn: "衣饰件", note: "_00 身体 14410v:花/流苏/蝴蝶结/衣片都在这" },
+  { name: "Group_0_Sub_0__body", cn: "身体", note: "_00 19022v:皮肤主体" },
+  { name: "Group_0_Sub_3__dress2", cn: "裙/下装", note: "_00 18867v" },
+  { name: "Group_0_Sub_4__jin", cn: "金属饰件", note: "_00 6663v:领口金饰等" },
+  { name: "Group_0_Sub_1__metal2", cn: "头饰金属", note: "_00 1188v(全绑 Head)+ _20 占位" },
+  { name: "Group_0_Sub_2__face", cn: "脸/头巾", note: "_20 1928v:面部+头巾布条" },
+  { name: "eye/body/hei/yifu 占位", cn: "占位件", note: "_20 里的 4 个 3 顶点占位网格(对应 _00 实体)" },
+];
+
+// ---------- 碰撞 ----------
+const CAPS_TERMS: Term[] = [
+  { name: "头球", cn: "Head 球", note: "原生,r≈0.08,flag=-1" },
+  { name: "颈胶囊", cn: "Spine_2→Neck_1", note: "_20 链内,r≈0.045,flag=2(只撞头巾)" },
+  { name: "胸胶囊", cn: "Spine_0→Spine_2", note: "_20 链内,r≈0.095,flag=2(只撞头巾)" },
+  { name: "肩胶囊×2", cn: "L/R_Shoulder", note: "原生,flag=-1" },
+  { name: "腿胶囊×2", cn: "Thigh→Shin", note: "原生 r0.08~0.10,flag=-1" },
+  { name: "髋腰胶囊", cn: "Hip→Spine", note: "原生" },
+  { name: "臂胶囊×4", cn: "上臂/小臂", note: "_00 链内,上臂 r0.028/0.026、小臂 r0.022/0.020,撞袖子" },
+];
+
+// ---------- 文件 ----------
+const FILE_TERMS: Term[] = [
+  { name: "cha000_20.mesh", cn: "头饰网格", note: "cha0\\cha000\\20\\ + cha003\\20\\ 两槽,~2.05MB" },
+  { name: "cha000_00.mesh", cn: "身体网格", note: "cha0\\cha000\\00\\ + cha003\\00\\ 两槽,~2.98MB" },
+  { name: "cha000_20.chain.53", cn: "头饰链", note: "cha0\\ 根 + cha000\\ + cha003\\ 三路径,24 组(Hair18+Vl4+杂)" },
+  { name: "cha000_00.chain.53", cn: "身体链", note: "cha000/001/002/003 四槽,21 组(Slv14+Fl2+杂)" },
+  { name: "cha000.skeleton.5", cn: "骨架", note: "身体骨架;Hair/Vl/Fl 骨内嵌在 mesh 里不走它" },
+];
+
+const card: CSSProperties = {
+  background: "#1e1e26",
+  border: "1px solid #333",
+  borderRadius: 10,
+  padding: 16,
+  marginBottom: 20,
 };
-const DEFAULT_VIEWS = ["front", "back", "side", "top"];
-const POLL_MS = 4000;
+const img: CSSProperties = {
+  maxWidth: 420,
+  borderRadius: 8,
+  border: "1px solid #444",
+  display: "block",
+  marginBottom: 10,
+};
+const chip = (c?: string): CSSProperties => ({
+  display: "inline-block",
+  width: 12,
+  height: 12,
+  borderRadius: 3,
+  background: c ?? "#666",
+  marginRight: 6,
+  verticalAlign: "middle",
+});
 
-function imgUrl(project: string, step: ModStep, view: string): string {
-  return `${getChatProxyOrigin()}/api/mod-monitor/img?p=${encodeURIComponent(project)}&s=${step.seq}&v=${view}&t=${step.ver ?? 0}`;
+function TermTable({ terms }: { terms: Term[] }) {
+  return (
+    <table style={{ borderCollapse: "collapse", fontSize: 13, width: "100%" }}>
+      <tbody>
+        {terms.map((t) => (
+          <tr key={t.name} style={{ borderBottom: "1px solid #2a2a32" }}>
+            <td style={{ padding: "6px 8px", whiteSpace: "nowrap", fontFamily: "Consolas,monospace", color: "#9cdcfe" }}>
+              <span style={chip(t.color)} />
+              {t.name}
+            </td>
+            <td style={{ padding: "6px 8px", color: "#ffd700", whiteSpace: "nowrap" }}>{t.cn}</td>
+            <td style={{ padding: "6px 8px", color: "#aaa" }}>{t.note}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
 }
 
 export default function ModMonitorPage() {
-  const [projects, setProjects] = useState<ModProject[]>([]);
-  const [projectId, setProjectId] = useState<string>("");
-  const [selectedSeq, setSelectedSeq] = useState<number | null>(null);
-  const [followLatest, setFollowLatest] = useState(true);
-  const [line, setLine] = useState<string>("main");
-  const [error, setError] = useState("");
-  const [lastPoll, setLastPoll] = useState("");
-  const [zoomView, setZoomView] = useState<string | null>(null);
-  const [showBones, setShowBones] = useState(false);
-  const [showBad, setShowBad] = useState(false);
-  const [stepMenu, setStepMenu] = useState<{ x: number; y: number; seq: number } | null>(null);
-  const followRef = useRef(followLatest);
-  const projectRef = useRef(projectId);
-  const lineRef = useRef(line);
-  followRef.current = followLatest;
-  projectRef.current = projectId;
-  lineRef.current = line;
-
-  const refresh = useCallback(async () => {
-    try {
-      const r = await fetch(`${getChatProxyOrigin()}/api/mod-monitor`, { cache: "no-store" });
-      const data = (await r.json()) as { projects?: ModProject[] };
-      const list = Array.isArray(data.projects) ? data.projects : [];
-      setProjects(list);
-      setError("");
-      setLastPoll(new Date().toLocaleTimeString("zh-CN", { hour12: false }));
-      const pid = projectRef.current && list.some((p) => p.id === projectRef.current)
-        ? projectRef.current
-        : (list[0]?.id ?? "");
-      if (pid !== projectRef.current) setProjectId(pid);
-      if (followRef.current) {
-        const proj = list.find((p) => p.id === pid);
-        // 只跟随 main 活线最新步：prev/弃线分支编号可能更大（存档 9000+），跨分支取 max 会把视图拽过去
-        const vis = (proj?.steps ?? []).filter((s) => !s.bad && (s.branch ?? "main") === "main");
-        const newest = vis.reduce<ModStep | null>((a, s) => (s.seq > (a?.seq ?? -1) ? s : a), null);
-        if (newest) {
-          const nb = newest.branch ?? "main";
-          if (lineRef.current !== "all" && nb !== lineRef.current) setLine(nb);
-          setSelectedSeq(newest.seq);
-        }
-      }
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-    }
-  }, []);
-
-  useEffect(() => {
-    void refresh();
-    const t = window.setInterval(() => void refresh(), POLL_MS);
-    return () => window.clearInterval(t);
-  }, [refresh]);
-
-  useEffect(() => {
-    if (!zoomView) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setZoomView(null);
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [zoomView]);
-
-  const project = projects.find((p) => p.id === projectId) ?? projects[0];
-  const allSteps = project?.steps ?? [];
-  const branchNames = [...new Set(allSteps.map((s) => s.branch ?? "main"))].sort(
-    (a, b) => (a === "main" ? -1 : b === "main" ? 1 : a.localeCompare(b)));
-  const steps = (line === "all" ? allSteps
-    : allSteps.filter((s) => (s.branch ?? "main") === line))
-    .filter((s) => showBad || !s.bad);
-  const step = steps.find((s) => s.seq === selectedSeq) ?? steps[steps.length - 1];
-  const views = step?.views?.length ? step.views : DEFAULT_VIEWS;
-  const viewSrc = (v: string) => (showBones && step?.bviews?.includes(v) ? `${v}_b` : v);
-
   return (
-    <div style={{ display: "flex", height: "100%", minHeight: 0, fontSize: 14, color: "#1f2329" }}>
-      <aside style={{ width: 280, borderRight: "1px solid #dee0e3", display: "flex", flexDirection: "column", flexShrink: 0 }}>
-        <div style={{ padding: "10px 12px", borderBottom: "1px solid #dee0e3" }}>
-          <div style={{ fontWeight: 600, marginBottom: 6 }}>Mod 制作监控</div>
-          <select
-            value={project?.id ?? ""}
-            onChange={(e) => { setProjectId(e.target.value); setSelectedSeq(null); }}
-            style={{ width: "100%", padding: "4px 6px" }}
-          >
-            {projects.map((p) => (
-              <option key={p.id} value={p.id}>{p.id}（{p.steps.length} 步）</option>
-            ))}
-          </select>
-          <label style={{ display: "flex", gap: 6, alignItems: "center", marginTop: 8, fontSize: 13 }}>
-            <input type="checkbox" checked={followLatest} onChange={(e) => setFollowLatest(e.target.checked)} />
-            跟随最新步骤
-          </label>
-          <label style={{ display: "flex", gap: 6, alignItems: "center", marginTop: 6, fontSize: 13 }}>
-            <input type="checkbox" checked={showBad} onChange={(e) => { setShowBad(e.target.checked); setSelectedSeq(null); }} />
-            显示坏步骤（{allSteps.filter((s) => s.bad).length}）
-          </label>
-          <select
-            value={line}
-            onChange={(e) => { setLine(e.target.value); setSelectedSeq(null); }}
-            style={{ width: "100%", padding: "4px 6px", marginTop: 8 }}
-          >
-            {branchNames.map((k) => {
-              const n = allSteps.filter((s) => (s.branch ?? "main") === k).length;
-              const badN = allSteps.filter((s) => (s.branch ?? "main") === k && s.bad).length;
-              return <option key={k} value={k}>{k}（{n} 步{badN ? `，${badN} 坏` : ""}）</option>;
-            })}
-            <option value="all">全部（{allSteps.length} 步）</option>
-          </select>
-        </div>
-        <div style={{ flex: 1, overflowY: "auto" }}>
-          {[...steps].reverse().map((s) => (
-            <button
-              key={s.seq}
-              onClick={(e) => { setSelectedSeq(s.seq); setFollowLatest(false); setStepMenu({ x: e.clientX, y: e.clientY, seq: s.seq }); }}
-              style={{
-                display: "block", width: "100%", textAlign: "left", padding: "8px 12px",
-                border: "none", borderBottom: "1px solid #f0f0f0", cursor: "pointer",
-                background: s.seq === step?.seq ? "#e8f3ff" : (s.bad ? "#fafafa" : "#fff"),
-                borderLeft: s.seq === step?.seq ? "3px solid #3370ff" : "3px solid transparent",
-                opacity: s.bad ? 0.55 : 1,
-              }}
-            >
-              <div style={{ fontWeight: s.seq === step?.seq ? 600 : 400 }}>
-                #{s.seq} {s.label}
-                {s.bad ? <span style={{ color: "#fff", background: "#c03639", borderRadius: 3, padding: "0 4px", marginLeft: 4, fontSize: 11 }}>坏</span> : null}
-                {(s.branch ?? "main") !== "main" ? <span style={{ color: "#646a73", border: "1px solid #dee0e3", borderRadius: 3, padding: "0 4px", marginLeft: 4, fontSize: 11 }}>{s.branch}</span> : null}
-                {s.base ? <span style={{ color: "#a15c07", border: "1px solid #f0d9b5", borderRadius: 3, padding: "0 4px", marginLeft: 4, fontSize: 11 }}>基点#{s.base}</span> : null}
-                {s.bones ? <span style={{ color: "#d4380d", marginLeft: 4, fontSize: 12 }}>骨</span> : null}
-                {s.changes && (s.changes.bone_moves || s.changes.vg_changes) ? (
-                  <span style={{ color: "#3370ff", marginLeft: 4, fontSize: 12 }}>
-                    Δ{s.changes.bone_moves ?? 0}骨/{s.changes.vg_changes ?? 0}权
-                  </span>
-                ) : null}
-              </div>
-              <div style={{ fontSize: 12, color: "#8f959e" }}>
-                {s.ts}
-                {s.caller ? ` · ${s.caller}` : ""}
-              </div>
-            </button>
-          ))}
-          {!steps.length ? (
-            <div style={{ padding: 16, color: "#8f959e" }}>
-              暂无快照。mod 脚本每步变换后跑 python run\snap_3view.py "步骤名" 即会出现在这里。
-            </div>
-          ) : null}
-        </div>
-      </aside>
-      <main style={{ flex: 1, minWidth: 0, overflowY: "auto", padding: 16 }}>
-        {error ? <div style={{ color: "#c03639", marginBottom: 8 }}>读取失败：{error}（chat-proxy 8787 没在跑？）</div> : null}
-        {step && project ? (
-          <>
-            <div style={{ marginBottom: 12 }}>
-              <div style={{ fontSize: 18, fontWeight: 600 }}>
-              #{step.seq} {step.label}
-              {step.bad ? <span style={{ color: "#fff", background: "#c03639", borderRadius: 4, padding: "1px 6px", marginLeft: 8, fontSize: 12 }}>坏</span> : null}
-              {(step.branch ?? "main") !== "main" ? <span style={{ color: "#646a73", border: "1px solid #dee0e3", borderRadius: 4, padding: "1px 6px", marginLeft: 8, fontSize: 12 }}>{step.branch}</span> : null}
-        {step?.base ? <span style={{ color: "#a15c07", border: "1px solid #f0d9b5", borderRadius: 4, padding: "1px 6px", marginLeft: 6, fontSize: 12 }}>分叉自 #{step.base}</span> : null}
-            </div>
-              <div style={{ color: "#646a73", marginTop: 4 }}>
-                {step.ts}
-                {step.note ? ` · ${step.note}` : ""}
-                {lastPoll ? ` · 上次刷新 ${lastPoll}` : ""}
-              </div>
-              {step.caller ? (
-                <div style={{ color: "#8f959e", fontSize: 12, marginTop: 4 }}>
-                  改动来源：<code>{step.caller}</code>
-                </div>
-              ) : null}
-              {step.changes?.lines?.length ? (
-                <div style={{ marginTop: 6, fontSize: 12, color: "#646a73", background: "#f5f6f7", borderRadius: 6, padding: "6px 10px" }}>
-                  {(step.changes.bone_moves ?? 0) > 0 || (step.changes.vg_changes ?? 0) > 0 ? (
-                    <div style={{ fontWeight: 600, marginBottom: 2 }}>
-                      骨骼变化 {step.changes.bone_moves ?? 0} · 权重变化 {step.changes.vg_changes ?? 0}
-                    </div>
-                  ) : null}
-                  {step.changes.lines.map((l, i) => <div key={i}>{l}</div>)}
-                </div>
-              ) : null}
-              {step.meshes?.length ? (
-                <div style={{ color: "#8f959e", fontSize: 12, marginTop: 4 }}>网格：{step.meshes.join("、")}</div>
-              ) : null}
-            </div>
-            <div style={{ marginBottom: 8, display: "flex", gap: 8, alignItems: "center" }}>
-              <button
-                onClick={() => setShowBones(!showBones)}
-                disabled={!step.bviews?.length}
-                title={step.bviews?.length ? "切换骨骼标记显示" : "此步骤无骨骼标记图（旧快照）"}
-                style={{
-                  padding: "3px 12px", borderRadius: 5, cursor: step.bviews?.length ? "pointer" : "not-allowed",
-                  border: "1px solid #dee0e3", fontSize: 13,
-                  background: showBones ? "#3370ff" : "#fff", color: showBones ? "#fff" : "#1f2329",
-                  opacity: step.bviews?.length ? 1 : 0.5,
-                }}
-              >
-                骨骼标记：{showBones ? "开" : "关"}
-              </button>
-              {step.bviews?.length ? null : (
-                <span style={{ fontSize: 12, color: "#8f959e" }}>旧快照骨骼已烘焙进图，新快照起可切换</span>
-              )}
-            </div>
-            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(320px, 1fr))", gap: 12 }}>
-              {views.map((v) => (
-                <figure key={v} style={{ margin: 0 }}>
-                  <img
-                    src={imgUrl(project.id, step, viewSrc(v))}
-                    alt={VIEW_LABELS[v] ?? v}
-                    onClick={() => setZoomView(v)}
-                    title="点击放大"
-                    style={{ width: "100%", borderRadius: 6, border: "1px solid #dee0e3", background: "#f5f6f7", display: "block", cursor: "zoom-in" }}
-                  />
-                  <figcaption style={{ textAlign: "center", color: "#646a73", padding: "4px 0" }}>
-                    {VIEW_LABELS[v] ?? v}
-                  </figcaption>
-                </figure>
-              ))}
-            </div>
-          </>
-        ) : (
-          <div style={{ color: "#8f959e" }}>等待第一份快照…（每 {POLL_MS / 1000} 秒自动刷新{lastPoll ? `，上次 ${lastPoll}` : ""}）</div>
-        )}
-      </main>
-      {stepMenu ? (() => {
-        const ms = allSteps.find((x) => x.seq === stepMenu.seq);
-        const mi: CSSProperties = { display: "block", width: "100%", textAlign: "left", padding: "8px 14px", border: "none", background: "none", cursor: "pointer", fontSize: 13 };
-        const copy = (t?: string) => { if (t) void navigator.clipboard.writeText(t); setStepMenu(null); };
-        return (
-          <div style={{ position: "fixed", inset: 0, zIndex: 900 }} onClick={() => setStepMenu(null)}>
-            <div
-              style={{
-                position: "fixed", left: Math.min(stepMenu.x, window.innerWidth - 220), top: Math.min(stepMenu.y, window.innerHeight - 160),
-                background: "#fff", border: "1px solid #dee0e3", borderRadius: 8,
-                boxShadow: "0 4px 16px rgba(0,0,0,.15)", minWidth: 170, padding: 4,
-              }}
-              onClick={(e) => e.stopPropagation()}
-            >
-              <button style={mi} onClick={() => copy(ms?.caller || ms?.label)}>复制方法名{ms?.caller ? `（${ms.caller}）` : ""}</button>
-              <button style={mi} onClick={() => copy(`#${stepMenu.seq} ${ms?.label ?? ""}`)}>复制步骤名</button>
-              {ms?.note ? <button style={mi} onClick={() => copy(ms.note)}>复制备注</button> : null}
-            </div>
-          </div>
-        );
-      })() : null}
-      {zoomView && step ? (
-        <div
-          onClick={() => setZoomView(null)}
-          style={{
-            position: "fixed", inset: 0, zIndex: 1000, background: "rgba(15,17,20,0.82)",
-            display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center",
-            cursor: "zoom-out", padding: 24,
-          }}
-        >
-          <img
-            src={imgUrl(project.id, step, viewSrc(zoomView))}
-            alt={VIEW_LABELS[zoomView] ?? zoomView}
-            style={{ maxWidth: "96vw", maxHeight: "90vh", objectFit: "contain", borderRadius: 6, boxShadow: "0 8px 40px rgba(0,0,0,0.5)" }}
-          />
-          <div style={{ color: "#e8eaed", marginTop: 10, fontSize: 13 }}>
-            {VIEW_LABELS[zoomView] ?? zoomView} · 点击任意处或 Esc 关闭
-          </div>
-        </div>
-      ) : null}
+    <div style={{ padding: 24, color: "#ddd", overflowY: "auto", height: "100%", boxSizing: "border-box" }}>
+      <h2 style={{ marginTop: 0 }}>RE4 mod 术语对照（指着改）</h2>
+      <p style={{ color: "#888", marginTop: -8 }}>
+        图里颜色和名字一一对应,说要改哪块直接报名字(例:&quot;VlTL 左边尾带太僵&quot;/&quot;FlL 那条穗不摆&quot;)。
+      </p>
+
+      <div style={card}>
+        <h3 style={{ marginTop: 0 }}>头巾 Veil — 4 条物理链</h3>
+        <img src="/modref/_veil_named.png" style={img} alt="头巾4带" />
+        <TermTable terms={VEIL_TERMS} />
+      </div>
+
+      <div style={card}>
+        <h3 style={{ marginTop: 0 }}>白花/流苏(yifu)— FlL/FlR 链</h3>
+        <img src="/modref/_yifu_zone.png" style={img} alt="yifu饰品区" />
+        <TermTable terms={FLOWER_TERMS} />
+        <p style={{ color: "#888", fontSize: 12 }}>旧图:发饰连通块分色参考</p>
+        <img src="/modref/_orn_comps.png" style={img} alt="饰品连通块" />
+      </div>
+
+      <div style={card}>
+        <h3 style={{ marginTop: 0 }}>头发 Hair — 按链分色</h3>
+        <img src="/modref/_hair_named.png" style={img} alt="头发分色·侧前" />
+        <img src="/modref/_hair_named_front.png" style={img} alt="头发分色·背面" />
+        <TermTable terms={HAIR_TERMS} />
+      </div>
+
+      <div style={card}>
+        <h3 style={{ marginTop: 0 }}>袖子 Sleeve</h3>
+        <img src="/modref/_caps_body.png" style={img} alt="手臂胶囊" />
+        <TermTable terms={SLEEVE_TERMS} />
+      </div>
+
+      <div style={card}>
+        <h3 style={{ marginTop: 0 }}>子网格清单</h3>
+        <TermTable terms={MESH_TERMS} />
+      </div>
+
+      <div style={card}>
+        <h3 style={{ marginTop: 0 }}>碰撞胶囊 Capsules</h3>
+        <TermTable terms={CAPS_TERMS} />
+      </div>
+
+      <div style={card}>
+        <h3 style={{ marginTop: 0 }}>文件对应</h3>
+        <TermTable terms={FILE_TERMS} />
+      </div>
     </div>
   );
 }
