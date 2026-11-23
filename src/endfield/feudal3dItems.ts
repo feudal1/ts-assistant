@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { toCreasedNormals } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { readFeudal3dProjectText } from "../feudal3dProjectFile";
 import { bodyGeometry, decodeMesh, worldMatrix, type NativeBody, type SourceMesh } from "../feudal3dNative";
 import { buildSheetGeometry, sheetSpecToSheetPart, type Feudal3dSheetSpec } from "../feudal3dSheet";
@@ -161,9 +162,12 @@ function sceneGeometryFromMmZUp(geometry: THREE.BufferGeometry): THREE.BufferGeo
   const cx = (box.min.x + box.max.x) / 2;
   const cz = (box.min.z + box.max.z) / 2;
   geometry.translate(-cx, -box.min.y, -cz);
-  geometry.computeVertexNormals();
-  geometry.userData.mmPerUnit = 1 / MM_TO_UNIT;
-  return geometry;
+  // CAD 零件是硬边模型：索引网格直接平均顶点法线会把平面拉成鼓包。
+  // 按 36° 折角拆开：直角边锋利、圆角和细面片仍然平滑。
+  const creased = toCreasedNormals(geometry, Math.PI / 5);
+  geometry.dispose();
+  creased.userData.mmPerUnit = 1 / MM_TO_UNIT;
+  return creased;
 }
 
 /** f3d 量化网格 → 场景几何 */
@@ -290,7 +294,7 @@ export async function loadFeudal3dProjectGeometry(filePath: string): Promise<THR
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
   geometry.setIndex(indices);
-  sceneGeometryFromMmZUp(geometry);
-  projectGeometryCache.set(filePath, geometry);
-  return geometry;
+  const baked = sceneGeometryFromMmZUp(geometry);
+  projectGeometryCache.set(filePath, baked);
+  return baked;
 }
