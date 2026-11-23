@@ -1,0 +1,39 @@
+{
+  "date": "2026-11-24",
+  "questions": [
+    {
+      "id": "kq_mwtwiw4w_mo1u_fhfe",
+      "date": "2026-11-24",
+      "generatedAt": "2026-11-23T23:33:13.136Z",
+      "source": "import",
+      "origin": "每日两题 2026-11-24",
+      "folder": "fd_mwn06ahn_ko7u",
+      "subject": "math",
+      "stem": "判断级数 \\[\\sum_{n=1}^{\\infty}(-1)^{n}\\dfrac{\\arctan n}{\\sqrt{n}}\\] 的收敛性为（  ）",
+      "answer": "条件收敛",
+      "analysis": "当 \\(n\\to\\infty\\) 时 \\(\\arctan n\\to\\dfrac{\\pi}{2}\\)，故 \\(\\left|(-1)^n\\dfrac{\\arctan n}{\\sqrt{n}}\\right|\\sim \\dfrac{\\pi}{2}\\cdot\\dfrac{1}{\\sqrt{n}}\\)，而 \\(\\sum\\dfrac{1}{\\sqrt{n}}\\)（\\(p=\\tfrac12\\) 的 \\(p\\)-级数）发散，故原级数不绝对收敛。另一方面，设 \\(f(x)=\\dfrac{\\arctan x}{\\sqrt{x}}\\)，则当 \\(x\\) 充分大时 \\(f'(x)<0\\) 且 \\(f(x)\\to 0\\)，即 \\(u_n=\\dfrac{\\arctan n}{\\sqrt{n}}\\) 从某项起单调递减趋于零，由莱布尼茨判别法原级数收敛。故为条件收敛。",
+      "copyText": "判断级数 \\[\\sum_{n=1}^{\\infty}(-1)^{n}\\dfrac{\\arctan n}{\\sqrt{n}}\\] 的收敛性为（  ）",
+      "choices": [
+        {
+          "key": "A",
+          "text": "绝对收敛"
+        },
+        {
+          "key": "B",
+          "text": "条件收敛"
+        },
+        {
+          "key": "C",
+          "text": "发散"
+        },
+        {
+          "key": "D",
+          "text": "无法判定其收敛性"
+        }
+      ],
+      "difficulty": "中等",
+      "model": "",
+      "req": ""
+    }
+  ]
+}
