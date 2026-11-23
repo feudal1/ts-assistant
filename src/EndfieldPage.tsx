@@ -283,6 +283,7 @@ function PlacedItemMesh({
   near: boolean;
   onDown: (id: string) => void;
 }) {
+  const vertexColors = !item.map && item.geometry.hasAttribute("color");
   return (
     <mesh
       geometry={item.geometry}
@@ -295,7 +296,8 @@ function PlacedItemMesh({
     >
       <meshStandardMaterial
         map={item.map ?? null}
-        color={item.map ? "#ffffff" : selected ? "#ffcf7a" : near ? "#a7e6b6" : "#b7c3cf"}
+        vertexColors={vertexColors}
+        color={item.map || vertexColors ? "#ffffff" : selected ? "#ffcf7a" : near ? "#a7e6b6" : "#b7c3cf"}
         metalness={item.map ? 0.05 : 0.4}
         roughness={item.map ? 0.62 : 0.5}
         emissive={selected ? "#5a4010" : near ? "#1e6b45" : "#000000"}
@@ -355,11 +357,13 @@ function HeldItemMesh({
     );
     m.rotation.y = yaw + hold.yawOffset;
   });
+  const vertexColors = !item.map && item.geometry.hasAttribute("color");
   return (
     <mesh ref={ref} geometry={item.geometry}>
       <meshStandardMaterial
         map={item.map ?? null}
-        color={item.map ? "#ffffff" : "#a7e6b6"}
+        vertexColors={vertexColors}
+        color={item.map || vertexColors ? "#ffffff" : "#a7e6b6"}
         metalness={item.map ? 0.05 : 0.4}
         roughness={item.map ? 0.62 : 0.5}
         emissive={item.map ? "#000000" : "#1e6b45"}

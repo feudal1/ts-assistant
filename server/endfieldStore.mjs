@@ -597,7 +597,16 @@ async function feudal3dItemMesh(key) {
   if (!loaded) throw new Error("找不到 Feudal3D 工程（feudal3d_models 下没有 .f3d.json）");
   const part = loaded.proj.parts?.[key];
   if (!part?.mesh) throw new Error("该零件没有内嵌网格");
-  return { name: f3dPartName(key), mesh: part.mesh };
+  // 实体定义一起回传，客户端按体重建才能把 body.color 带上；
+  // operations 有 evaluated 时根本用不到，剥掉省体积。
+  const nativeBodies = (part.nativeBodies ?? []).map(({ operations, ...body }) => body);
+  return {
+    name: f3dPartName(key),
+    mesh: part.mesh,
+    nativeBodies,
+    sheet: part.sheet ?? null,
+    bodyMeshes: part.bodyMeshes ?? [],
+  };
 }
 
 /**

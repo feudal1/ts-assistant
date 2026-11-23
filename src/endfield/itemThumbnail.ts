@@ -50,8 +50,10 @@ export function renderGeometryThumbnail(geometry: THREE.BufferGeometry, map?: TH
   const sphere = geometry.boundingSphere ?? new THREE.Sphere(new THREE.Vector3(), 1);
   const radius = Math.max(sphere.radius, 0.001);
   const { renderer: gl, scene: thumbScene, camera: cam } = thumbRenderer();
+  const vertexColors = !map && geometry.hasAttribute("color");
   const material = new THREE.MeshStandardMaterial({
-    color: map ? 0xffffff : 0xc5d0dc,
+    color: map || vertexColors ? 0xffffff : 0xc5d0dc,
+    vertexColors,
     map: map ?? null,
     metalness: 0.12,
     roughness: 0.62,

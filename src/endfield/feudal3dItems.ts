@@ -140,14 +140,17 @@ export function itemThumbnailUrl(item: Feudal3dItem, rev = 0): string {
   return `/api/endfield/item-thumbnail?${query}&v=${rev}`;
 }
 
-/** 拉取并解码零件内嵌网格为 BufferGeometry（模块级缓存，同一零件只解析一次） */
+/** 拉取并解码零件网格为 BufferGeometry（模块级缓存，同一零件只解析一次）。
+ * 零件带实体定义时按体重建并把 body.color 烘进顶点色；只有量化网格时退回整件解码。 */
 export async function loadFeudal3dItemGeometry(key: string): Promise<THREE.BufferGeometry> {
   const cached = geometryCache.get(key);
   if (cached) return cached;
   const r = await fetch(`/api/endfield/feudal3d-item-mesh?part=${encodeURIComponent(key)}`);
   if (!r.ok) throw new Error((await r.json().catch(() => ({}))).message || "零件网格加载失败");
-  const data = (await r.json()) as { name: string; mesh: SourceMesh };
-  const geometry = decodeSourceMesh(data.mesh);
+  const data = (await r.json()) as { name: string; mesh: SourceMesh } & ProjectPart;
+  let geometry = coloredPartGeometry(data);
+  if (!geometry && data.mesh) geometry = decodeSourceMesh(data.mesh);
+  if (!geometry) throw new Error("零件网格加载失败");
   geometryCache.set(key, geometry);
   return geometry;
 }
@@ -200,6 +203,48 @@ type ProjectPart = {
 
 const projectGeometryCache = new Map<string, THREE.BufferGeometry>();
 
+/** 无颜色的体在彩色合并里填的默认色（与建模器 COLOR_BODY 一致） */
+const DEFAULT_PART_COLOR = new THREE.Color("#98a2ae");
+
+/** 体颜色字符串（#rgb/#rrggbb 等 CSS 色）→ THREE.Color；没配色返回 null */
+function bodyFillColor(body: NativeBody): THREE.Color | null {
+  const raw = typeof body.color === "string" ? body.color.trim() : "";
+  if (!raw) return null;
+  try {
+    return new THREE.Color(raw);
+  } catch {
+    return null;
+  }
+}
+
+type ColoredGeometry = { geometry: THREE.BufferGeometry; fill: THREE.Color | null };
+
+/** 旧工程存盘数据的两种退化形态，归一化成 bodyGeometry 能求值的样子：
+ * 负深度拉伸 = 反向拉伸（原点沿轴平移、深度取正）；
+ * 首尾同点的旋转轮廓去重后不足 3 点 = 零厚度回转面，补一条约 1mm 的边。 */
+function evaluableBody(body: NativeBody): NativeBody {
+  if (body.type === "extrusion" && body.depth < 0) {
+    const axis = new THREE.Vector3().fromArray(body.axis);
+    if (axis.lengthSq() > 1e-12) {
+      axis.normalize();
+      const origin = new THREE.Vector3().fromArray(body.origin).addScaledVector(axis, body.depth);
+      return { ...body, origin: origin.toArray(), depth: -body.depth };
+    }
+  }
+  if (body.type === "revolve" && Array.isArray(body.profile) && body.profile.length >= 2) {
+    const pts = body.profile.slice();
+    const a = pts[0];
+    const b = pts[pts.length - 1];
+    if (a && b && Math.hypot(a[0] - b[0], a[1] - b[1]) < 1e-8) pts.pop();
+    if (pts.length >= 1 && pts.length < 3) {
+      const span = Math.max(1, Math.hypot(...pts.map((p) => Math.hypot(p[0], p[1]))) * 1e-3);
+      while (pts.length < 3) pts.push([pts[0][0], pts[0][1] + span]);
+      return { ...body, profile: pts };
+    }
+  }
+  return body;
+}
+
 function geometryFromDecoded(positions: number[], indices: number[]): THREE.BufferGeometry {
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
@@ -207,19 +252,23 @@ function geometryFromDecoded(positions: number[], indices: number[]): THREE.Buff
   return geometry;
 }
 
-function partLocalGeometries(row: ProjectPart): THREE.BufferGeometry[] {
-  const out: THREE.BufferGeometry[] = [];
+function partLocalGeometries(row: ProjectPart, stats?: { total: number; ok: number }): ColoredGeometry[] {
+  const out: ColoredGeometry[] = [];
   if (row.sheet) {
     try {
-      out.push(buildSheetGeometry(sheetSpecToSheetPart(row.sheet)).geometry);
+      out.push({ geometry: buildSheetGeometry(sheetSpecToSheetPart(row.sheet)).geometry, fill: DEFAULT_PART_COLOR });
       return out;
     } catch {
       /* 钣金画不出来时改用实体或量化网格 */
     }
   }
-  for (const body of row.nativeBodies ?? []) {
+  const bodies = row.nativeBodies ?? [];
+  if (stats) stats.total = bodies.length;
+  for (const body of bodies) {
     try {
-      out.push(bodyGeometry(body));
+      // importedBody 顶点色由 bodyGeometry 写进 color 属性；其余按体配色填充
+      out.push({ geometry: bodyGeometry(evaluableBody(body)), fill: bodyFillColor(body) ?? DEFAULT_PART_COLOR });
+      if (stats) stats.ok++;
     } catch {
       /* 单个实体失败不影响其余 */
     }
@@ -229,7 +278,7 @@ function partLocalGeometries(row: ProjectPart): THREE.BufferGeometry[] {
   for (const mesh of meshes) {
     try {
       const decoded = decodeMesh(mesh);
-      out.push(geometryFromDecoded(decoded.positions, decoded.indices));
+      out.push({ geometry: geometryFromDecoded(decoded.positions, decoded.indices), fill: DEFAULT_PART_COLOR });
     } catch {
       /* 跳过坏网格 */
     }
@@ -240,10 +289,13 @@ function partLocalGeometries(row: ProjectPart): THREE.BufferGeometry[] {
 function appendTransformed(
   positions: number[],
   indices: number[],
+  colors: number[],
   geometry: THREE.BufferGeometry,
   matrix: THREE.Matrix4,
+  fill: THREE.Color | null,
 ) {
   const pos = geometry.getAttribute("position");
+  const col = geometry.getAttribute("color");
   const index = geometry.getIndex();
   if (!pos) {
     geometry.dispose();
@@ -254,6 +306,11 @@ function appendTransformed(
   for (let i = 0; i < pos.count; i++) {
     point.fromBufferAttribute(pos as THREE.BufferAttribute, i).applyMatrix4(matrix);
     positions.push(point.x, point.y, point.z);
+    if (col) colors.push(col.getX(i), col.getY(i), col.getZ(i));
+    else {
+      const c = fill ?? DEFAULT_PART_COLOR;
+      colors.push(c.r, c.g, c.b);
+    }
   }
   if (index) {
     for (let i = 0; i < index.count; i++) indices.push(base + index.getX(i));
@@ -261,6 +318,26 @@ function appendTransformed(
     for (let i = 0; i < pos.count; i++) indices.push(base + i);
   }
   geometry.dispose();
+}
+
+/** 把零件的体拼成单件带色几何（单位矩阵）；半数以上体求值失败时退回 null 让调用方用整件量化网格。 */
+function coloredPartGeometry(row: ProjectPart): THREE.BufferGeometry | null {
+  const stats = { total: 0, ok: 0 };
+  const entries = partLocalGeometries(row, stats);
+  if (!entries.length) return null;
+  // 有实体定义但大半画不出来时，宁可整件灰也不要缺胳膊少腿
+  if (stats.total > 0 && stats.ok * 2 < stats.total) return null;
+  const positions: number[] = [];
+  const indices: number[] = [];
+  const colors: number[] = [];
+  const identity = new THREE.Matrix4();
+  for (const { geometry, fill } of entries) appendTransformed(positions, indices, colors, geometry, identity, fill);
+  if (indices.length < 3) return null;
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+  geometry.setIndex(indices);
+  geometry.setAttribute("color", new THREE.Float32BufferAttribute(colors, 3));
+  return sceneGeometryFromMmZUp(geometry);
 }
 
 /** 最近项目整装配烘成一件可拿在手上的网格（mm、按组件位姿拼好，再落到场景地面）。 */
@@ -276,9 +353,11 @@ export async function loadFeudal3dProjectGeometry(filePath: string): Promise<THR
   const components = Array.isArray(proj.components) ? proj.components : [];
   const positions: number[] = [];
   const indices: number[] = [];
+  const colors: number[] = [];
   const bake = (includeHidden: boolean) => {
     positions.length = 0;
     indices.length = 0;
+    colors.length = 0;
     const usable = components.filter((comp) => !comp.assembly && !comp.suppressed && (includeHidden || !comp.hidden));
     const rows = usable.length
       ? usable.map((comp) => ({
@@ -288,7 +367,7 @@ export async function loadFeudal3dProjectGeometry(filePath: string): Promise<THR
       : Object.values(parts).map((row) => ({ row, matrix: new THREE.Matrix4() }));
     for (const { row, matrix } of rows) {
       if (!row) continue;
-      for (const geometry of partLocalGeometries(row)) appendTransformed(positions, indices, geometry, matrix);
+      for (const { geometry, fill } of partLocalGeometries(row)) appendTransformed(positions, indices, colors, geometry, matrix, fill);
     }
   };
   bake(false);
@@ -297,6 +376,7 @@ export async function loadFeudal3dProjectGeometry(filePath: string): Promise<THR
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
   geometry.setIndex(indices);
+  geometry.setAttribute("color", new THREE.Float32BufferAttribute(colors, 3));
   const baked = sceneGeometryFromMmZUp(geometry);
   projectGeometryCache.set(filePath, baked);
   return baked;

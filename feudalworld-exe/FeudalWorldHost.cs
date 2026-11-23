@@ -811,7 +811,15 @@ internal static class FeudalWorldHost
             (row = part as Dictionary<string, object>) == null ||
             !row.TryGetValue("mesh", out mesh))
             return JsonResp(500, new { message = "该零件没有内嵌网格" });
-        return JsonResp(200, new { name = F3dPartName(key), mesh });
+        // 实体定义一并返回：客户端按体重建网格才能把 body.color 带上
+        return JsonResp(200, new
+        {
+            name = F3dPartName(key),
+            mesh,
+            nativeBodies = row.TryGetValue("nativeBodies", out var nb) ? nb : null,
+            sheet = row.TryGetValue("sheet", out var sh) ? sh : null,
+            bodyMeshes = row.TryGetValue("bodyMeshes", out var bm) ? bm : null,
+        });
     }
 
     private static Resp LocalThumbGet(System.Collections.Specialized.NameValueCollection query)
