@@ -28,7 +28,7 @@
     "tunnel": "node scripts/dev-tunnel.mjs",
     "dev:tunnel": "node scripts/check-deps.mjs && concurrently -n api,vite,tunnel -c yellow,cyan,magenta \"node --watch server/chat-proxy.mjs\" \"vite --mode web\" \"node scripts/dev-tunnel.mjs\"",
     "sync:gist": "node scripts/sync-feudal-gist.mjs",
-    "exe:feudalworld": "node scripts/build-feudalworld.mjs && node scripts/build-feudalworld-exe.mjs"
+    "exe:feudalworld": "node scripts/build-web.mjs && node scripts/build-feudalworld-exe.mjs"
   },
   "dependencies": {
     "@deepseek-ai/dsh": "^0.2.1-rc.2",

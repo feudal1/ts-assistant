@@ -1,20 +1,20 @@
-/** FeudalWorld 打成 Windows 桌面 exe：WebView2 壳，免 Electron 体积。
- * 用法：npm run build:feudalworld 之后跑 node scripts/build-feudalworld-exe.mjs
- * 产物：dist-feudalworld-exe/ = FeudalWorld.exe + WebView2 三个 dll + game/（整份静态构建） */
+/** FeudalWorld 打成 Windows 桌面 exe：WebView2 壳跑完整 ts-assistant web 应用（Endfield 页签）。
+ * 用法：npm run build:web 之后跑 node scripts/build-feudalworld-exe.mjs
+ * 产物：dist-feudalworld-exe/ = FeudalWorld.exe + WebView2 三个 dll + game/（整份 dist-web） */
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, cpSync, copyFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const gameSrc = join(root, "dist-feudalworld");
+const gameSrc = join(root, "dist-web");
 const out = join(root, "dist-feudalworld-exe");
 const wvDir = join(root, ".local", "webview2");
 const WV_VERSION = "1.0.4370.26";
 const CSC = "C:\\Windows\\Microsoft.NET\\Framework64\\v4.0.30319\\csc.exe";
 
 if (!existsSync(join(gameSrc, "index.html"))) {
-  console.error("先跑 npm run build:feudalworld 生成 dist-feudalworld/");
+  console.error("先跑 npm run build:web 生成 dist-web/");
   process.exit(1);
 }
 
@@ -49,6 +49,7 @@ execFileSync(CSC, [
   "/target:winexe", "/optimize+", "/platform:x64",
   `/out:${join(out, "FeudalWorld.exe")}`,
   `/r:${winFormsDll}`, `/r:${coreDll}`,
+  "/r:System.Net.Http.dll",
   join(root, "feudalworld-exe", "FeudalWorldHost.cs"),
 ], { stdio: "inherit" });
 copyFileSync(winFormsDll, join(out, "Microsoft.Web.WebView2.WinForms.dll"));
