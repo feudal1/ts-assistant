@@ -1,0 +1,73 @@
+{
+  "date": "2026-11-23",
+  "questions": [
+    {
+      "id": "kq_mwsjqcv0_dot1_jgcb",
+      "date": "2026-11-23",
+      "generatedAt": "2026-11-23T00:47:20.220Z",
+      "source": "import",
+      "origin": "每日两题 2026-11-23",
+      "folder": "fd_mwn06ahn_ko7u",
+      "subject": "math",
+      "stem": "设 \\(D=\\{(x,y)\\mid x^2+y^2\\le 2x\\}\\)，则 \\(\\iint_D \\sqrt{x^2+y^2}\\,dx\\,dy\\) 的值为（ ）",
+      "answer": "B",
+      "analysis": "区域 \\(D\\) 在极坐标下为 \\(-\\pi/2\\le\\theta\\le\\pi/2\\)，\\(0\\le r\\le 2\\cos\\theta\\)。于是积分为 \\(\\int_{-\\pi/2}^{\\pi/2}\\int_0^{2\\cos\\theta} r^2\\,dr\\,d\\theta=\\frac{8}{3}\\int_{-\\pi/2}^{\\pi/2}\\cos^3\\theta\\,d\\theta=\\frac{8}{3}\\cdot\\frac{4}{3}=\\frac{32}{9}\\)。",
+      "copyText": "设 \\(D=\\{(x,y)\\mid x^2+y^2\\le 2x\\}\\)，则 \\(\\iint_D \\sqrt{x^2+y^2}\\,dx\\,dy\\) 的值为（ ）",
+      "choices": [
+        {
+          "key": "A",
+          "text": "\\(\\frac{16}{9}\\)"
+        },
+        {
+          "key": "B",
+          "text": "\\(\\frac{32}{9}\\)"
+        },
+        {
+          "key": "C",
+          "text": "\\(\\frac{8}{3}\\)"
+        },
+        {
+          "key": "D",
+          "text": "\\(\\frac{16}{3}\\)"
+        }
+      ],
+      "difficulty": "中等",
+      "model": "",
+      "req": ""
+    },
+    {
+      "id": "kq_mwsjqcv1_hndm_cjrs",
+      "date": "2026-11-23",
+      "generatedAt": "2026-11-23T00:47:20.220Z",
+      "source": "import",
+      "origin": "每日两题 2026-11-23",
+      "folder": "fd_mwn06ahn_ko7u",
+      "subject": "math",
+      "stem": "计算积分 \\[I=\\int_0^1 dx\\int_x^1 e^{y^2}\\,dy\\] 的值为（ ）",
+      "answer": "A",
+      "analysis": "交换积分次序：\\(I=\\int_0^1 dy\\int_0^y e^{y^2}\\,dx=\\int_0^1 y e^{y^2}\\,dy=\\frac{1}{2}(e-1)\\)，故正确选项为 A。",
+      "copyText": "计算积分 \\[I=\\int_0^1 dx\\int_x^1 e^{y^2}\\,dy\\] 的值为（ ）",
+      "choices": [
+        {
+          "key": "A",
+          "text": "\\(\\frac{1}{2}(e-1)\\)"
+        },
+        {
+          "key": "B",
+          "text": "\\(\\frac{1}{2}(e+1)\\)"
+        },
+        {
+          "key": "C",
+          "text": "\\(e-1\\)"
+        },
+        {
+          "key": "D",
+          "text": "\\(\\frac{1}{2}(e^2-1)\\)"
+        }
+      ],
+      "difficulty": "中等",
+      "model": "",
+      "req": ""
+    }
+  ]
+}
