@@ -15,6 +15,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
 using System.Net.Http;
 using System.Net.Sockets;
 using System.Security.Cryptography;
@@ -292,7 +293,16 @@ internal static class FeudalWorldHost
         var rel = path == "/" ? "index.html" : path.TrimStart('/');
         var file = SafeJoin(GameDir, rel);
         if (file == null || !File.Exists(file))
+        {
+            // SPA fallback：不带扩展名的路径（/kaoyan-math 等页签路由）回 index.html
+            if (!Path.HasExtension(rel))
+            {
+                var index = Path.Combine(GameDir, "index.html");
+                if (File.Exists(index))
+                    return Raw(200, "OK", "text/html; charset=utf-8", File.ReadAllBytes(index));
+            }
             return JsonResp(404, new { message = "not found: " + path });
+        }
         return Raw(200, "OK", StaticMime(file), File.ReadAllBytes(file));
     }
 
@@ -492,6 +502,8 @@ internal static class FeudalWorldHost
                 return LocalF3dProjects(method, body);
             if (path == "/api/endfield/companion" && method == "POST")
                 return JsonResp(503, new { ok = false, message = "离线模式：小伴需要工作助手后端" });
+            if (path.StartsWith("/api/kaoyan/", StringComparison.Ordinal))
+                return LocalKaoyan(method, path, query, body);
 
             foreach (var prefix in new[] { "/api/endfield/models/", "/api/endfield/weapons/", "/api/endfield/motions/", "/api/endfield/scenes/" })
             {
@@ -1102,6 +1114,498 @@ internal static class FeudalWorldHost
             return Convert.ToInt64(b["mtimeMs"]).CompareTo(Convert.ToInt64(a["mtimeMs"]));
         });
         return JsonResp(200, new { success = true, recordPath = F3dRecentJson(), projects });
+    }
+
+    // ================= 考研题库（kaoyan_quiz 日文件 + folders + drafts + reviews） =================
+    // 与 server/kaoyanQuizStore.mjs 同一份文件格式：<store>/YYYY-MM-DD.json、folders.json、
+    // drafts/{id}.json、reviews/{id}.json。同机直接读写 C:\my_data\kaoyan_quiz（与 chat-proxy
+    // 共用一份数据），搬走时 data/kaoyan_quiz 快照首启复制到 AppData 覆盖目录再读写。
+
+    private static readonly string[] KaoyanCandidates = { @"C:\my_data\kaoyan_quiz", @"E:\my_data\kaoyan_quiz" };
+    private static readonly object KaoyanLock = new object();
+    private static string _kaoyanDir;
+    private static readonly System.Text.RegularExpressions.Regex KaoyanIdRe =
+        new(@"^[A-Za-z0-9_\-]{1,80}$", System.Text.RegularExpressions.RegexOptions.Compiled);
+    private static readonly System.Text.RegularExpressions.Regex KaoyanDateRe =
+        new(@"^(\d{4}-\d{2}-\d{2})\.json$", System.Text.RegularExpressions.RegexOptions.Compiled);
+
+    private static string KaoyanStoreDir()
+    {
+        if (_kaoyanDir != null) return _kaoyanDir;
+        lock (KaoyanLock)
+        {
+            if (_kaoyanDir != null) return _kaoyanDir;
+            if (!NoMyData)
+            {
+                foreach (var d in KaoyanCandidates)
+                    if (Directory.Exists(d)) { _kaoyanDir = d; return d; }
+            }
+            var overlay = Path.Combine(AppDataDir, "kaoyan_quiz");
+            try
+            {
+                Directory.CreateDirectory(overlay);
+                var bundled = Path.Combine(DataDir, "kaoyan_quiz");
+                var seeded = Path.Combine(overlay, ".seeded");
+                if (Directory.Exists(bundled) && !File.Exists(seeded))
+                {
+                    CopyTree(bundled, overlay);
+                    File.WriteAllText(seeded, DateTime.UtcNow.ToString("o"), Encoding.UTF8);
+                }
+            }
+            catch { }
+            _kaoyanDir = overlay;
+            return overlay;
+        }
+    }
+
+    private static void CopyTree(string src, string dst)
+    {
+        Directory.CreateDirectory(dst);
+        foreach (var f in Directory.GetFiles(src)) File.Copy(f, Path.Combine(dst, Path.GetFileName(f)), true);
+        foreach (var d in Directory.GetDirectories(src)) CopyTree(d, Path.Combine(dst, Path.GetFileName(d)));
+    }
+
+    private static Resp LocalKaoyan(string method, string path,
+        System.Collections.Specialized.NameValueCollection query, byte[] body)
+    {
+        // 需要 AI/GLM 的端点离线做不了：出题、批改、md 拆题、git 备份
+        if (path == "/api/kaoyan/generate" || path == "/api/kaoyan/check" ||
+            path == "/api/kaoyan/import-md" || path == "/api/kaoyan/sync-git")
+            return JsonResp(503, new { ok = false, message = "离线模式：此功能需要工作助手后端（AI 出题/批改）" });
+
+        var dir = KaoyanStoreDir();
+        if (path == "/api/kaoyan/history" && method == "GET") return KaoyanHistory(dir, query);
+        if (path == "/api/kaoyan/folders") return KaoyanFolders(dir, method, query, body);
+        if (path == "/api/kaoyan/draft" && method == "GET") return KaoyanDraftGet(dir, query);
+        if (path == "/api/kaoyan/draft" && (method == "PUT" || method == "POST")) return KaoyanDraftPut(dir, body);
+        if (path == "/api/kaoyan/review" && method == "GET") return KaoyanReviewGet(dir, query);
+        if (path == "/api/kaoyan/move" && method == "POST") return KaoyanMove(dir, body);
+        if (path == "/api/kaoyan/teach-video" && method == "POST") return KaoyanVideoTask(dir, body);
+        return JsonResp(404, new { ok = false, message = "exe 离线模式：此考研接口需要工作助手后端" });
+    }
+
+    private static string KaoyanTodayKey(DateTime d) => d.ToString("yyyy-MM-dd");
+
+    private static List<Dictionary<string, object>> KaoyanDayQuestions(string dir, string file)
+    {
+        try
+        {
+            var parsed = Json.Deserialize<Dictionary<string, object>>(File.ReadAllText(file, Encoding.UTF8));
+            var list = new List<Dictionary<string, object>>();
+            if (parsed != null && parsed.TryGetValue("questions", out var qs) && qs is System.Collections.IList)
+                foreach (var q in (System.Collections.IList)qs)
+                    if (q is Dictionary<string, object> row) list.Add(row);
+            return list;
+        }
+        catch { return new List<Dictionary<string, object>>(); }
+    }
+
+    private static Resp KaoyanHistory(string dir, System.Collections.Specialized.NameValueCollection query)
+    {
+        var subjectParam = query["subject"] ?? "";
+        var subject = subjectParam == "english" || subjectParam == "mechanical" || subjectParam == "math" ? subjectParam : null;
+        var folderParam = query["folder"] ?? "";
+        var folder = folderParam == "none" || KaoyanIdRe.IsMatch(folderParam) ? folderParam : null;
+        var days = int.TryParse(query["days"], out var d) ? Math.Max(1, Math.Min(3650, d)) : 7;
+        var limit = int.TryParse(query["limit"], out var l) ? Math.Max(1, Math.Min(5000, l)) : 100;
+
+        var cutoff = KaoyanTodayKey(DateTime.Now.AddDays(-(days - 1)));
+        var names = new List<string>();
+        try
+        {
+            foreach (var n in Directory.GetFiles(dir, "*.json"))
+            {
+                var m = KaoyanDateRe.Match(Path.GetFileName(n));
+                if (m.Success && string.CompareOrdinal(m.Groups[1].Value, cutoff) >= 0) names.Add(n);
+            }
+            names.Sort(StringComparer.Ordinal);
+            names.Reverse();
+        }
+        catch { }
+
+        var all = new List<Dictionary<string, object>>();
+        foreach (var file in names)
+        {
+            var dayQs = KaoyanDayQuestions(dir, file);
+            // seq 回填（与 server 一致）：老题没有 seq，按文件内顺序按科目补算
+            var counters = new Dictionary<string, int>();
+            foreach (var q in dayQs)
+            {
+                if (!q.ContainsKey("seq") &&
+                    !(q.TryGetValue("source", out var s) && s as string == "import"))
+                {
+                    var key = q.TryGetValue("subject", out var sub) ? sub as string ?? "" : "";
+                    counters.TryGetValue(key, out var c);
+                    q["seq"] = c + 1;
+                    counters[key] = c + 1;
+                }
+            }
+            all.AddRange(dayQs);
+        }
+        if (subject != null)
+            all = all.FindAll(q => q.TryGetValue("subject", out var s) && s as string == subject);
+        if (folder == "none")
+            all = all.FindAll(q => !q.TryGetValue("folder", out var f) || f as string == null || (f as string) == "");
+        else if (folder != null)
+            all = all.FindAll(q => q.TryGetValue("folder", out var f) && f as string == folder);
+        all.Sort((a, b) => string.CompareOrdinal(
+            b.TryGetValue("generatedAt", out var bb) ? bb as string ?? "" : "",
+            a.TryGetValue("generatedAt", out var aa) ? aa as string ?? "" : ""));
+        if (all.Count > limit) all = all.GetRange(0, limit);
+        return JsonResp(200, new { ok = true, count = all.Count, questions = all });
+    }
+
+    private static List<Dictionary<string, object>> KaoyanReadFolders(string dir)
+    {
+        try
+        {
+            var file = Path.Combine(dir, "folders.json");
+            if (!File.Exists(file)) return new List<Dictionary<string, object>>();
+            var parsed = Json.Deserialize<Dictionary<string, object>>(File.ReadAllText(file, Encoding.UTF8));
+            var list = new List<Dictionary<string, object>>();
+            if (parsed != null && parsed.TryGetValue("folders", out var fs) && fs is System.Collections.IList)
+                foreach (var f in (System.Collections.IList)fs)
+                    if (f is Dictionary<string, object> row) list.Add(row);
+            return list;
+        }
+        catch { return new List<Dictionary<string, object>>(); }
+    }
+
+    private static void KaoyanWriteFolders(string dir, List<Dictionary<string, object>> folders)
+    {
+        Directory.CreateDirectory(dir);
+        File.WriteAllText(Path.Combine(dir, "folders.json"),
+            Json.Serialize(new Dictionary<string, object> { ["folders"] = folders }), Encoding.UTF8);
+    }
+
+    private static string KaoyanCleanFolderName(string name)
+    {
+        var clean = System.Text.RegularExpressions.Regex.Replace(name ?? "", @"[\r\n]+", " ").Trim();
+        return clean.Length > 60 ? clean.Substring(0, 60) : clean;
+    }
+
+    private static List<string> KaoyanFolderDescendants(List<Dictionary<string, object>> folders, string id)
+    {
+        var outp = new List<string>();
+        Action<string> walk = null;
+        walk = pid =>
+        {
+            foreach (var f in folders)
+            {
+                var fid = f.TryGetValue("id", out var i2) ? i2 as string : null;
+                var fp = f.TryGetValue("parent", out var p2) ? p2 as string : null;
+                if (fp == pid && fid != null && !outp.Contains(fid))
+                {
+                    outp.Add(fid);
+                    walk(fid);
+                }
+            }
+        };
+        walk(id);
+        return outp;
+    }
+
+    private static Resp KaoyanFolders(string dir, string method,
+        System.Collections.Specialized.NameValueCollection query, byte[] body)
+    {
+        if (method == "GET")
+            return JsonResp(200, new { ok = true, folders = KaoyanReadFolders(dir) });
+
+        if (method == "POST")
+        {
+            var data = ReadBodyJson(body);
+            var clean = KaoyanCleanFolderName(data.TryGetValue("name", out var n) ? n as string : null);
+            if (clean.Length == 0) return JsonResp(400, new { ok = false, message = "文件夹名不能为空" });
+            var pid = data.TryGetValue("parent", out var p) ? p as string ?? "" : "";
+            var folders = KaoyanReadFolders(dir);
+            if (pid.Length > 0)
+            {
+                if (!KaoyanIdRe.IsMatch(pid)) return JsonResp(400, new { ok = false, message = "父文件夹 id 不合法" });
+                if (!folders.Exists(f => f.TryGetValue("id", out var i2) && i2 as string == pid))
+                    return JsonResp(400, new { ok = false, message = "父文件夹不存在" });
+            }
+            if (folders.Exists(f =>
+                    f.TryGetValue("name", out var n2) && n2 as string == clean &&
+                    string.Equals(f.TryGetValue("parent", out var p2) ? p2 as string ?? "" : "", pid, StringComparison.Ordinal)))
+                return JsonResp(400, new { ok = false, message = $"文件夹「{clean}」已存在" });
+            var folder = new Dictionary<string, object>
+            {
+                ["id"] = "fd_" + DateTimeOffset.UtcNow.ToUnixTimeMilliseconds().ToString("x") +
+                    "_" + Guid.NewGuid().ToString("N").Substring(0, 4),
+                ["name"] = clean,
+                ["createdAt"] = DateTime.UtcNow.ToString("o"),
+            };
+            if (pid.Length > 0) folder["parent"] = pid;
+            folders.Add(folder);
+            KaoyanWriteFolders(dir, folders);
+            return JsonResp(200, new { ok = true, folder });
+        }
+
+        if (method == "PUT")
+        {
+            var data = ReadBodyJson(body);
+            var id = data.TryGetValue("id", out var i3) ? i3 as string ?? "" : "";
+            if (!KaoyanIdRe.IsMatch(id)) return JsonResp(400, new { ok = false, message = "文件夹 id 不合法" });
+            var clean = KaoyanCleanFolderName(data.TryGetValue("name", out var n) ? n as string : null);
+            if (clean.Length == 0) return JsonResp(400, new { ok = false, message = "文件夹名不能为空" });
+            var folders = KaoyanReadFolders(dir);
+            var folder = folders.Find(f => f.TryGetValue("id", out var i4) && i4 as string == id);
+            if (folder == null) return JsonResp(400, new { ok = false, message = "文件夹不存在" });
+            var pid = folder.TryGetValue("parent", out var p3) ? p3 as string ?? "" : "";
+            if (folders.Exists(f =>
+                    !(f.TryGetValue("id", out var i5) && i5 as string == id) &&
+                    f.TryGetValue("name", out var n3) && n3 as string == clean &&
+                    string.Equals(f.TryGetValue("parent", out var p4) ? p4 as string ?? "" : "", pid, StringComparison.Ordinal)))
+                return JsonResp(400, new { ok = false, message = $"文件夹「{clean}」已存在" });
+            folder["name"] = clean;
+            KaoyanWriteFolders(dir, folders);
+            return JsonResp(200, new { ok = true, folder });
+        }
+
+        if (method == "DELETE")
+        {
+            var id = (query["id"] ?? "").Trim();
+            if (!KaoyanIdRe.IsMatch(id)) return JsonResp(400, new { ok = false, message = "文件夹 id 不合法" });
+            var folders = KaoyanReadFolders(dir);
+            var idx = folders.FindIndex(f => f.TryGetValue("id", out var i6) && i6 as string == id);
+            if (idx < 0) return JsonResp(400, new { ok = false, message = "文件夹不存在" });
+            var doomed = new HashSet<string>(KaoyanFolderDescendants(folders, id)) { id };
+            folders.RemoveAll(f => f.TryGetValue("id", out var i7) && i7 is string s && doomed.Contains(s));
+            KaoyanWriteFolders(dir, folders);
+            try
+            {
+                foreach (var file in Directory.GetFiles(dir, "*.json"))
+                {
+                    if (!KaoyanDateRe.IsMatch(Path.GetFileName(file))) continue;
+                    var parsed = Json.Deserialize<Dictionary<string, object>>(File.ReadAllText(file, Encoding.UTF8));
+                    if (parsed == null || !parsed.TryGetValue("questions", out var qs) || qs is not System.Collections.IList) continue;
+                    var changed = false;
+                    foreach (var q in (System.Collections.IList)qs)
+                    {
+                        if (q is Dictionary<string, object> row &&
+                            row.TryGetValue("folder", out var fv) && fv is string fs && doomed.Contains(fs))
+                        {
+                            row.Remove("folder");
+                            changed = true;
+                        }
+                    }
+                    if (changed) File.WriteAllText(file, Json.Serialize(parsed), Encoding.UTF8);
+                }
+            }
+            catch { }
+            return JsonResp(200, new { ok = true, id });
+        }
+
+        return JsonResp(405, new { ok = false, message = "method not allowed" });
+    }
+
+    private static Resp KaoyanDraftGet(string dir, System.Collections.Specialized.NameValueCollection query)
+    {
+        var id = (query["id"] ?? "").Trim();
+        if (!KaoyanIdRe.IsMatch(id)) return JsonResp(400, new { ok = false, message = "草稿 id 不合法" });
+        var file = SafeJoin(Path.Combine(dir, "drafts"), id + ".json");
+        if (file == null || !File.Exists(file)) return JsonResp(200, new { ok = true, draft = (object)null });
+        try
+        {
+            var draft = Json.Deserialize<Dictionary<string, object>>(File.ReadAllText(file, Encoding.UTF8));
+            return JsonResp(200, new { ok = true, draft });
+        }
+        catch (Exception ex) { return JsonResp(500, new { ok = false, message = ex.Message }); }
+    }
+
+    private static Resp KaoyanDraftPut(string dir, byte[] body)
+    {
+        var data = ReadBodyJson(body);
+        var id = data.TryGetValue("id", out var i8) ? i8 as string ?? "" : "";
+        if (!KaoyanIdRe.IsMatch(id)) return JsonResp(400, new { ok = false, message = "草稿 id 不合法" });
+        if (!data.TryGetValue("blocks", out var blk) || blk is not System.Collections.IList)
+            return JsonResp(400, new { ok = false, message = "draft.blocks 必须是数组" });
+        // 与 server 同款的清洗：blocks{id,text} ≤500、strokes{id,w≤64,pts≤4000} ≤2000、
+        // images{data:image src<4MB} ≤20 —— 超界静默丢弃
+        var blocks = new List<Dictionary<string, object>>();
+        var bi = 0;
+        foreach (var b in (System.Collections.IList)blk)
+        {
+            if (blocks.Count >= 500) break;
+            if (b is not Dictionary<string, object> row) continue;
+            var bid = row.TryGetValue("id", out var v) ? v as string ?? $"b{bi}" : $"b{bi}";
+            if (!KaoyanIdRe.IsMatch(bid)) continue;
+            blocks.Add(new Dictionary<string, object>
+            {
+                ["id"] = bid,
+                ["text"] = row.TryGetValue("text", out var t) ? t as string ?? "" : "",
+            });
+            bi++;
+        }
+        var strokes = new List<Dictionary<string, object>>();
+        if (data.TryGetValue("strokes", out var st) && st is System.Collections.IList stList)
+        {
+            var si = 0;
+            foreach (var s2 in stList)
+            {
+                if (strokes.Count >= 2000) break;
+                if (s2 is not Dictionary<string, object> row) continue;
+                if (!row.TryGetValue("pts", out var pts) || pts is not System.Collections.IList ptsList) continue;
+                var pts2 = new List<List<int>>();
+                foreach (var p in ptsList)
+                {
+                    if (pts2.Count >= 4000) break;
+                    if (p is System.Collections.IList pv && pv.Count >= 2 &&
+                        double.TryParse(Convert.ToString(pv[0]), out var x) && double.TryParse(Convert.ToString(pv[1]), out var y))
+                        pts2.Add(new List<int> { (int)Math.Round(x), (int)Math.Round(y) });
+                }
+                if (pts2.Count < 2) continue;
+                var w = row.TryGetValue("w", out var wv) && double.TryParse(Convert.ToString(wv), out var wd) && wd > 0
+                    ? Math.Min(64, wd) : 2.5;
+                strokes.Add(new Dictionary<string, object>
+                {
+                    ["id"] = row.TryGetValue("id", out var sv) ? sv as string ?? $"s{si}" : $"s{si}",
+                    ["w"] = w,
+                    ["pts"] = pts2,
+                });
+                si++;
+            }
+        }
+        var images = new List<Dictionary<string, object>>();
+        if (data.TryGetValue("images", out var im) && im is System.Collections.IList imList)
+        {
+            var ii = 0;
+            foreach (var im0 in imList)
+            {
+                if (images.Count >= 20) break;
+                if (im0 is not Dictionary<string, object> row) continue;
+                var src = row.TryGetValue("src", out var sv) ? sv as string : null;
+                if (src == null || !src.StartsWith("data:image/", StringComparison.Ordinal) || src.Length >= 4_000_000)
+                    continue;
+                var w2 = row.TryGetValue("w", out var wv) && double.TryParse(Convert.ToString(wv), out var wd) ? wd : 0;
+                var h2 = row.TryGetValue("h", out var hv) && double.TryParse(Convert.ToString(hv), out var hd) ? hd : 0;
+                if (w2 <= 10 || h2 <= 10) continue;
+                var row2 = new Dictionary<string, object>
+                {
+                    ["id"] = (row.TryGetValue("id", out var iv) ? iv as string ?? $"img{ii}" : $"img{ii}").Substring(0, Math.Min(80, (row.TryGetValue("id", out var iv2) ? iv2 as string ?? $"img{ii}" : $"img{ii}").Length)),
+                    ["src"] = src,
+                    ["x"] = row.TryGetValue("x", out var xv) && double.TryParse(Convert.ToString(xv), out var xd) ? xd : 0,
+                    ["y"] = row.TryGetValue("y", out var yv) && double.TryParse(Convert.ToString(yv), out var yd) ? yd : 0,
+                    ["w"] = w2,
+                    ["h"] = h2,
+                };
+                if (row.TryGetValue("kind", out var kv) && kv as string == "question") row2["kind"] = "question";
+                images.Add(row2);
+                ii++;
+            }
+        }
+        var subject = data.TryGetValue("subject", out var su) ? su as string : null;
+        var clean = new Dictionary<string, object>
+        {
+            ["id"] = id,
+            ["subject"] = subject == "math" || subject == "english" || subject == "mechanical" ? subject : null,
+            ["blocks"] = blocks,
+            ["strokes"] = strokes,
+            ["images"] = images,
+            ["updatedAt"] = DateTime.UtcNow.ToString("o"),
+        };
+        var file = SafeJoin(Path.Combine(dir, "drafts"), id + ".json");
+        if (file == null) return JsonResp(400, new { ok = false, message = "草稿 id 不合法" });
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(file));
+            File.WriteAllText(file, Json.Serialize(clean), Encoding.UTF8);
+            return JsonResp(200, new { ok = true, updatedAt = clean["updatedAt"] });
+        }
+        catch (Exception ex) { return JsonResp(500, new { ok = false, message = ex.Message }); }
+    }
+
+    private static Resp KaoyanReviewGet(string dir, System.Collections.Specialized.NameValueCollection query)
+    {
+        var id = (query["id"] ?? "").Trim();
+        if (!KaoyanIdRe.IsMatch(id)) return JsonResp(400, new { ok = false, message = "批改缓存 id 不合法" });
+        var file = SafeJoin(Path.Combine(dir, "reviews"), id + ".json");
+        if (file == null || !File.Exists(file))
+            return JsonResp(200, new { ok = true, review = (object)null, model = "", checkedAt = "" });
+        try
+        {
+            var rec = Json.Deserialize<Dictionary<string, object>>(File.ReadAllText(file, Encoding.UTF8));
+            return JsonResp(200, new
+            {
+                ok = true,
+                review = rec != null && rec.TryGetValue("review", out var r) ? r : null,
+                model = rec != null && rec.TryGetValue("model", out var m) ? m as string ?? "" : "",
+                checkedAt = rec != null && rec.TryGetValue("checkedAt", out var c) ? c as string ?? "" : "",
+            });
+        }
+        catch (Exception ex) { return JsonResp(500, new { ok = false, message = ex.Message }); }
+    }
+
+    private static Resp KaoyanMove(string dir, byte[] body)
+    {
+        var data = ReadBodyJson(body);
+        var id = data.TryGetValue("id", out var i9) ? i9 as string ?? "" : "";
+        var folderId = data.TryGetValue("folder", out var f9) ? f9 as string ?? "" : "";
+        if (!KaoyanIdRe.IsMatch(id)) return JsonResp(400, new { ok = false, message = "题目 id 不合法" });
+        if (folderId.Length > 0 && !KaoyanIdRe.IsMatch(folderId))
+            return JsonResp(400, new { ok = false, message = "文件夹 id 不合法" });
+        if (folderId.Length > 0 && !KaoyanReadFolders(dir).Exists(f => f.TryGetValue("id", out var i0) && i0 as string == folderId))
+            return JsonResp(400, new { ok = false, message = "目标文件夹不存在" });
+        List<string> names;
+        try
+        {
+            names = Directory.GetFiles(dir, "*.json")
+                .Where(f => KaoyanDateRe.IsMatch(Path.GetFileName(f)))
+                .OrderByDescending(f => f, StringComparer.Ordinal).ToList();
+        }
+        catch { return JsonResp(400, new { ok = false, message = "题目目录不可读" }); }
+        foreach (var file in names)
+        {
+            Dictionary<string, object> parsed;
+            try { parsed = Json.Deserialize<Dictionary<string, object>>(File.ReadAllText(file, Encoding.UTF8)); }
+            catch { continue; }
+            if (parsed == null || !parsed.TryGetValue("questions", out var qs) || qs is not System.Collections.IList) continue;
+            Dictionary<string, object> target = null;
+            foreach (var q in (System.Collections.IList)qs)
+                if (q is Dictionary<string, object> row && row.TryGetValue("id", out var qv) && qv as string == id)
+                { target = row; break; }
+            if (target == null) continue;
+            if (folderId.Length > 0) target["folder"] = folderId;
+            else target.Remove("folder");
+            File.WriteAllText(file, Json.Serialize(parsed), Encoding.UTF8);
+            return JsonResp(200, new { ok = true, id, folder = folderId, date = Path.GetFileNameWithoutExtension(file) });
+        }
+        return JsonResp(400, new { ok = false, message = "找不到这道题" });
+    }
+
+    private static string KaoyanTrunc(Dictionary<string, object> data, string key, int max)
+    {
+        var v = data.TryGetValue(key, out var o) ? o as string : null;
+        return v == null ? null : (v.Length > max ? v.Substring(0, max) : v);
+    }
+
+    private static Resp KaoyanVideoTask(string dir, byte[] body)
+    {
+        var data = ReadBodyJson(body);
+        var id = data.TryGetValue("id", out var i1) ? i1 as string ?? "" : "";
+        if (!KaoyanIdRe.IsMatch(id)) return JsonResp(400, new { ok = false, message = "视频任务 id 不合法" });
+        var stem = KaoyanTrunc(data, "stem", 20_000) ?? "";
+        if (stem.Trim().Length == 0) return JsonResp(400, new { ok = false, message = "题面为空" });
+        var createdAt = DateTime.UtcNow.ToString("o");
+        var taskId = id + "-" + createdAt.Replace(":", "-").Replace(".", "-");
+        try
+        {
+            var dir2 = Path.Combine(dir, "video-tasks");
+            Directory.CreateDirectory(dir2);
+            File.WriteAllText(Path.Combine(dir2, taskId + ".json"), Json.Serialize(new Dictionary<string, object>
+            {
+                ["id"] = id,
+                ["subject"] = KaoyanTrunc(data, "subject", 60),
+                ["stem"] = stem,
+                ["choices"] = data.TryGetValue("choices", out var ch) ? ch : null,
+                ["answer"] = KaoyanTrunc(data, "answer", 20_000),
+                ["analysis"] = KaoyanTrunc(data, "analysis", 40_000),
+                ["status"] = "dispatched",
+                ["createdAt"] = createdAt,
+            }), Encoding.UTF8);
+            return JsonResp(200, new { ok = true, taskId, createdAt });
+        }
+        catch (Exception ex) { return JsonResp(500, new { ok = false, message = ex.Message }); }
     }
 
     /** exe 在仓库 dist-* 目录里时推出 ts-assistant 根；搬走靠 TS_ASSISTANT_DIR 指。 */

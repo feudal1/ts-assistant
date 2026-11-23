@@ -135,6 +135,15 @@ if (endfieldRoot) {
   if (existsSync(viewJson)) copyFileSync(viewJson, join(data, "view.json"));
 }
 
+// 考研题库快照：kaoyan_quiz 日文件 + folders.json + drafts/reviews（约 6MB）。
+// exe 搬走时首启复制到 AppData 覆盖目录再读写，草稿/批改缓存随身。
+const KAOYAN_DIRS = ["C:\\my_data\\kaoyan_quiz", "E:\\my_data\\kaoyan_quiz"];
+const kaoyanSrc = KAOYAN_DIRS.find((d) => existsSync(d));
+if (kaoyanSrc) {
+  cpSync(kaoyanSrc, join(data, "kaoyan_quiz"), { recursive: true });
+  console.log(`快照考研题库：${kaoyanSrc}`);
+}
+
 // 缺的缩略图趁 chat-proxy 在跑时预取（官方 BOM 图只存在于它的数据库里）
 async function prefetchThumbs() {
   const thumbs = join(data, "thumbs");

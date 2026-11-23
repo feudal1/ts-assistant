@@ -240,6 +240,7 @@ const WHEEL_CHOICES = [
   { label: "人物", hint: "换模型、选动作" },
   { label: "场景", hint: "换舞台地形" },
   { label: "通讯录", hint: "选择旅伴并对话" },
+  { label: "考研数学", hint: "题库与做题" },
 ] as const;
 
 function canEditInFeudal3d(item: ItemOrigin): boolean {
@@ -1630,9 +1631,11 @@ export default function EndfieldPage() {
             const at = list.findIndex((row) => row.name === sceneNameRef.current);
             setSceneIndex(at >= 0 ? at : 0);
             setItemMode("scene");
-          } else {
+          } else if (st.wheel === 3) {
             setContactSelected(false);
             setItemMode("contacts");
+          } else {
+            window.location.assign("/index.html?initialTab=kaoyanMath");
           }
         }
         if (edge("b") || escNow) setItemMode("normal");
@@ -2060,6 +2063,7 @@ export default function EndfieldPage() {
                     }}
                     onMouseEnter={() => setWheelIndex(i)}
                     onClick={() => {
+                      if (i === 4) { window.location.assign("/index.html?initialTab=kaoyanMath"); return; }
                       if (i === 3) { setContactSelected(false); setItemMode("contacts"); return; }
                       if (i === 0) {
                         setMenuPage(0);
