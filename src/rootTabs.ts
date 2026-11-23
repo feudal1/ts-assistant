@@ -256,6 +256,8 @@ export type RootNavLink = {
   title?: string;
   /** 纯外链：点击直接新开浏览器标签；不填则走 id 特判的本地动作（如 dsh-web） */
   url?: string;
+  /** 可选：public/ 下图标文件名，渲染在 label 前（同页签图标的 page-icons 目录） */
+  icon?: string;
 };
 /** 菜单/入口点击时以独立弹窗打开，不切换主窗口页签 */
 export const ROOT_TAB_OPEN_AS_POPUP: ReadonlySet<RootTab> = new Set(["kagurataisen"]);
@@ -315,6 +317,7 @@ export const ROOT_NAV_ITEMS: readonly RootNavItem[] = [
             label: "B站",
             url: "https://www.bilibili.com/",
             title: "哔哩哔哩",
+            icon: "bilibili.ico",
           },
           {
             id: "lazystones-mech",

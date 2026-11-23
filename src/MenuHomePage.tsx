@@ -154,6 +154,14 @@ export default function MenuHomePage({ tab, selectTab }: MenuHomePageProps) {
           target="_blank"
           rel="noreferrer"
         >
+          {link.icon ? (
+            <img
+              className="menu-home-item-icon"
+              src={new URL(`page-icons/${link.icon}`, document.baseURI).href}
+              alt=""
+              loading="lazy"
+            />
+          ) : null}
           {link.label}
         </a>
       );
