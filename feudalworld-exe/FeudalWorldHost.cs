@@ -86,6 +86,7 @@ internal static class FeudalWorldHost
             StartPosition = FormStartPosition.CenterScreen,
             WindowState = FormWindowState.Maximized,
         };
+        try { form.Icon = System.Drawing.Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
         _ui = form;
         var webView = new WebView2 { Dock = DockStyle.Fill };
         form.Controls.Add(webView);

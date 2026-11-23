@@ -57,11 +57,14 @@ for (const [name, p] of [["Core", coreDll], ["WinForms", winFormsDll], ["Loader"
 // ---- 2. 编译宿主 ----
 rmSync(out, { recursive: true, force: true });
 mkdirSync(out, { recursive: true });
+const iconPath = join(root, "feudalworld-exe", "icon.ico");
 execFileSync(CSC, [
   "/target:winexe", "/optimize+", "/platform:x64",
+  ...(existsSync(iconPath) ? [`/win32icon:${iconPath}`] : []),
   `/out:${join(out, "FeudalWorld.exe")}`,
   `/r:${winFormsDll}`, `/r:${coreDll}`,
   "/r:System.Net.Http.dll",
+  "/r:System.Drawing.dll",
   "/r:System.Web.dll",
   "/r:System.Web.Extensions.dll",
   "/r:Microsoft.CSharp.dll",
