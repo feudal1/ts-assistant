@@ -1,0 +1,123 @@
+import * as THREE from "three";
+import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
+import type { Feudal3dItem } from "./feudal3dItems";
+import { renderGeometryThumbnail } from "./itemThumbnail";
+import type { ItemRamp } from "./itemRamps";
+
+/**
+ * 工程物品：内置的结构件（梯子/斜坡），进物品栏的"工程物品"分类，
+ * 摆进场景后带一块可行走斜面（ItemRamp），人能沿坡走上去。
+ * 尺寸单位与场景一致（角色高约 20，村场景 1 村单位 = 12.5）。
+ */
+
+const UP = new THREE.Vector3(0, 1, 0);
+
+type Built = { geometry: THREE.BufferGeometry; ramp: ItemRamp };
+
+/** 斜靠木梯：高 32（≈2.5m），水平前伸 15，≈65° 陡梯。 */
+function ladderGeometry(): Built {
+  const h = 32;
+  const run = 15;
+  const w = 7;
+  const railR = 0.55;
+  const rungR = 0.4;
+  const parts: THREE.BufferGeometry[] = [];
+  const slope = Math.hypot(h, run);
+  const q = new THREE.Quaternion().setFromUnitVectors(
+    UP,
+    new THREE.Vector3(0, h, run).normalize(),
+  );
+  for (const side of [-1, 1]) {
+    const rail = new THREE.CylinderGeometry(railR, railR, slope + 1.2, 10);
+    rail.applyQuaternion(q);
+    rail.translate(side * (w / 2), h / 2 + 0.4, run / 2);
+    parts.push(rail);
+  }
+  const rq = new THREE.Quaternion().setFromUnitVectors(UP, new THREE.Vector3(1, 0, 0));
+  for (let i = 1; i <= 9; i++) {
+    const t = i / 10;
+    const rung = new THREE.CylinderGeometry(rungR, rungR, w - 0.8, 8);
+    rung.applyQuaternion(rq);
+    rung.translate(0, 0.5 + t * h, t * run);
+    parts.push(rung);
+  }
+  const geometry = mergeGeometries(parts, false);
+  parts.forEach((g) => g.dispose());
+  if (!geometry) throw new Error("梯子几何合并失败");
+  seatOnGround(geometry);
+  return {
+    geometry,
+    ramp: { yaw: 0, halfLen: run / 2 + 0.8, halfWid: w / 2 + 0.6, h0: 0, h1: h + 0.4 },
+  };
+}
+
+/** 斜坡板：水平 44、升高 14（≈18° 缓坡），宽 18，两边带矮挡板。 */
+function rampBoardGeometry(): Built {
+  const run = 44;
+  const rise = 14;
+  const w = 18;
+  const thick = 1.1;
+  const slope = Math.hypot(run, rise);
+  const ang = Math.atan2(rise, run);
+  const board = new THREE.BoxGeometry(w, thick, slope);
+  board.rotateX(-ang);
+  const parts: THREE.BufferGeometry[] = [board];
+  for (const side of [-1, 1]) {
+    const curb = new THREE.BoxGeometry(0.8, 1.4, slope);
+    curb.rotateX(-ang);
+    curb.translate(side * (w / 2 - 0.4), thick / 2 + 0.7, 0);
+    parts.push(curb);
+  }
+  const geometry = mergeGeometries(parts, false);
+  parts.forEach((g) => g.dispose());
+  if (!geometry) throw new Error("斜坡板几何合并失败");
+  seatOnGround(geometry);
+  return {
+    geometry,
+    ramp: { yaw: 0, halfLen: run / 2, halfWid: w / 2 - 1.0, h0: 0, h1: rise + thick },
+  };
+}
+
+/** XZ 归零居中、底面坐到 y=0，与 feudal3d 物品同一套落地约定。 */
+function seatOnGround(geometry: THREE.BufferGeometry) {
+  geometry.computeBoundingBox();
+  const bb = geometry.boundingBox!;
+  geometry.translate(
+    -(bb.min.x + bb.max.x) / 2,
+    -bb.min.y,
+    -(bb.min.z + bb.max.z) / 2,
+  );
+}
+
+let list: Feudal3dItem[] | null = null;
+const geoms = new Map<string, THREE.BufferGeometry>();
+
+/** 工程物品清单：首次访问时建几何并用共享渲染器出缩略图。 */
+export function engItemList(): Feudal3dItem[] {
+  if (list) return list;
+  const defs: Array<[string, string, Built]> = [
+    ["eng-ladder", "木梯", ladderGeometry()],
+    ["eng-ramp", "斜坡板", rampBoardGeometry()],
+  ];
+  list = defs.map(([id, name, built]) => {
+    geoms.set(id, built.geometry);
+    return {
+      id,
+      key: id,
+      name,
+      hasMesh: true,
+      source: "eng" as const,
+      ramp: built.ramp,
+      thumb: renderGeometryThumbnail(built.geometry),
+    };
+  });
+  return list;
+}
+
+/** 手上拿 / 摆上地面用的几何体；与 f3d 零件同一管线（已归一化落地）。 */
+export function engItemGeometry(key: string): Promise<THREE.BufferGeometry> {
+  engItemList();
+  const geometry = geoms.get(key);
+  if (!geometry) return Promise.reject(new Error(`未知工程物品 ${key}`));
+  return Promise.resolve(geometry);
+}

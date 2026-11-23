@@ -19,6 +19,8 @@ import { GameTrees } from "./endfield/GameTrees";
 import { VillageMinimap } from "./feudalworld/VillageMinimap";
 import { VillageResidents } from "./feudalworld/VillageResidents";
 import { fetchEndfieldWeapons, fetchFeudal3dItems, itemThumbnailUrl, loadFeudal3dItemGeometry, loadFeudal3dProjectGeometry, loadPropGeometry, loadPropMap, loadWeaponGeometry, loadWeaponMap, type Feudal3dItem } from "./endfield/feudal3dItems";
+import { engItemGeometry, engItemList } from "./endfield/engItems";
+import type { WorldRamp } from "./endfield/itemRamps";
 import { getChatProxyDefaultOrigin } from "./chatProxyUrl";
 import { loadFeudal3dProjectPicks } from "./feudal3dProjectFile";
 import { ensureItemThumbnails, renderAndStoreItemThumbnail } from "./endfield/itemThumbnail";
@@ -186,9 +188,11 @@ declare global {
 }
 
 type ItemOrigin = {
-  source?: "weapon" | "prop" | "project" | "part";
+  source?: "weapon" | "prop" | "project" | "part" | "eng";
   key?: string;
   projectPath?: string;
+  /** 工程物品自带的可行走斜面（物品局部定义，落地后换算成世界坡面） */
+  ramp?: Feudal3dItem["ramp"];
 };
 
 type PlacedItem = ItemOrigin & {
@@ -216,6 +220,7 @@ const INV_PER_PAGE = 12;
 
 const INV_CATEGORIES = [
   { id: "parts", label: "零件和武器" },
+  { id: "eng", label: "工程物品" },
   { id: "recent", label: "feudal3d最近项目" },
 ] as const;
 
@@ -521,6 +526,7 @@ function EndfieldScene({
   onGroundMove,
   onDragUp,
   heldItem,
+  itemRamps,
   itemMode,
   firstPerson,
   headY,
@@ -559,6 +565,8 @@ function EndfieldScene({
   onGroundMove: (x: number, z: number) => void;
   onDragUp: () => void;
   heldItem: HeldItem | null;
+  /** 已放置工程物品的可行走坡面（世界坐标） */
+  itemRamps: WorldRamp[];
   itemMode: SpaceMode;
   firstPerson: boolean;
   headY: number;
@@ -582,7 +590,8 @@ function EndfieldScene({
     (window as unknown as Record<string, unknown>).__endfieldMesh = model;
     (window as unknown as Record<string, unknown>).__endfieldHelper = helper;
     (window as unknown as Record<string, unknown>).__endfieldStage = stage;
-  }, [model, helper, stage]);
+    (window as unknown as Record<string, unknown>).__endfieldPlaced = placedItems;
+  }, [model, helper, stage, placedItems]);
   return (
     <>
       <WhiteBackdrop village={Boolean(stage?.userData.feudalworldBuiltin)} />
@@ -637,6 +646,7 @@ function EndfieldScene({
           fpFov={fpFov}
           worldCollision={stage?.userData.feudalworldCollision}
           worldSpawn={stage?.userData.feudalworldSpawn}
+          itemRamps={itemRamps}
         />
       ) : null}
       <PickupPromptWatcher
@@ -1315,7 +1325,13 @@ export default function EndfieldPage() {
   pickMotionRef.current = pickMotion;
   const pickSceneRef = useRef(pickScene);
   pickSceneRef.current = pickScene;
-  const shownItems = invCategory === "recent" ? recentItems : f3dItems;
+  const shownItems = invCategory === "recent" ? recentItems : invCategory === "eng" ? engItemList() : f3dItems;
+  /** 已放置工程物品的可行走坡面（世界坐标），交给角色控制器当地面走 */
+  const itemRamps: WorldRamp[] = placedItems.flatMap((item) =>
+    item.ramp
+      ? [{ ...item.ramp, cx: item.position[0], cz: item.position[1], yaw: item.rotY + item.ramp.yaw }]
+      : [],
+  );
   const menuPages = Math.max(1, Math.ceil(shownItems.length / INV_PER_PAGE));
   const f3dItemsRef = useRef<Feudal3dItem[]>([]);
   f3dItemsRef.current = shownItems;
@@ -1333,7 +1349,9 @@ export default function EndfieldPage() {
             ? await loadPropGeometry(item.key)
             : item.source === "project"
               ? await loadFeudal3dProjectGeometry(item.key)
-              : await loadFeudal3dItemGeometry(item.key);
+              : item.source === "eng"
+                ? await engItemGeometry(item.key)
+                : await loadFeudal3dItemGeometry(item.key);
       const map =
         item.source === "weapon" ? await loadWeaponMap(item.key) : item.source === "prop" ? await loadPropMap(item.key) : null;
       if (!mountedRef.current) return;
@@ -1349,6 +1367,7 @@ export default function EndfieldPage() {
         source: item.source ?? "part",
         key: item.key,
         projectPath: item.projectPath,
+        ramp: item.ramp,
       });
       setStatus({ kind: "ready", fileName: item.name, message: `手持：${item.name}（走到位置按 Y/F 放下）` });
     } catch (err) {
@@ -1371,6 +1390,7 @@ export default function EndfieldPage() {
       source: item.source,
       key: item.key,
       projectPath: item.projectPath,
+      ramp: item.ramp,
     });
     setObjectTargetId(null);
     setItemMode("normal");
@@ -1976,6 +1996,7 @@ export default function EndfieldPage() {
             onGroundMove={onGroundMove}
             onDragUp={() => setItemDragging(null)}
             heldItem={heldItem}
+            itemRamps={itemRamps}
             itemMode={itemMode}
             firstPerson={firstPerson}
             headY={bounds ? bounds.cy + bounds.radius * 0.8 : 18.6}

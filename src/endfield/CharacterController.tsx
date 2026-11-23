@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef } from "react";
 import * as THREE from "three";
 import { resetToBindPose } from "./modelLoader";
 import { groundHeight, moveInWorld, type WorldCollision } from "../feudalworld/worldPhysics";
+import { itemRampHeight, type WorldRamp } from "./itemRamps";
 import { updateRunToggle } from "../feudalworld/playerInput";
 import { updateLocomotion, type LocomotionRuntime } from "./locomotion";
 import { verticalStep } from "../feudalworld/verticalMotion";
@@ -62,6 +63,7 @@ export function CharacterController({
   fpFov = 75,
   worldCollision,
   worldSpawn,
+  itemRamps,
 }: {
   object: THREE.Object3D;
   helper: MmdHelperLike | null;
@@ -87,6 +89,8 @@ export function CharacterController({
   fpFov?: number;
   worldCollision?: WorldCollision;
   worldSpawn?: { x: number; z: number; yaw?: number };
+  /** 已放置工程物品（梯子/斜坡）的可行走斜面，随摆放实时更新 */
+  itemRamps?: WorldRamp[];
 }) {
   const camera = useThree((s) => s.camera) as THREE.PerspectiveCamera;
   const controls = useThree((s) => s.controls) as OrbitLike | null;
@@ -294,9 +298,17 @@ export function CharacterController({
     }
 
     const jump = jumpRef.current;
+    // 地面 = 场景地形/台面 与 摆放物坡面 的较高者；
+    // 无碰撞体的场景有了坡面也要按平地 y=0 作基线，否则走下斜坡会悬空
+    let base = jump.ground;
     if (worldCollision) {
-      jump.ground = groundHeight(object.position.x, object.position.z, worldCollision, object.position.y);
+      base = groundHeight(object.position.x, object.position.z, worldCollision, object.position.y);
+    } else if (itemRamps?.length) {
+      base = 0;
     }
+    jump.ground = itemRamps?.length
+      ? Math.max(base, itemRampHeight(object.position.x, object.position.z, object.position.y, itemRamps))
+      : base;
     const jumpPressed = keys.has("Space") || Boolean(pad?.buttons[0]?.pressed);
     const vertical = verticalStep(object.position.y, jump.velocity, jump.ground, dt, movementAllowed && !driving && jumpPressed && !jump.pressed);
     object.position.y = vertical.y;

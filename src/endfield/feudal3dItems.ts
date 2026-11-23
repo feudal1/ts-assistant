@@ -4,18 +4,21 @@ import { readFeudal3dProjectText } from "../feudal3dProjectFile";
 import { bodyGeometry, decodeMesh, worldMatrix, type NativeBody, type SourceMesh } from "../feudal3dNative";
 import { buildSheetGeometry, sheetSpecToSheetPart, type Feudal3dSheetSpec } from "../feudal3dSheet";
 import { geometryFromObj } from "./objMesh";
+import type { ItemRamp } from "./itemRamps";
 
-/** 物品栏一条。weapon=武器 obj；prop=models 里的物品网格；project=最近打开的 .f3d.json。 */
+/** 物品栏一条。weapon=武器 obj；prop=models 里的物品网格；project=最近打开的 .f3d.json；eng=内置工程结构（梯/坡）。 */
 export type Feudal3dItem = {
   id: string;
   key: string;
   name: string;
   hasMesh: boolean;
-  source?: "weapon" | "prop" | "project" | "part";
+  source?: "weapon" | "prop" | "project" | "part" | "eng";
   /** 零件所在的 .f3d.json，编辑时打开这份项目 */
   projectPath?: string;
   /** 最近项目自带缩略图，不走零件缩略图接口 */
   thumb?: string;
+  /** 工程物品自带的可行走斜面：摆上地面后人能沿坡走上去 */
+  ramp?: ItemRamp;
 };
 
 /** mm → 场景单位：MMD 角色身高约 20 units ≈ 1.6m，即 1 unit ≈ 8cm */
