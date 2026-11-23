@@ -5,9 +5,9 @@
 import { NodeIO } from "@gltf-transform/core";
 import { ALL_EXTENSIONS } from "@gltf-transform/extensions";
 import {
-  dedup, getBounds, prune, simplify, textureCompress, weld,
+  dedup, getBounds, meshopt, prune, simplify, textureCompress, weld,
 } from "@gltf-transform/functions";
-import { MeshoptSimplifier } from "meshoptimizer";
+import { MeshoptEncoder, MeshoptSimplifier } from "meshoptimizer";
 import sharp from "sharp";
 import { mkdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
@@ -32,8 +32,12 @@ const ASSETS = {
   "school-chair":      ["73487762", "Urban Japanese School Chair Wooden Old 02 (椅子)"],
 };
 
-const io = new NodeIO().registerExtensions(ALL_EXTENSIONS);
-await MeshoptSimplifier.ready;
+const io = new NodeIO()
+  .registerExtensions(ALL_EXTENSIONS)
+  .registerDependencies({ "meshopt.encoder": MeshoptEncoder });
+await Promise.all([MeshoptSimplifier.ready, MeshoptEncoder.ready]);
+// Static deploy ships over a slow route: keep the props tiny. Meshopt compresses
+// (and quantizes) geometry; runtime decode needs loader.setMeshoptDecoder.
 
 for (const [name, [uid8, title]] of Object.entries(ASSETS)) {
   const src = uidPath.get(uid8);
@@ -49,9 +53,10 @@ for (const [name, [uid8, title]] of Object.entries(ASSETS)) {
     console.warn(`simplify failed for ${name}: ${e.message}`);
   }
   await doc.transform(
-    textureCompress({ encoder: sharp, targetFormat: "webp", quality: 80, resize: [1024, 1024] }),
+    textureCompress({ encoder: sharp, targetFormat: "webp", quality: 78, resize: [512, 512] }),
     dedup(),
     prune(),
+    meshopt({ encoder: MeshoptEncoder, level: "medium" }),
   );
   const out = path.join(OUT_DIR, `${name}.glb`);
   await io.write(out, doc);

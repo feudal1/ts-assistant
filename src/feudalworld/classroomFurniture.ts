@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
+import { MeshoptDecoder } from "three/examples/jsm/libs/meshopt_decoder.module.js";
 
 /**
  * Local Quixel Megascans school furniture for the Riverbend schoolhouse.
@@ -19,6 +20,7 @@ export function classroomFurnitureAvailable(): boolean {
 }
 
 const loader = new GLTFLoader();
+loader.setMeshoptDecoder(MeshoptDecoder); // GLBs are EXT_meshopt_compression for the slow static deploy
 const templates = new Map<string, Promise<THREE.Group>>();
 /** Load once; normalise so the base sits on y=0 and the XZ centre is at the origin. */
 function template(name: string): Promise<THREE.Group> {
