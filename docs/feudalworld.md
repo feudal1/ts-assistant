@@ -160,3 +160,10 @@ AI 计费：小伴只在当前页面已挂载时工作；初次思考和每 20 �
 `C:/my_data/feudalworld/qq-learning/catalog.json` 中仅 `isSticker=true` 的素材供游戏使用；服务端读取最近 60 张加入 AI 表情选择清单，旧表情记录仍能按 ID 取图。`study-YYYY-MM-DD.json` 最近三天归纳作为对话表达参考。`QQ_LEARNING_HOME` 可覆盖数据目录，服务与工作助手须保持一致。
 
 图片通过 `/api/endfield/qq-sticker?id=qq_<hash>` 按严格清单读取，不接受任意路径。个人群聊、候选图片、模型输出和配置不入源码仓库，跨电脑不自动同步。标注命令 `scripts/qq-learning-label.mjs` 复用出题模型配置，只解析 JSON，不执行模型生成代码。学习不改变模型权重。
+
+## Feudal3D 模型编辑（游戏内覆盖层）
+
+摆放的 feudal3d 零件/装配走近按 F（手柄 Y）开对象菜单 →「在 Feudal3D 中编辑」，装配页以 iframe 全屏盖在游戏上（场景不卸载、关闭即回）。子页与父级 postMessage 双向通信：回执 ready → 父级发编辑请求（path+snapshot+part），「← 返回小镇」/Esc/✕ 关层；嵌入时零件请求先开装配页并聚焦该零件，改单体从装配页再进编辑器。
+
+关闭时按项目路径清几何缓存，摆出去/拿在手上的同款重新求值——保存的改动立刻换脸。exe 壳本地实现编辑所需端点（project-save/project-write、document、assembly-open、chat-artifact 读盘），离线可编辑保存。UI 链路测试：
+ode tests/endfield-f3d-edit-ui.mjs。
