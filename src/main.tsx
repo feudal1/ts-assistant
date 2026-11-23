@@ -23,6 +23,8 @@ window.__requestRootTab = (tab) => {
 const __feudalProxyNestBlocked = (function guardProxyNest(): boolean {
   try {
     if (window === window.top) return false;
+    // Endfield 页内嵌的考研覆盖层是有意 iframe，不是路径丢失
+    if (new URLSearchParams(window.location.search).get("from") === "endfield") return false;
     const path = window.location.pathname || "/";
     const ok =
       path === "/github-proxy" ||
