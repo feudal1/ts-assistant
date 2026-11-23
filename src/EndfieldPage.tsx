@@ -263,11 +263,14 @@ function nearestPickupItem(items: PlacedItem[], pos: THREE.Vector3): PlacedItem 
   return best;
 }
 
-/** 手持物品放下时的落点：角色面前 4.5 units，朝向跟随角色 */
-function dropPose(character: THREE.Object3D): { position: [number, number]; rotY: number } {
+/** 手持物品放下时的落点：角色面前 4.5 units + 手持挪位偏移，朝向跟随角色 */
+function dropPose(character: THREE.Object3D, offset?: readonly [number, number]): { position: [number, number]; rotY: number } {
   const yaw = character.rotation.y;
   return {
-    position: [character.position.x + Math.sin(yaw) * 4.5, character.position.z + Math.cos(yaw) * 4.5],
+    position: [
+      character.position.x + Math.sin(yaw) * 4.5 + (offset?.[0] ?? 0),
+      character.position.z + Math.cos(yaw) * 4.5 + (offset?.[1] ?? 0),
+    ],
     rotY: yaw,
   };
 }
@@ -377,20 +380,24 @@ function DropGhostMesh({
   item,
   character,
   posY,
+  offset,
 }: {
   item: HeldItem;
   character: THREE.Object3D;
   posY: number;
+  offset: readonly [number, number];
 }) {
   const ref = useRef<THREE.Mesh>(null);
+  const offsetRef = useRef(offset);
+  offsetRef.current = offset;
   useFrame(() => {
     const m = ref.current;
     if (!m) return;
     const yaw = character.rotation.y;
     m.position.set(
-      character.position.x + Math.sin(yaw) * 4.5,
+      character.position.x + Math.sin(yaw) * 4.5 + offsetRef.current[0],
       posY,
-      character.position.z + Math.cos(yaw) * 4.5,
+      character.position.z + Math.cos(yaw) * 4.5 + offsetRef.current[1],
     );
     m.rotation.y = yaw;
   });
@@ -563,6 +570,8 @@ function EndfieldScene({
   onDragUp,
   heldItem,
   heldPosY,
+  heldOffset,
+  onNudgeHeld,
   itemRamps,
   itemMode,
   firstPerson,
@@ -604,6 +613,10 @@ function EndfieldScene({
   heldItem: HeldItem | null;
   /** 手持物品的目标放置高度（落点预览用） */
   heldPosY: number;
+  /** 手持物品的落点水平偏移（手持时移动输入改成挪落点） */
+  heldOffset: readonly [number, number];
+  /** 手持时移动输入转为挪落点（世界 dx/dz） */
+  onNudgeHeld?: (dx: number, dz: number) => void;
   /** 已放置工程物品的可行走坡面（世界坐标） */
   itemRamps: WorldRamp[];
   itemMode: SpaceMode;
@@ -657,7 +670,7 @@ function EndfieldScene({
         />
       ))}
       {model && heldItem ? <HeldItemMesh item={heldItem} character={model} firstPerson={firstPerson} /> : null}
-      {model && heldItem ? <DropGhostMesh item={heldItem} character={model} posY={heldPosY} /> : null}
+      {model && heldItem ? <DropGhostMesh item={heldItem} character={model} posY={heldPosY} offset={heldOffset} /> : null}
       <DragGround active={Boolean(draggingId)} onMove={onGroundMove} onUp={onDragUp} />
       <ControlsGate disabled={Boolean(draggingId)} />
 
@@ -677,8 +690,16 @@ function EndfieldScene({
           focusY={bounds ? bounds.cy * 0.9 : 1}
           headY={headY}
           onPadChange={onPadChange}
-          movementEnabled={itemMode === "normal" && !viewPanelOpen && !selectedItemId}
-          onNudge={itemMode === "normal" && !viewPanelOpen && selectedItemId ? onNudgeItem : undefined}
+          movementEnabled={itemMode === "normal" && !viewPanelOpen && !selectedItemId && !heldItem}
+          onNudge={
+            itemMode === "normal" && !viewPanelOpen
+              ? selectedItemId
+                ? onNudgeItem
+                : heldItem
+                  ? onNudgeHeld
+                  : undefined
+              : undefined
+          }
           restPose={restPose}
           firstPerson={firstPerson}
           tpDist={tpDist}
@@ -846,6 +867,7 @@ export default function EndfieldPage() {
   const [objectTargetId, setObjectTargetId] = useState<string | null>(null);
   const [objectIndex, setObjectIndex] = useState(0);
   const [heldItem, setHeldItem] = useState<HeldItem | null>(null);
+  const [heldOffset, setHeldOffset] = useState<readonly [number, number]>([0, 0]);
   /** 手持物品的目标放置高度：十字键/PgUpPgDn 调，斜坡物品按当前支撑面自动起算 */
   const [heldPosY, setHeldPosY] = useState(0);
   const [firstPerson, setFirstPerson] = useState(false);
@@ -1349,6 +1371,7 @@ export default function EndfieldPage() {
     contactIndex: 0,
     kaoyanOpen: false,
     heldPosY: 0,
+    heldOffset: [0, 0] as [number, number],
   });
   invStateRef.current = {
     mode: itemMode,
@@ -1370,6 +1393,7 @@ export default function EndfieldPage() {
     contactSelected,
     contactIndex,
     heldPosY,
+    heldOffset: [heldOffset[0], heldOffset[1]],
   };
   const modelChoicesRef = useRef(modelChoices);
   modelChoicesRef.current = modelChoices;
@@ -1418,12 +1442,13 @@ export default function EndfieldPage() {
       const old = invStateRef.current.held;
       const mesh = modelRef.current;
       if (old && mesh) {
-        setPlacedItems((list) => [...list, { id: `placed-${Date.now()}`, ...old, ...dropPose(mesh), posY: invStateRef.current.heldPosY }]);
+        setPlacedItems((list) => [...list, { id: `placed-${Date.now()}`, ...old, ...dropPose(mesh, invStateRef.current.heldOffset), posY: invStateRef.current.heldPosY }]);
       }
       // 斜坡类默认基准高 = 脚下支撑面 − 坡底：站在平台边取梯子/平台，落地自动齐平
       const footY = mesh?.position.y ?? 0;
       const posY = item.ramp ? Math.max(0, Math.round(footY - item.ramp.h0)) : 0;
       setHeldPosY(posY);
+      setHeldOffset([0, 0]);
       setHeldItem({
         name: item.name,
         geometry,
@@ -1433,7 +1458,7 @@ export default function EndfieldPage() {
         projectPath: item.projectPath,
         ramp: item.ramp,
       });
-      setStatus({ kind: "ready", fileName: item.name, message: `手持：${item.name}（Y/F 放下 · 十字键上下调高度 ${posY}）` });
+      setStatus({ kind: "ready", fileName: item.name, message: `手持：${item.name}（Y/F 放下 · 移动=挪落点 · 十字键上下调高度 ${posY}）` });
     } catch (err) {
       if (!mountedRef.current) return;
       setStatus({
@@ -1457,9 +1482,10 @@ export default function EndfieldPage() {
       ramp: item.ramp,
     });
     setHeldPosY(item.posY ?? 0);
+    setHeldOffset([0, 0]);
     setObjectTargetId(null);
     setItemMode("normal");
-    setStatus({ kind: "ready", fileName: item.name, message: `手持：${item.name}（Y/F 放下 · 十字键上下调高度 ${item.posY ?? 0}）` });
+    setStatus({ kind: "ready", fileName: item.name, message: `手持：${item.name}（Y/F 放下 · 移动=挪落点 · 十字键上下调高度 ${item.posY ?? 0}）` });
   }, []);
 
   const editPlaced = useCallback(async (item: PlacedItem) => {
@@ -1643,8 +1669,9 @@ export default function EndfieldPage() {
           if (edge("y") || fNow || enterNow) {
             const held = st.held;
             if (mesh) {
-              setPlacedItems((list) => [...list, { id: `placed-${Date.now()}`, ...held, ...dropPose(mesh), posY: st.heldPosY }]);
+              setPlacedItems((list) => [...list, { id: `placed-${Date.now()}`, ...held, ...dropPose(mesh, st.heldOffset), posY: st.heldPosY }]);
               setHeldItem(null);
+              setHeldOffset([0, 0]);
               setStatus({ kind: "ready", fileName: held.name, message: `已放置：${held.name}${st.heldPosY ? `（高度 ${Math.round(st.heldPosY)}）` : ""}` });
             }
           } else {
@@ -1967,6 +1994,16 @@ export default function EndfieldPage() {
     return () => window.removeEventListener("pointerup", up);
   }, []);
 
+  /** 手持时移动输入改为挪落点（偏移量有上限，防止把东西挪到看不见的地方） */
+  const nudgeHeldItem = useCallback((dx: number, dz: number) => {
+    setHeldOffset(([x, z]) => {
+      const nx = x + dx;
+      const nz = z + dz;
+      const len = Math.hypot(nx, nz);
+      return len > 200 ? [nx * (200 / len), nz * (200 / len)] : [nx, nz];
+    });
+  }, []);
+
   const nudgeSelectedItem = useCallback((dx: number, dz: number) => {
     const id = selectedItemId;
     if (!id) return;
@@ -2016,6 +2053,7 @@ export default function EndfieldPage() {
     });
     setHeldItem({ name: critter.name, geometry: critter.geometry, map: null, source: "prop", key: critter.pickup });
     setHeldPosY(0);
+    setHeldOffset([0, 0]);
     setStatus({ kind: "ready", fileName: critter.name, message: `捡到${critter.name}，可用 Y/F 放下` });
     setItemMode("normal");
     setSelectedItemId(null);
@@ -2093,6 +2131,8 @@ export default function EndfieldPage() {
             onDragUp={() => setItemDragging(null)}
             heldItem={heldItem}
             heldPosY={heldPosY}
+            heldOffset={heldOffset}
+            onNudgeHeld={nudgeHeldItem}
             itemRamps={itemRamps}
             itemMode={itemMode}
             firstPerson={firstPerson}
