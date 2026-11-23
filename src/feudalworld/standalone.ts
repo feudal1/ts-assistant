@@ -13,7 +13,12 @@ import "./standalone.css";
 const host = document.querySelector<HTMLElement>("#game")!;
 
 function startGame() {
-  const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: "high-performance" });
+  const tBoot = performance.now();
+  const mark = (name: string) => console.log(`[fw-boot] ${name} ${Math.round(performance.now() - tBoot)}ms`);
+  // The composer pipeline ends with FXAA, so MSAA on the canvas framebuffer is
+  // never displayed — disabling it saves a large multi-sampled GPU buffer.
+  const renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: "high-performance" });
+  mark("renderer");
   renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5));
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFShadowMap;
@@ -24,6 +29,7 @@ function startGame() {
   host.append(renderer.domElement);
   const scene = new THREE.Scene();
   const world = createVillageWorld();
+  mark("createVillageWorld");
   scene.add(world.group);
   const player = createVillagePlayer();
   scene.add(player.root);
@@ -56,6 +62,7 @@ function startGame() {
   }
   const camera = new THREE.PerspectiveCamera(55, 1, 0.3, 7000);
   const visuals = createWorldVisuals(renderer, scene, camera, true);
+  mark("createWorldVisuals");
   let look = readWorldLook(); visuals.setLook(look);
   const keys = new Set<string>();
   const orbit = { yaw: 0, pitch: 0.55, distance: 300, dragging: false, x: 0, y: 0 };

@@ -83,7 +83,11 @@ export function createWorldVisuals(renderer: THREE.WebGLRenderer, scene: THREE.S
     scene.userData.feudalworldLook = value;
   }
   function resize(width: number, height: number) {
-    const ratio = Math.min(renderer.getPixelRatio(), 1.5);
+    // Bound post-processing buffers: SSAO and bloom allocate several full-res
+    // HDR targets, so an uncapped DPR can turn a 4K window into ~1GB of GPU
+    // memory. 4.5Mpx keeps a native 1440p screen unaffected.
+    const maxPixels = 4.5e6;
+    const ratio = Math.min(renderer.getPixelRatio(), 1.5, Math.sqrt(maxPixels / (width * height)));
     composer.setPixelRatio(ratio); composer.setSize(width,height);
     fxaa.uniforms.resolution.value.set(1/(width*ratio),1/(height*ratio));
     ao.enabled = width >= 700; // Keep phones on a single scene render.
