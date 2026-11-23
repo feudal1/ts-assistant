@@ -176,6 +176,40 @@ export async function getDailyQuiz() {
   return { date, done: false, pending: true, questions: [] };
 }
 
+/** POST /api/daily-quiz/narrate {index, date?}：给当天第 index 题写中文口播讲解稿
+ * （B站视频答案分P用）。结果缓存进 day.questions[i].narration，重复调用直接返回缓存。
+ * 不传 date 时默认今天；传了读指定日期（补发/重做旧视频用）。 */
+export async function narrateDailyQuiz(index, date = null) {
+  const dir = await dailyDir();
+  const day_key = date || todayKey();
+  const file = path.join(dir, `${day_key}.json`);
+  const day = await readJson(file, null);
+  const q = day?.questions?.[index];
+  if (!q) return { ok: false, message: `${day_key} 没有第 ${index} 题` };
+  if (q.narration) return { ok: true, narration: q.narration, cached: true };
+  const { chatWithFallback } = await import("./kaoyanQuiz.mjs");
+  const user = [
+    "把下面这道考研数学题写成一段「对答案」语音讲解稿：",
+    "",
+    `题目：${q.stem}`,
+    `正确答案：${q.answer}`,
+    `解析：${q.analysis || "（无）"}`,
+    "",
+    "要求：中文、老师口吻（「来看这道题」），先报答案再讲思路；",
+    "可以提关键步骤但不要逐字念公式符号（公式画面里都有），80~150 字一口气讲完；",
+    "不要标题、不要列表、不要 LaTeX、不要 markdown，直接给可朗读的连续文本。",
+  ].join("\n");
+  const { content } = await chatWithFallback({
+    system: "你是考研数学老师，给视频写配音口播稿，口语、简练。",
+    user,
+  });
+  const narration = String(content || "").trim().replace(/\s+/g, " ");
+  if (!narration) return { ok: false, message: "口播稿生成为空" };
+  q.narration = narration;
+  await fs.promises.writeFile(file, JSON.stringify(day, null, 1), "utf-8");
+  return { ok: true, narration };
+}
+
 /** POST /api/daily-quiz/result {id, correct}：记自评对错；两题都答完写 done + .done 标记 */
 export async function recordDailyQuizResult(id, correct) {
   const dir = await dailyDir();
