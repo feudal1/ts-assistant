@@ -671,8 +671,31 @@ export default function KaoyanQuizPage({ subject, initialQuestion, onQuestionCha
     }
   }
 
+  const fromGame = new URLSearchParams(window.location.search).get("from") === "endfield";
   return (
     <div style={{ maxWidth: 720, margin: "0 auto", padding: "20px 16px 48px" }}>
+      {fromGame ? (
+        <button
+          type="button"
+          onClick={() => {
+            if (window.history.length > 1) window.history.back();
+            else window.location.assign("/index.html?initialTab=endfield");
+          }}
+          style={{
+            marginBottom: 12,
+            padding: "6px 14px",
+            borderRadius: 8,
+            border: `1px solid ${accent}`,
+            background: "#fff",
+            color: accent,
+            font: "inherit",
+            fontSize: "0.85rem",
+            cursor: "pointer",
+          }}
+        >
+          ← 返回小镇
+        </button>
+      ) : null}
       <h1 style={{ margin: "0 0 6px", fontSize: "1.35rem", color: accent }}>{title}</h1>
       <p style={{ margin: "0 0 16px", color: "#5c6b7a", fontSize: "0.85rem" }}>
         练习题，非历年真题。点一次出一道；也可以导入 md 题库文件让 AI 按题拆分，题目用文件夹管理。

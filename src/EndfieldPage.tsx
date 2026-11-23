@@ -1635,7 +1635,7 @@ export default function EndfieldPage() {
             setContactSelected(false);
             setItemMode("contacts");
           } else {
-            window.location.assign("/index.html?initialTab=kaoyanMath");
+            window.location.assign("/index.html?initialTab=kaoyanMath&from=endfield");
           }
         }
         if (edge("b") || escNow) setItemMode("normal");
@@ -2063,7 +2063,7 @@ export default function EndfieldPage() {
                     }}
                     onMouseEnter={() => setWheelIndex(i)}
                     onClick={() => {
-                      if (i === 4) { window.location.assign("/index.html?initialTab=kaoyanMath"); return; }
+                      if (i === 4) { window.location.assign("/index.html?initialTab=kaoyanMath&from=endfield"); return; }
                       if (i === 3) { setContactSelected(false); setItemMode("contacts"); return; }
                       if (i === 0) {
                         setMenuPage(0);
