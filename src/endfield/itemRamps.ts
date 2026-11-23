@@ -13,8 +13,8 @@ export type ItemRamp = {
   h1: number;
 };
 
-/** 摆进场景的斜面：旋转后的坡向 + 落点中心。 */
-export type WorldRamp = ItemRamp & { cx: number; cz: number };
+/** 摆进场景的斜面：旋转后的坡向 + 落点中心 + 物品基准高度（悬空平台等 >0）。 */
+export type WorldRamp = ItemRamp & { cx: number; cz: number; baseY: number };
 
 /** 与 village 台阶同一档步高（0.24 × 12.5 ≈ 24cm）：高差再大就算跨不上。 */
 const RAMP_STEP = 3;
@@ -30,7 +30,7 @@ export function itemRampHeight(x: number, z: number, footY: number, ramps: World
     const u = dx * s + dz * c;
     const v = dx * c - dz * s;
     if (Math.abs(u) > r.halfLen || Math.abs(v) > r.halfWid) continue;
-    const here = r.h0 + ((r.h1 - r.h0) * (u + r.halfLen)) / (2 * r.halfLen);
+    const here = r.baseY + r.h0 + ((r.h1 - r.h0) * (u + r.halfLen)) / (2 * r.halfLen);
     if (here > footY + RAMP_STEP) continue;
     if (here > h) h = here;
   }

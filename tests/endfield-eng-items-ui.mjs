@@ -40,11 +40,11 @@ try {
   await page.getByRole("menuitem", { name: "物品栏" }).click();
   await page.getByRole("tab", { name: "工程物品" }).click();
   const cells = page.locator(".endfield-inv-cell:not(.endfield-inv-cell--empty)");
-  assert.equal(await cells.count(), 2, "工程物品应有 2 件");
+  assert.equal(await cells.count(), 3, "工程物品应有 3 件");
   const names = await cells.locator(".endfield-inv-name").allInnerTexts();
-  assert.deepEqual(names.sort(), ["斜坡板", "木梯"]);
+  assert.deepEqual(names.sort(), ["斜坡板", "木平台", "木梯"]);
   const thumbs = await cells.locator("img.endfield-inv-thumb").evaluateAll((imgs) => imgs.map((i) => i.src));
-  assert.equal(thumbs.length, 2);
+  assert.equal(thumbs.length, 3);
   assert.ok(thumbs.every((src) => src.startsWith("data:image/")), `缩略图应是 data URL: ${thumbs}`);
   console.log("工程物品分类：木梯 + 斜坡板 + 缩略图 OK");
 

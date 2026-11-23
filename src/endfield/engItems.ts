@@ -78,6 +78,40 @@ function rampBoardGeometry(): Built {
   };
 }
 
+/** 木平台：40×40 架空地板，面板厚 2、板下龙骨高 2，台面在 y=4。
+ * 可悬空摆放（posY 控高），台面是一整块可行走平面（h0=h1），
+ * 梯子接平台、平台接平台就能往上搭楼层。 */
+function platformGeometry(): Built {
+  const w = 40;
+  const l = 40;
+  const deck = 2;
+  const joist = 2;
+  const parts: THREE.BufferGeometry[] = [];
+  const slab = new THREE.BoxGeometry(w, deck, l);
+  slab.translate(0, joist + deck / 2, 0);
+  parts.push(slab);
+  for (const s of [-1, 1]) {
+    const rim = new THREE.BoxGeometry(w, joist, 1.2);
+    rim.translate(0, joist / 2, s * (l / 2 - 0.6));
+    parts.push(rim);
+    const beam = new THREE.BoxGeometry(1.2, joist, l - 2.4);
+    beam.translate(s * (w / 2 - 0.6), joist / 2, 0);
+    parts.push(beam);
+  }
+  const mid = new THREE.BoxGeometry(1.2, joist, l - 2.4);
+  mid.translate(0, joist / 2, 0);
+  parts.push(mid);
+  const geometry = mergeGeometries(parts, false);
+  parts.forEach((g) => g.dispose());
+  if (!geometry) throw new Error("木平台几何合并失败");
+  seatOnGround(geometry);
+  const top = joist + deck;
+  return {
+    geometry,
+    ramp: { yaw: 0, halfLen: l / 2, halfWid: w / 2, h0: top, h1: top },
+  };
+}
+
 /** XZ 归零居中、底面坐到 y=0，与 feudal3d 物品同一套落地约定。 */
 function seatOnGround(geometry: THREE.BufferGeometry) {
   geometry.computeBoundingBox();
@@ -98,6 +132,7 @@ export function engItemList(): Feudal3dItem[] {
   const defs: Array<[string, string, Built]> = [
     ["eng-ladder", "木梯", ladderGeometry()],
     ["eng-ramp", "斜坡板", rampBoardGeometry()],
+    ["eng-platform", "木平台", platformGeometry()],
   ];
   list = defs.map(([id, name, built]) => {
     geoms.set(id, built.geometry);
