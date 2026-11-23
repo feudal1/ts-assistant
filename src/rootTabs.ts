@@ -305,6 +305,12 @@ export const ROOT_NAV_ITEMS: readonly RootNavItem[] = [
         tabs: ["kaoyanMath"],
         links: [
           {
+            id: "scratch-paper",
+            label: "草稿纸",
+            url: "https://feudalscratch.infy.click/?v=2026-11-23&q=1",
+            title: "每日两题草稿纸（B站互动视频配套，feudalscratch.infy.click）",
+          },
+          {
             id: "lazystones-mech",
             label: "懒石图纸",
             url: "https://www.lazystones.com/project?category_type=mechanical_equipment&drawing_type=free",
