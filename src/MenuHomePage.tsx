@@ -4,7 +4,6 @@
  */
 import { useCallback, useState } from "react";
 import { useChili3dProjectPath } from "./chili3dSettings";
-import { readScopedLocal, writeScopedLocal } from "./instanceScope";
 import RootTabLabel from "./RootTabLabel";
 import {
   ROOT_NAV_ITEMS,
@@ -27,16 +26,7 @@ type MenuHomePageProps = {
   selectTab: (id: RootTab) => void;
 };
 
-/** 主页内子标签：菜单 / 网页搜索（跳必应） */
-type HomeSubTab = "menu" | "webSearch";
-const HOME_SUBTAB_KEY = "menu-home-subtab-v1";
-
-function readHomeSubTab(): HomeSubTab {
-  return readScopedLocal(HOME_SUBTAB_KEY) === "webSearch" ? "webSearch" : "menu";
-}
-
 export default function MenuHomePage({ tab, selectTab }: MenuHomePageProps) {
-  const [subTab, setSubTab] = useState<HomeSubTab>(readHomeSubTab);
   const [webQuery, setWebQuery] = useState("");
   const [search, setSearch] = useState("");
   // 窄屏/触摸设备不自动聚焦搜索框，避免一进主页就弹键盘
@@ -146,12 +136,7 @@ export default function MenuHomePage({ tab, selectTab }: MenuHomePageProps) {
     openTab("fileBrowser");
   }, [search, openTab]);
 
-  const switchSubTab = useCallback((next: HomeSubTab) => {
-    setSubTab(next);
-    writeScopedLocal(HOME_SUBTAB_KEY, next);
-  }, []);
-
-  // 网页搜索：回车/按钮直接跳必应搜索结果（新标签页，主页留着）
+  // 网页搜索：回车直接跳必应搜索结果（新标签页，主页留着）
   const jumpBing = useCallback(() => {
     const q = webQuery.trim();
     if (!q) return;
@@ -239,55 +224,17 @@ export default function MenuHomePage({ tab, selectTab }: MenuHomePageProps) {
 
   return (
     <div className="menu-home">
-      <div className="menu-home-subtabs" role="tablist">
-        <button
-          type="button"
-          role="tab"
-          aria-selected={subTab === "menu"}
-          className={subTab === "menu" ? "menu-home-subtab menu-home-subtab--active" : "menu-home-subtab"}
-          onClick={() => switchSubTab("menu")}
-        >
-          菜单
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={subTab === "webSearch"}
-          className={
-            subTab === "webSearch" ? "menu-home-subtab menu-home-subtab--active" : "menu-home-subtab"
-          }
-          onClick={() => switchSubTab("webSearch")}
-        >
-          网页搜索
-        </button>
-      </div>
-      {subTab === "webSearch" ? (
-        <div className="menu-home-websearch">
-          <div className="menu-home-websearch-bar">
-            <input
-              type="search"
-              className="menu-home-search"
-              placeholder="必应搜索…"
-              value={webQuery}
-              onChange={(event) => setWebQuery(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.key === "Enter") jumpBing();
-              }}
-              autoFocus={autoFocusSearch}
-            />
-            <button
-              type="button"
-              className="menu-home-websearch-go"
-              disabled={!webQuery.trim()}
-              onClick={jumpBing}
-            >
-              必应搜索
-            </button>
-          </div>
-          <p className="menu-home-hint">回车直接跳必应搜索结果，新标签页打开</p>
-        </div>
-      ) : (
-        <>
+      <input
+        type="search"
+        className="menu-home-search menu-home-websearch"
+        placeholder="必应搜索…（回车跳必应，新标签页打开）"
+        value={webQuery}
+        onChange={(event) => setWebQuery(event.target.value)}
+        onKeyDown={(event) => {
+          if (event.key === "Enter") jumpBing();
+        }}
+        autoFocus={autoFocusSearch}
+      />
       <input
         type="search"
         className="menu-home-search"
@@ -299,7 +246,6 @@ export default function MenuHomePage({ tab, selectTab }: MenuHomePageProps) {
             jumpToFileBrowser();
           }
         }}
-        autoFocus={autoFocusSearch}
       />
       {addrJump && "path" in addrJump ? (
         <button
@@ -378,8 +324,6 @@ export default function MenuHomePage({ tab, selectTab }: MenuHomePageProps) {
             </section>
           ))}
         </div>
-      )}
-        </>
       )}
     </div>
   );

@@ -10340,56 +10340,9 @@ html {
   margin-left: 8px;
 }
 
-/* 主页内子标签：菜单 / 网页搜索 */
-.menu-home-subtabs {
-  display: flex;
-  gap: 6px;
-  margin-bottom: 12px;
-}
-.menu-home-subtab {
-  padding: 6px 16px;
-  border-radius: 999px;
-  border: 1px solid #e5e6eb;
-  background: #fff;
-  font: inherit;
-  font-size: 13px;
-  color: #4e5969;
-  cursor: pointer;
-}
-.menu-home-subtab:hover {
-  border-color: #94bfff;
-  color: #165dff;
-}
-.menu-home-subtab--active {
-  background: #e8f3ff;
-  border-color: #4080ff;
-  color: #165dff;
-  font-weight: 600;
-}
-.menu-home-websearch-bar {
-  display: flex;
-  gap: 8px;
-}
-.menu-home-websearch-bar .menu-home-search {
-  flex: 1;
-}
-.menu-home-websearch-go {
-  padding: 10px 20px;
-  border: none;
-  border-radius: 8px;
-  background: #165dff;
-  color: #fff;
-  font: inherit;
-  font-size: 15px;
-  cursor: pointer;
-  white-space: nowrap;
-}
-.menu-home-websearch-go:hover {
-  background: #4080ff;
-}
-.menu-home-websearch-go:disabled {
-  background: #94bfff;
-  cursor: default;
+/* 主页顶部必应搜索框（回车跳必应结果，新标签页打开） */
+.menu-home-websearch {
+  margin-bottom: 8px;
 }
 
 /* 停靠条常驻工具（接口 / git push / 更多），随「菜单」按钮同一白色胶囊 */
