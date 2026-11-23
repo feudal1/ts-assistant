@@ -40,6 +40,14 @@ python scripts/feudalworld-megascans.py            # 或 npm run megascans
 
 验证：`node --test tests/feudalworld-teacher.test.mjs`；API/Vite启动后 `node tests/feudalworld-teacher-ui.mjs`。适配器可用 `--job <含lesson.json的目录> --repo <python-tools目录> --preview` 单独渲染预览；本次已实跑日语TTS至MP4的完整短样片管线。
 
+学堂室内的讲台大桌、学生课桌与木椅使用本机 Quixel Megascans 3D 扫描件（日式旧木课桌椅，Fab 许可，二进制不进仓库）。源 GLB 在 `H:\QuixelMegascans\3d-model`（Urban Japanese School Desk Wooden Large / Worn 03 / Chair Wooden Old 02），经焊接简化后写入已 gitignore 的 `src/feudalworld/megascans/`（三件合计约 1.6MB）：
+
+```powershell
+node scripts/build-megascan-furniture.mjs
+```
+
+`villageWorld.ts` 在教师住宅内放 `megascan-classroom` 锚点组；`classroomFurniture.ts` 异步加载三件 GLB、按包围盒归一化落座面 y=0 后克隆摆放（教师桌椅在后排书架前，学生课桌两排配椅朝向讲台；村庄单位≈米，模型原生尺寸直接使用）。完整版经 `VillageClassroom.tsx`、独立版经 `standalone.ts` 挂载；GLB 缺失或加载失败时学堂只保留原方块家具，不影响运行。贴图走材质注入管线（`worldMaterials.ts` 给 GLB 标准材质加赛璐璐光与描边，不加程序化表面图案）。验证：`npm run build:feudalworld` 后 `node tests/feudalworld-classroom-ui.mjs`（断言锚点下家具数量、无页面错误，并渲染教室内手动机位截图）。
+
 ## 镇民可执行技能
 
 技能表正本为 `src/feudalworld/residentSkills.json`，前后端共用：农夫播种/收获，铁匠冶炼/锻造，商人进货/售粮，医师整理药圃/制药/治疗，卫兵街口警戒/操练，旅店老板烹饪/供餐，以及全员休息，共14项。技能开始时预留材料，经过5–10秒工作动画后结算产出，完成后休息8秒；生命、体力和治安上限100。跟随和对话之外的居民默认执行本地职业日常，可在「日常工作」开关暂停，不增加AI调用；已接受的工作继续完成。

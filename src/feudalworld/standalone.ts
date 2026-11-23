@@ -3,6 +3,7 @@ import { createVillagePlayer, createVillageWorld, VILLAGE_HORSE, VILLAGE_LANDMAR
 import { animateHorse, createHorse, dismount, followRider, mount, mountOf, nearHorse, standable } from "./horse";
 import { carOf, enterCar, exitCar, nearCar, stepCar, syncCarCollider, type RaceCar } from "./car";
 import { loadRaceCar } from "./carModel";
+import { attachClassroomFurniture } from "./classroomFurniture";
 import { groundHeight, moveInWorld } from "./worldPhysics";
 import { updateRunToggle } from "./playerInput";
 import { createWorldVisuals } from "./worldVisuals";
@@ -38,6 +39,7 @@ function startGame() {
     item.root.rotation.y = carSpot.yaw; item.heading = carSpot.yaw;
     scene.add(item.root);
   }).catch(() => { /* The car is optional; the town still runs without it. */ });
+  void attachClassroomFurniture(world.group).catch(() => { /* Optional Megascans props; keep block furniture when absent. */ });
   let footY = 0;
   function toggleRide() {
     const driving = carOf(player.root);

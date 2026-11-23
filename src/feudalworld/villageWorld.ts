@@ -499,6 +499,8 @@ export function createVillageWorld(): VillageWorld {
     } else if (role === "teacher") {
       box("#805c42", [width - 0.6, 2.1, 0.4], [0, 1.2, -depth / 2 + 0.35], home);
       for (let i = 0; i < 12; i++) box(["#887f48", "#6b8b85", "#ac7857"][i % 3], [0.2, 0.55 + i % 3 * 0.1, 0.24], [-width / 2 + 0.5 + i * 0.35, 1.8, -depth / 2 + 0.62], home);
+      // Anchor for the Megascans school desks and chairs (classroomFurniture.ts fills it async, after batching).
+      const classroom = new THREE.Group(); classroom.name = "megascan-classroom"; classroom.userData.depth = depth; home.add(classroom);
     } else if (role === "merchant" || role === "healer") {
       const shade = box(role === "healer" ? "#7b9972" : "#b77658", [width - 0.2, 0.1, 0.85], [0, 2.65, depth / 2 + 0.35], home); shade.rotation.x = 0.13;
       for (const side of [-1, 1]) box("#71844f", [0.7, 0.3, 0.45], [side * width * 0.32, 0.75, depth / 2 + 0.3], home);

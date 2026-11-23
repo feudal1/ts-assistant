@@ -102,7 +102,7 @@ const server = http.createServer((req, res) => {
 await new Promise((r) => server.listen(0, "127.0.0.1", r));
 const base = `http://127.0.0.1:${server.address().port}`;
 
-const browser = await chromium.launch();
+const browser = await chromium.launch({ channel: process.env.PW_CHANNEL || undefined });
 try {
   const page = await browser.newPage({ viewport: { width: 1800, height: 1100 } });
   page.on("console", (m) => console.error("[console]", m.type(), m.text()));
