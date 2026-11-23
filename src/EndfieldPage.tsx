@@ -18,7 +18,7 @@ import { AiCompanion, CompanionPanel, type CompanionCommand } from "./endfield/A
 import { GameTrees } from "./endfield/GameTrees";
 import { VillageMinimap } from "./feudalworld/VillageMinimap";
 import { VillageResidents } from "./feudalworld/VillageResidents";
-import { fetchEndfieldWeapons, fetchFeudal3dItems, itemThumbnailUrl, loadFeudal3dItemGeometry, loadFeudal3dProjectGeometry, loadPropGeometry, loadPropMap, loadWeaponGeometry, loadWeaponMap, type Feudal3dItem } from "./endfield/feudal3dItems";
+import { fetchEndfieldWeapons, fetchFeudal3dItems, invalidateFeudal3dGeometry, itemThumbnailUrl, loadFeudal3dItemGeometry, loadFeudal3dProjectGeometry, loadPropGeometry, loadPropMap, loadWeaponGeometry, loadWeaponMap, type Feudal3dItem } from "./endfield/feudal3dItems";
 import { engItemGeometry, engItemList } from "./endfield/engItems";
 import type { WorldRamp } from "./endfield/itemRamps";
 import { getChatProxyDefaultOrigin } from "./chatProxyUrl";
@@ -42,7 +42,7 @@ import {
   resetToBindPose,
 } from "./endfield/modelLoader";
 import { disposeObject3D } from "./endfield/disposeObject";
-import { openFeudal3dWithMesh, requestFeudal3dEdit } from "./endfield/showInFeudal3d";
+import { openFeudal3dWithMesh, type Feudal3dEditRequest } from "./endfield/showInFeudal3d";
 import { readFeudal3dProjectText } from "./feudal3dProjectFile";
 import "./endfield.css";
 import { createVillagePlayer, createVillageWorld, VILLAGE_SCENE } from "./feudalworld/villageWorld";
@@ -574,6 +574,7 @@ function EndfieldScene({
   onNudgeHeld,
   itemRamps,
   itemMode,
+  overlayOpen,
   firstPerson,
   headY,
   tpDist,
@@ -620,6 +621,8 @@ function EndfieldScene({
   /** 已放置工程物品的可行走坡面（世界坐标） */
   itemRamps: WorldRamp[];
   itemMode: SpaceMode;
+  /** 覆盖层（考研/Feudal3D 编辑）开着：冻结角色移动，输入归 iframe */
+  overlayOpen: boolean;
   firstPerson: boolean;
   headY: number;
   tpDist: number;
@@ -690,9 +693,9 @@ function EndfieldScene({
           focusY={bounds ? bounds.cy * 0.9 : 1}
           headY={headY}
           onPadChange={onPadChange}
-          movementEnabled={itemMode === "normal" && !viewPanelOpen && !selectedItemId && !heldItem}
+          movementEnabled={itemMode === "normal" && !viewPanelOpen && !selectedItemId && !heldItem && !overlayOpen}
           onNudge={
-            itemMode === "normal" && !viewPanelOpen
+            itemMode === "normal" && !viewPanelOpen && !overlayOpen
               ? selectedItemId
                 ? onNudgeItem
                 : heldItem
@@ -848,11 +851,52 @@ export default function EndfieldPage() {
   const [wheelIndex, setWheelIndex] = useState(0);
   /** 考研数学覆盖层：iframe 开在游戏上，关闭即回、不卸场景不重渲染 */
   const [kaoyanOpen, setKaoyanOpen] = useState(false);
+  /** Feudal3D 装配页覆盖层：选中摆放物 →「在 Feudal3D 中编辑」就在游戏上开装配页 */
+  const [f3dEdit, setF3dEdit] = useState<{ name: string; req: Feudal3dEditRequest } | null>(null);
+  const f3dEditRef = useRef(f3dEdit);
+  f3dEditRef.current = f3dEdit;
+  const f3dFrameRef = useRef<HTMLIFrameElement | null>(null);
+  /** 关闭 Feudal3D 编辑层：清几何缓存并把该项目摆出去/拿在手上的模型重新求值，保存的改动立刻换脸 */
+  const closeF3dEdit = useCallback(() => {
+    const edit = f3dEditRef.current;
+    setF3dEdit(null);
+    if (!edit) return;
+    const path = edit.req.path;
+    invalidateFeudal3dGeometry(path);
+    void (async () => {
+      const reload = async (item: { source?: string; key?: string; projectPath?: string }) => {
+        try {
+          if (item.source === "project" && item.key === path) return await loadFeudal3dProjectGeometry(path);
+          if (item.source === "part" && item.projectPath === path && item.key) return await loadFeudal3dItemGeometry(item.key);
+        } catch { /* 几何重建失败就保持旧模型 */ }
+        return null;
+      };
+      const placed = invStateRef.current.placed;
+      const geos = await Promise.all(placed.map((item) => reload(item)));
+      setPlacedItems((list) => list.map((item) => {
+        const i = placed.findIndex((r) => r.id === item.id);
+        return i >= 0 && geos[i] ? { ...item, geometry: geos[i]! } : item;
+      }));
+      const held = invStateRef.current.held;
+      const heldGeo = held ? await reload(held) : null;
+      if (held && heldGeo) setHeldItem({ ...held, geometry: heldGeo });
+    })();
+  }, []);
+  const closeF3dEditRef = useRef(closeF3dEdit);
+  closeF3dEditRef.current = closeF3dEdit;
   useEffect(() => {
     const onMsg = (e: MessageEvent) => {
-      if (e.origin === window.location.origin &&
-          (e.data as { type?: string })?.type === "endfield-close-kaoyan") {
-        setKaoyanOpen(false);
+      if (e.origin !== window.location.origin) return;
+      const type = (e.data as { type?: string })?.type;
+      if (type === "endfield-close-kaoyan") setKaoyanOpen(false);
+      if (type === "endfield-close-feudal3d") closeF3dEditRef.current();
+      if (type === "feudal3d-ready") {
+        // iframe 就绪回执后再发请求，防 load 竞态丢消息
+        const edit = f3dEditRef.current;
+        const frame = f3dFrameRef.current;
+        if (edit && frame?.contentWindow) {
+          frame.contentWindow.postMessage({ type: "feudal3d-edit-request", req: edit.req }, window.location.origin);
+        }
       }
     };
     window.addEventListener("message", onMsg);
@@ -1370,12 +1414,14 @@ export default function EndfieldPage() {
     contactSelected: false,
     contactIndex: 0,
     kaoyanOpen: false,
+    f3dOpen: false,
     heldPosY: 0,
     heldOffset: [0, 0] as [number, number],
   });
   invStateRef.current = {
     mode: itemMode,
     kaoyanOpen,
+    f3dOpen: Boolean(f3dEdit),
     page: menuPage,
     index: menuIndex,
     focus: menuFocus,
@@ -1511,10 +1557,10 @@ export default function EndfieldPage() {
             capturedAt: snapshot.capturedAt,
           }
         : undefined;
-      requestFeudal3dEdit({ path, snapshot, part });
+      setF3dEdit({ name: item.name, req: { path, snapshot, part } });
       setObjectTargetId(null);
       setItemMode("normal");
-      setStatus({ kind: "ready", fileName: item.name, message: `已打开 Feudal3D：${item.name}` });
+      setStatus({ kind: "ready", fileName: item.name, message: `装配页编辑中：${item.name}（右上角 ✕ 或 Esc 返回）` });
     } catch (err) {
       setStatus({
         kind: "error",
@@ -1576,8 +1622,8 @@ export default function EndfieldPage() {
       const st = invStateRef.current;
       // 考研覆盖层开着时手柄/快捷键全部放行给 iframe，底下的轮盘和场景不吃输入；
       // Esc 例外——iframe 没拿键盘焦点时父级 Esc 负责关覆盖层
-      if (st.kaoyanOpen) {
-        if (escNow) setKaoyanOpen(false);
+      if (st.kaoyanOpen || st.f3dOpen) {
+        if (escNow) { setKaoyanOpen(false); closeF3dEditRef.current(); }
         return;
       }
       const mesh = window.__endfieldMesh as THREE.Object3D | undefined;
@@ -2135,6 +2181,7 @@ export default function EndfieldPage() {
             onNudgeHeld={nudgeHeldItem}
             itemRamps={itemRamps}
             itemMode={itemMode}
+            overlayOpen={kaoyanOpen || Boolean(f3dEdit)}
             firstPerson={firstPerson}
             headY={bounds ? bounds.cy + bounds.radius * 0.8 : 18.6}
             tpDist={viewSettings.tpDist}
@@ -2236,6 +2283,37 @@ export default function EndfieldPage() {
             <button
               type="button"
               onClick={() => setKaoyanOpen(false)}
+              style={{
+                position: "absolute",
+                top: 10,
+                right: 12,
+                zIndex: 2,
+                padding: "6px 14px",
+                borderRadius: 8,
+                border: "1px solid #2a7a5c",
+                background: "#fff",
+                color: "#2a7a5c",
+                font: "inherit",
+                fontSize: "0.85rem",
+                cursor: "pointer",
+                boxShadow: "0 1px 4px rgba(0,0,0,0.15)",
+              }}
+            >
+              ✕ 返回小镇
+            </button>
+          </div>
+        ) : null}
+        {f3dEdit ? (
+          <div style={{ position: "fixed", inset: 0, zIndex: 10001, background: "#f4f6f8" }}>
+            <iframe
+              ref={f3dFrameRef}
+              src="/index.html?initialTab=feudal3d&from=endfield"
+              title={`Feudal3D 装配 · ${f3dEdit.name}`}
+              style={{ border: 0, width: "100%", height: "100%" }}
+            />
+            <button
+              type="button"
+              onClick={() => closeF3dEditRef.current()}
               style={{
                 position: "absolute",
                 top: 10,

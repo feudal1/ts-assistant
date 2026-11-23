@@ -501,6 +501,13 @@ internal static class FeudalWorldHost
             if (path == "/api/chat-artifact" && method == "GET") return LocalChatArtifact(query);
             if (path == "/api/feudal3d-projects" && (method == "GET" || method == "POST"))
                 return LocalF3dProjects(method, body);
+            if (path == "/api/feudal3d-project-save" && method == "POST") return LocalF3dProjectSave(body);
+            if (path == "/api/feudal3d-project-write" && method == "POST") return LocalF3dProjectWrite(body);
+            if (path == "/api/feudal3d-document" && (method == "GET" || method == "PUT"))
+                return LocalF3dDocument(method, query["doc"], body);
+            if (path == "/api/feudal3d-assembly-open" &&
+                (method == "GET" || method == "POST" || method == "PUT" || method == "DELETE"))
+                return LocalF3dAssemblyOpen(method, body);
             if (path == "/api/endfield/companion" && method == "POST")
                 return JsonResp(503, new { ok = false, message = "离线模式：小伴需要工作助手后端" });
             if (path.StartsWith("/api/kaoyan/", StringComparison.Ordinal))
@@ -1066,34 +1073,7 @@ internal static class FeudalWorldHost
             var p = data.TryGetValue("path", out var pp) ? pp as string : null;
             var openedAt = data.TryGetValue("openedAt", out var o)
                 ? Convert.ToInt64(o) : DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-            if (!string.IsNullOrEmpty(p) && p.EndsWith(".f3d.json", StringComparison.OrdinalIgnoreCase)
-                && !p.StartsWith("bundled:", StringComparison.OrdinalIgnoreCase) && !NoMyData)
-            {
-                try
-                {
-                    var file = F3dRecentJson();
-                    var rows = new List<Dictionary<string, object>>();
-                    if (File.Exists(file))
-                    {
-                        var doc = Json.Deserialize<Dictionary<string, object>>(File.ReadAllText(file, Encoding.UTF8));
-                        object list;
-                        if (doc != null && doc.TryGetValue("projects", out list) && list is System.Collections.IList)
-                            foreach (var r in (System.Collections.IList)list)
-                            {
-                                var row = r as Dictionary<string, object>;
-                                if (row != null) rows.Add(row);
-                            }
-                    }
-                    var norm = Path.GetFullPath(p);
-                    rows.RemoveAll(r => string.Equals(
-                        r.TryGetValue("path", out var rp) ? rp as string : "", norm, StringComparison.OrdinalIgnoreCase));
-                    rows.Insert(0, new Dictionary<string, object> { ["path"] = norm, ["openedAt"] = openedAt });
-                    if (rows.Count > 40) rows.RemoveRange(40, rows.Count - 40);
-                    Directory.CreateDirectory(Path.GetDirectoryName(file));
-                    File.WriteAllText(file, Json.Serialize(new Dictionary<string, object> { ["projects"] = rows }), Encoding.UTF8);
-                }
-                catch { }
-            }
+            if (!string.IsNullOrEmpty(p)) RememberF3dRecent(p, openedAt);
             return JsonResp(200, new { success = true });
         }
         var byKey = F3dProjectIndex();
@@ -1123,6 +1103,224 @@ internal static class FeudalWorldHost
             return Convert.ToInt64(b["mtimeMs"]).CompareTo(Convert.ToInt64(a["mtimeMs"]));
         });
         return JsonResp(200, new { success = true, recordPath = F3dRecentJson(), projects });
+    }
+
+    // ---- Feudal3D 编辑器读写（exe 内嵌装配页 iframe 用；与 feudal3d/server/feudalApi.mjs 同语义） ----
+
+    private static void RememberF3dRecent(string p, long openedAt)
+    {
+        if (string.IsNullOrEmpty(p) || !p.EndsWith(".f3d.json", StringComparison.OrdinalIgnoreCase)
+            || p.StartsWith("bundled:", StringComparison.OrdinalIgnoreCase) || NoMyData) return;
+        try
+        {
+            var file = F3dRecentJson();
+            var rows = new List<Dictionary<string, object>>();
+            if (File.Exists(file))
+            {
+                var doc = Json.Deserialize<Dictionary<string, object>>(File.ReadAllText(file, Encoding.UTF8));
+                object list;
+                if (doc != null && doc.TryGetValue("projects", out list) && list is System.Collections.IList)
+                    foreach (var r in (System.Collections.IList)list)
+                    {
+                        var row = r as Dictionary<string, object>;
+                        if (row != null) rows.Add(row);
+                    }
+            }
+            var norm = Path.GetFullPath(p);
+            rows.RemoveAll(r => string.Equals(
+                r.TryGetValue("path", out var rp) ? rp as string : "", norm, StringComparison.OrdinalIgnoreCase));
+            rows.Insert(0, new Dictionary<string, object> { ["path"] = norm, ["openedAt"] = openedAt });
+            if (rows.Count > 40) rows.RemoveRange(40, rows.Count - 40);
+            Directory.CreateDirectory(Path.GetDirectoryName(file));
+            File.WriteAllText(file, Json.Serialize(new Dictionary<string, object> { ["projects"] = rows }), Encoding.UTF8);
+        }
+        catch { }
+    }
+
+    /** 服务端 FEUDAL3D_VIEW_DIR = SW_DATA_DIR ?? E:\my_data；搬走时落 AppData 覆盖目录。 */
+    private static string F3dViewDir()
+    {
+        var dir = Environment.GetEnvironmentVariable("SW_DATA_DIR");
+        if (string.IsNullOrEmpty(dir)) dir = @"E:\my_data";
+        if (!NoMyData && Directory.Exists(dir.Trim())) return dir.Trim();
+        if (!NoMyData && Directory.Exists(@"C:\my_data")) return @"C:\my_data";
+        var fb = Path.Combine(AppDataDir, "my_data");
+        Directory.CreateDirectory(fb);
+        return fb;
+    }
+
+    private static bool F3dIsProjectDoc(Dictionary<string, object> doc)
+    {
+        return doc != null && doc.TryGetValue("format", out var f)
+            && f as string == "feudal3d-assembly-2";
+    }
+
+    private static string F3dStem(object raw)
+    {
+        var stem = (raw as string ?? "").Trim();
+        foreach (var c in Path.GetInvalidFileNameChars()) stem = stem.Replace(c, '_');
+        return stem.Length > 0 ? stem : "untitled";
+    }
+
+    private static Resp LocalF3dProjectSave(byte[] body)
+    {
+        try
+        {
+            var data = ReadBodyJson(body);
+            var doc = data.TryGetValue("document", out var d) ? d as Dictionary<string, object> : null;
+            if (!F3dIsProjectDoc(doc)) return JsonResp(400, new { success = false, message = "不是 Feudal3D 项目" });
+            var name = data.TryGetValue("name", out var n) ? n : null;
+            if (name == null) doc.TryGetValue("name", out name);
+            var stem = F3dStem(name);
+            var dir = Path.Combine(F3dViewDir(), "feudal3d_projects");
+            Directory.CreateDirectory(dir);
+            var file = Path.Combine(dir, stem + ".f3d.json");
+            for (var k = 2; k < 50 && File.Exists(file); k++)
+                file = Path.Combine(dir, stem + "-" + k + ".f3d.json");
+            var stored = new Dictionary<string, object>(doc);
+            stored.Remove("thumbnail");
+            stored.Remove("thumbnailFile");
+            File.WriteAllText(file, Json.Serialize(stored), Encoding.UTF8);
+            var thumb = data.TryGetValue("thumbnailDataUrl", out var t) ? t as string : null;
+            const string prefix = "data:image/png;base64,";
+            if (!string.IsNullOrEmpty(thumb) && thumb.StartsWith(prefix, StringComparison.Ordinal))
+            {
+                try
+                {
+                    File.WriteAllBytes(
+                        file.Substring(0, file.Length - ".f3d.json".Length) + ".thumb.png",
+                        Convert.FromBase64String(thumb.Substring(prefix.Length)));
+                }
+                catch { }
+            }
+            RememberF3dRecent(file, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+            return JsonResp(200, new { success = true, path = file });
+        }
+        catch (Exception ex) { return JsonResp(500, new { success = false, message = ex.Message }); }
+    }
+
+    private static Resp LocalF3dProjectWrite(byte[] body)
+    {
+        try
+        {
+            var data = ReadBodyJson(body);
+            var doc = data.TryGetValue("document", out var d) ? d as Dictionary<string, object> : null;
+            if (!F3dIsProjectDoc(doc)) return JsonResp(400, new { success = false, message = "不是 Feudal3D 项目" });
+            var p = (data.TryGetValue("path", out var pp) ? pp as string : null ?? "").Trim();
+            if (p.Length == 0 || !Path.IsPathRooted(p)
+                || !p.EndsWith(".f3d.json", StringComparison.OrdinalIgnoreCase))
+                return JsonResp(400, new { success = false, message = "path 须为已有的 .f3d.json" });
+            var file = Path.GetFullPath(p);
+            if (!File.Exists(file))
+                return JsonResp(404, new { success = false, message = "项目文件不存在，未新建" });
+            var stored = new Dictionary<string, object>(doc);
+            stored.Remove("thumbnail");
+            stored.Remove("thumbnailFile");
+            File.WriteAllText(file, Json.Serialize(stored), Encoding.UTF8);
+            var info = new FileInfo(file);
+            return JsonResp(200, new
+            {
+                success = true,
+                path = file,
+                mtimeMs = (long)(info.LastWriteTimeUtc - new DateTime(1970, 1, 1)).TotalMilliseconds,
+                size = info.Length,
+            });
+        }
+        catch (Exception ex) { return JsonResp(500, new { success = false, message = ex.Message }); }
+    }
+
+    private static string F3dDocFile(string raw)
+    {
+        var key = (raw ?? "").Trim();
+        var ok = key.Length >= 1 && key.Length <= 80
+            && key.All(c => char.IsLetterOrDigit(c) || c == '_' || c == '-');
+        return Path.Combine(F3dViewDir(), ok ? "feudal3d_doc_" + key + ".json" : "feudal3d_last.json");
+    }
+
+    private static Resp LocalF3dDocument(string method, string docKey, byte[] body)
+    {
+        var file = F3dDocFile(docKey);
+        if (method == "GET")
+        {
+            try
+            {
+                Dictionary<string, object> doc = null;
+                if (File.Exists(file))
+                    doc = Json.Deserialize<Dictionary<string, object>>(File.ReadAllText(file, Encoding.UTF8));
+                var rev = doc != null && doc.TryGetValue("rev", out var rv) ? Convert.ToInt64(rv) : 0L;
+                return JsonResp(200, new { success = doc != null, document = doc, rev, path = file });
+            }
+            catch { return JsonResp(200, new { success = false, document = (object)null, rev = 0L }); }
+        }
+        // PUT：rev 乐观锁同 server casWrite（exe 单窗口，冲突只在理论里）
+        try
+        {
+            var data = ReadBodyJson(body);
+            var document = data.TryGetValue("document", out var dd) ? dd as Dictionary<string, object> : data;
+            if (document == null) return JsonResp(400, new { success = false, message = "缺少 document" });
+            var baseRev = data.TryGetValue("baseRev", out var br) ? (long?)Convert.ToInt64(br) : null;
+            Dictionary<string, object> current = null;
+            var currentRev = 0L;
+            if (File.Exists(file))
+            {
+                try
+                {
+                    current = Json.Deserialize<Dictionary<string, object>>(File.ReadAllText(file, Encoding.UTF8));
+                    if (current != null && current.TryGetValue("rev", out var rv)) currentRev = Convert.ToInt64(rv);
+                }
+                catch { current = null; }
+            }
+            if (baseRev.HasValue && baseRev.Value != currentRev)
+                return JsonResp(409, new { success = false, reason = "stale", rev = currentRev, current, document = current });
+            var rev2 = currentRev + 1;
+            var stored = new Dictionary<string, object>(document);
+            stored.Remove("baseRev");
+            stored["rev"] = rev2;
+            Directory.CreateDirectory(Path.GetDirectoryName(file));
+            File.WriteAllText(file, Json.Serialize(stored), Encoding.UTF8);
+            return JsonResp(200, new { success = true, rev = rev2, path = file });
+        }
+        catch (Exception ex) { return JsonResp(500, new { success = false, message = ex.Message }); }
+    }
+
+    private static Resp LocalF3dAssemblyOpen(string method, byte[] body)
+    {
+        // exe 内只有一个 Feudal3D 窗口：GET 恒空（页面轮询弹外部打开请求用），DELETE 恒成功；
+        // POST/PUT = 外部工具推快照 → 落盘（server persistAssemblyOpen 同款规则），不进 pending。
+        if (method == "GET") return JsonResp(200, new { success = true, empty = true });
+        if (method == "DELETE") return JsonResp(200, new { success = true });
+        try
+        {
+            var data = ReadBodyJson(body);
+            var snapshot = (data.TryGetValue("snapshot", out var sn) ? sn : data) as Dictionary<string, object>;
+            if (!F3dIsProjectDoc(snapshot))
+                return JsonResp(400, new { success = false, message = "缺少 format=feudal3d-assembly-2 的项目快照" });
+            var requested = data.TryGetValue("path", out var rp) ? rp as string : null;
+            var fromSnap = snapshot.TryGetValue("sourcePath", out var sp) ? sp as string : null;
+            string file = null;
+            foreach (var cand in new[] { requested, fromSnap })
+            {
+                if (!string.IsNullOrEmpty(cand) && Path.IsPathRooted(cand)
+                    && cand.EndsWith(".f3d.json", StringComparison.OrdinalIgnoreCase))
+                { file = Path.GetFullPath(cand); break; }
+            }
+            if (file == null)
+            {
+                object nm; snapshot.TryGetValue("name", out nm);
+                file = Path.Combine(F3dViewDir(), "feudal3d_projects", F3dStem(nm) + ".f3d.json");
+            }
+            Directory.CreateDirectory(Path.GetDirectoryName(file));
+            File.WriteAllText(file, Json.Serialize(snapshot), Encoding.UTF8);
+            var requestId = data.TryGetValue("requestId", out var rid) && rid is string rs && rs.Trim().Length > 0
+                ? rs.Trim() : Guid.NewGuid().ToString("N");
+            return JsonResp(200, new
+            {
+                success = true,
+                requestId,
+                session = new { path = file, rev = 0L, openedAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() },
+            });
+        }
+        catch (Exception ex) { return JsonResp(500, new { success = false, message = ex.Message }); }
     }
 
     // ================= 考研题库（kaoyan_quiz 日文件 + folders + drafts + reviews） =================

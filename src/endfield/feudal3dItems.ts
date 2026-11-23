@@ -27,6 +27,13 @@ const MM_TO_UNIT = 1 / 8;
 const geometryCache = new Map<string, THREE.BufferGeometry>();
 const weaponMapCache = new Map<string, THREE.Texture | null>();
 
+/** 在 Feudal3D 里编辑保存后，清掉对应项目的几何缓存（下次取物/刷新时重建）。
+ * 零件键不带项目路径，传 path 时整库清最稳——重取只是一次本地 fetch + 求值。 */
+export function invalidateFeudal3dGeometry(projectPath?: string) {
+  if (projectPath) projectGeometryCache.delete(projectPath);
+  geometryCache.clear();
+}
+
 export async function fetchEndfieldWeapons(): Promise<Feudal3dItem[]> {
   const r = await fetch("/api/endfield/weapons");
   if (!r.ok) return [];
