@@ -786,6 +786,18 @@ export default function EndfieldPage() {
   const [padConnected, setPadConnected] = useState(false);
   const [itemMode, setItemMode] = useState<SpaceMode>("normal");
   const [wheelIndex, setWheelIndex] = useState(0);
+  /** 考研数学覆盖层：iframe 开在游戏上，关闭即回、不卸场景不重渲染 */
+  const [kaoyanOpen, setKaoyanOpen] = useState(false);
+  useEffect(() => {
+    const onMsg = (e: MessageEvent) => {
+      if (e.origin === window.location.origin &&
+          (e.data as { type?: string })?.type === "endfield-close-kaoyan") {
+        setKaoyanOpen(false);
+      }
+    };
+    window.addEventListener("message", onMsg);
+    return () => window.removeEventListener("message", onMsg);
+  }, []);
   const [charCol, setCharCol] = useState(0);
   const [charIndex, setCharIndex] = useState(0);
   const [menuPage, setMenuPage] = useState(0);
@@ -1292,9 +1304,11 @@ export default function EndfieldPage() {
     fp: false,
     contactSelected: false,
     contactIndex: 0,
+    kaoyanOpen: false,
   });
   invStateRef.current = {
     mode: itemMode,
+    kaoyanOpen,
     page: menuPage,
     index: menuIndex,
     focus: menuFocus,
@@ -1478,6 +1492,12 @@ export default function EndfieldPage() {
       const iNow = consume(iEdgeRef);
       const vNow = consume(vEdgeRef);
       const st = invStateRef.current;
+      // 考研覆盖层开着时手柄/快捷键全部放行给 iframe，底下的轮盘和场景不吃输入；
+      // Esc 例外——iframe 没拿键盘焦点时父级 Esc 负责关覆盖层
+      if (st.kaoyanOpen) {
+        if (escNow) setKaoyanOpen(false);
+        return;
+      }
       const mesh = window.__endfieldMesh as THREE.Object3D | undefined;
       (window as unknown as Record<string, unknown>).__endfieldMode = st.mode;
       (window as unknown as Record<string, unknown>).__endfieldPad = { ...pad, placed: st.placed.length };
@@ -1635,7 +1655,7 @@ export default function EndfieldPage() {
             setContactSelected(false);
             setItemMode("contacts");
           } else {
-            window.location.assign("/index.html?initialTab=kaoyanMath&from=endfield");
+            setKaoyanOpen(true);
           }
         }
         if (edge("b") || escNow) setItemMode("normal");
@@ -2063,7 +2083,7 @@ export default function EndfieldPage() {
                     }}
                     onMouseEnter={() => setWheelIndex(i)}
                     onClick={() => {
-                      if (i === 4) { window.location.assign("/index.html?initialTab=kaoyanMath&from=endfield"); return; }
+                      if (i === 4) { setKaoyanOpen(true); return; }
                       if (i === 3) { setContactSelected(false); setItemMode("contacts"); return; }
                       if (i === 0) {
                         setMenuPage(0);
@@ -2090,6 +2110,36 @@ export default function EndfieldPage() {
               })}
             </div>
             <p className="endfield-wheel-hint">摇杆选择 · A/回车进入 · B/Esc 关闭</p>
+          </div>
+        ) : null}
+        {kaoyanOpen ? (
+          <div style={{ position: "fixed", inset: 0, zIndex: 10000, background: "#f4f6f8" }}>
+            <iframe
+              src="/index.html?initialTab=kaoyanMath&from=endfield"
+              title="考研数学"
+              style={{ border: 0, width: "100%", height: "100%" }}
+            />
+            <button
+              type="button"
+              onClick={() => setKaoyanOpen(false)}
+              style={{
+                position: "absolute",
+                top: 10,
+                right: 12,
+                zIndex: 2,
+                padding: "6px 14px",
+                borderRadius: 8,
+                border: "1px solid #2a7a5c",
+                background: "#fff",
+                color: "#2a7a5c",
+                font: "inherit",
+                fontSize: "0.85rem",
+                cursor: "pointer",
+                boxShadow: "0 1px 4px rgba(0,0,0,0.15)",
+              }}
+            >
+              ✕ 返回小镇
+            </button>
           </div>
         ) : null}
         {itemMode === "scene" ? (

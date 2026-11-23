@@ -678,8 +678,15 @@ export default function KaoyanQuizPage({ subject, initialQuestion, onQuestionCha
         <button
           type="button"
           onClick={() => {
-            if (window.history.length > 1) window.history.back();
-            else window.location.assign("/index.html?initialTab=endfield");
+            // iframe 覆盖层里：通知父页面关掉覆盖层（游戏不卸载不重渲染）；
+            // 整页打开时退回上一页，直达则导航回小镇入口。
+            if (window.parent !== window) {
+              window.parent.postMessage({ type: "endfield-close-kaoyan" }, window.location.origin);
+            } else if (window.history.length > 1) {
+              window.history.back();
+            } else {
+              window.location.assign("/index.html?initialTab=endfield");
+            }
           }}
           style={{
             marginBottom: 12,
