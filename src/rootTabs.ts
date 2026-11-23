@@ -311,6 +311,12 @@ export const ROOT_NAV_ITEMS: readonly RootNavItem[] = [
             title: "每日两题草稿纸（B站互动视频配套，feudalscratch.infy.click）",
           },
           {
+            id: "bilibili",
+            label: "B站",
+            url: "https://www.bilibili.com/",
+            title: "哔哩哔哩",
+          },
+          {
             id: "lazystones-mech",
             label: "懒石图纸",
             url: "https://www.lazystones.com/project?category_type=mechanical_equipment&drawing_type=free",
