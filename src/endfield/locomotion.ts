@@ -40,6 +40,9 @@ export function createLocomotionClips(object: THREE.Object3D): Record<Locomotion
       armDrop.set(bone.name, THREE.MathUtils.clamp((0.8 - downness) / 0.8, 0, 1));
     }
   }
+  // 两种骨骼结构下 +x 转角都是「肢体下摆甩向身后」（PMX 左ひざ实测、
+  // 方块小人腿骨 Group 同理）：腿前摆=-x、屈膝=+x。之前全写反了，
+  // 走路步态镜像还能看，跳跃收腿直接膝盖反折成鸟腿。
   const make = (state: LocomotionState) => {
     const duration = state === "jump" ? JUMP_DURATION : state === "run" ? 0.56 : 0.9;
     const tracks: THREE.KeyframeTrack[] = [];
@@ -56,16 +59,16 @@ export function createLocomotionClips(object: THREE.Object3D): Record<Locomotion
         let x = 0, z = 0;
         if (mesh.skeleton && key.startsWith("upperarm")) z = (right ? 1 : -1) * 1.25 * (armDrop.get(bone.name) ?? 1);
         if (state === "walk" || running) {
-          if (key.startsWith("upperleg")) x = swing * (running ? 0.8 : 0.42);
-          if (key.startsWith("lowerleg")) x = -Math.max(0, swing) * (running ? 1.3 : 0.6);
-          if (key.startsWith("foot")) x = -swing * 0.12;
-          if (key.startsWith("upperarm")) x = -swing * (running ? 0.6 : 0.28);
+          if (key.startsWith("upperleg")) x = -swing * (running ? 0.8 : 0.42);
+          if (key.startsWith("lowerleg")) x = Math.max(0, swing) * (running ? 1.3 : 0.6);
+          if (key.startsWith("foot")) x = swing * 0.12;
+          if (key.startsWith("upperarm")) x = swing * (running ? 0.6 : 0.28);
           if (key.startsWith("forearm")) x = running ? -0.9 : -0.15;
         } else if (state === "jump") {
           const tuck = Math.sin(Math.PI * t);
-          if (key.startsWith("upperleg")) x = tuck * 0.65;
-          if (key.startsWith("lowerleg")) x = -tuck * 1.05;
-          if (key.startsWith("upperarm")) { x = -tuck * 0.6; z *= 1 - 0.25 * tuck; }
+          if (key.startsWith("upperleg")) x = -tuck * 0.65;
+          if (key.startsWith("lowerleg")) x = tuck * 1.05;
+          if (key.startsWith("upperarm")) { x = tuck * 0.6; z *= 1 - 0.25 * tuck; }
           if (key.startsWith("forearm")) x = -tuck * 0.5;
         }
         const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(x, 0, z));

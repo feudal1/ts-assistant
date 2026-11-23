@@ -272,7 +272,7 @@ export function CharacterController({
         .addScaledVector(s.right, ax);
       if (s.move.lengthSq() > 1e-6) {
         s.move.normalize();
-        const speed = (worldCollision ? 38 : BASE_SPEED) * (running ? 1.7 : 1) * (riding?.speed ?? 1);
+        const speed = (worldCollision ? 38 : BASE_SPEED) * (running ? 2 : 1) * (riding?.speed ?? 1);
         const step = speed * magnitude * dt;
         if (movementAllowed) {
           const oldX = object.position.x;
@@ -375,7 +375,7 @@ export function CharacterController({
     const locomotion = object.userData.feudalLocomotion as LocomotionRuntime | undefined;
     if (locomotion) {
       const state = riding || driving ? "idle" : jump.time >= 0 ? "jump" : moving ? (running ? "run" : "walk") : playing ? "walk" : "idle";
-      const baseSpeed = (worldCollision ? 38 : BASE_SPEED) * (state === "run" ? 1.7 : 1);
+      const baseSpeed = (worldCollision ? 38 : BASE_SPEED) * (state === "run" ? 2 : 1);
       updateLocomotion(locomotion, state, moving ? actualSpeed / baseSpeed : 0.5);
       if (helper?.objects.has(object)) {
         helper.enable?.("ik", Boolean(locomotion.ik[state]));
