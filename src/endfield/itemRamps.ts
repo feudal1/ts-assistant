@@ -57,7 +57,18 @@ export function itemMeshHeight(x: number, z: number, footY: number, meshes: Iter
     _groundRay.ray.origin.set(x, top, z);
     _groundRay.far = top - _groundBox.min.y + 1;
     const hits = _groundRay.intersectObject(m, true);
-    if (hits.length && hits[0].point.y > h) h = hits[0].point.y;
+    for (const hit of hits) {
+      // 隐藏子件不支撑站立：命中点沿父链有 invisible 就跳过
+      let o: THREE.Object3D | null = hit.object;
+      let visible = true;
+      while (o) {
+        if (!o.visible) { visible = false; break; }
+        o = o.parent;
+      }
+      if (!visible) continue;
+      if (hit.point.y > h) h = hit.point.y;
+      break;
+    }
   }
   return h === -Infinity ? 0 : h;
 }

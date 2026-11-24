@@ -162,25 +162,33 @@ export async function loadFeudal3dItemGeometry(key: string): Promise<THREE.Buffe
   return geometry;
 }
 
-/** mm、Z 朝上的网格 → 场景几何：mm→units、转 Y 朝上、落地在 y=0、XZ 居中原点 */
-function sceneGeometryFromMmZUp(geometry: THREE.BufferGeometry): THREE.BufferGeometry {
+/** mm→units + 转 Y 朝上（不居中不落地，装配子件共用这一步保证彼此位置对齐） */
+function mmOrientToScene(geometry: THREE.BufferGeometry): void {
   const attr = geometry.getAttribute("position") as THREE.BufferAttribute;
   for (let i = 0; i < attr.count; i++) {
     attr.setXYZ(i, attr.getX(i) * MM_TO_UNIT, attr.getY(i) * MM_TO_UNIT, attr.getZ(i) * MM_TO_UNIT);
   }
   attr.needsUpdate = true;
   geometry.rotateX(-Math.PI / 2);
+}
+
+/** 收尾：按 36° 折角拆法线（CAD 硬边模型直接平均会把平面拉成鼓包）并记录 mmPerUnit */
+function finishSceneGeometry(geometry: THREE.BufferGeometry): THREE.BufferGeometry {
+  const creased = toCreasedNormals(geometry, Math.PI / 5);
+  geometry.dispose();
+  creased.userData.mmPerUnit = 1 / MM_TO_UNIT;
+  return creased;
+}
+
+/** mm、Z 朝上的网格 → 场景几何：mm→units、转 Y 朝上、落地在 y=0、XZ 居中原点 */
+function sceneGeometryFromMmZUp(geometry: THREE.BufferGeometry): THREE.BufferGeometry {
+  mmOrientToScene(geometry);
   geometry.computeBoundingBox();
   const box = geometry.boundingBox ?? new THREE.Box3();
   const cx = (box.min.x + box.max.x) / 2;
   const cz = (box.min.z + box.max.z) / 2;
   geometry.translate(-cx, -box.min.y, -cz);
-  // CAD 零件是硬边模型：索引网格直接平均顶点法线会把平面拉成鼓包。
-  // 按 36° 折角拆开：直角边锋利、圆角和细面片仍然平滑。
-  const creased = toCreasedNormals(geometry, Math.PI / 5);
-  geometry.dispose();
-  creased.userData.mmPerUnit = 1 / MM_TO_UNIT;
-  return creased;
+  return finishSceneGeometry(geometry);
 }
 
 /** f3d 量化网格 → 场景几何 */
@@ -208,7 +216,12 @@ type ProjectPart = {
   bodyMeshes?: SourceMesh[];
 };
 
-const projectGeometryCache = new Map<string, THREE.BufferGeometry>();
+/** 装配体的单个可渲染子件（装配坐标系内，与整件合并几何共用同一归一化） */
+export type Feudal3dSubPart = { name: string; partKey?: string; geometry: THREE.BufferGeometry };
+
+export type Feudal3dProjectModel = { geometry: THREE.BufferGeometry; subParts: Feudal3dSubPart[] };
+
+const projectGeometryCache = new Map<string, Feudal3dProjectModel>();
 
 /** 无颜色的体在彩色合并里填的默认色（与建模器 COLOR_BODY 一致） */
 const DEFAULT_PART_COLOR = new THREE.Color("#98a2ae");
@@ -347,44 +360,78 @@ function coloredPartGeometry(row: ProjectPart): THREE.BufferGeometry | null {
   return sceneGeometryFromMmZUp(geometry);
 }
 
-/** 最近项目整装配烘成一件可拿在手上的网格（mm、按组件位姿拼好，再落到场景地面）。 */
-export async function loadFeudal3dProjectGeometry(filePath: string): Promise<THREE.BufferGeometry> {
+/** 最近项目整装配 → 合并几何 + 逐组件几何（mm、按组件位姿拼好，共享同一落地居中归一化）。
+ * 逐组件几何让小镇里能单选子零件、单独隐藏/透明；组件都用同一套坐标，视觉上与合并件重合。 */
+export async function loadFeudal3dProjectModel(filePath: string): Promise<Feudal3dProjectModel> {
   const cached = projectGeometryCache.get(filePath);
   if (cached) return cached;
   const text = await readFeudal3dProjectText(filePath);
   const proj = JSON.parse(text) as {
-    components?: ProjectComponent[];
+    components?: (ProjectComponent & { name?: string })[];
     parts?: Record<string, ProjectPart>;
   };
   const parts = proj.parts ?? {};
   const components = Array.isArray(proj.components) ? proj.components : [];
-  const positions: number[] = [];
-  const indices: number[] = [];
-  const colors: number[] = [];
-  const bake = (includeHidden: boolean) => {
-    positions.length = 0;
-    indices.length = 0;
-    colors.length = 0;
+  type Acc = { positions: number[]; indices: number[]; colors: number[] };
+  type Entry = { acc: Acc; name?: string; partKey?: string };
+  const bake = (includeHidden: boolean): { total: Acc; entries: Entry[] } => {
+    const total: Acc = { positions: [], indices: [], colors: [] };
+    const entries: Entry[] = [];
     const usable = components.filter((comp) => !comp.assembly && !comp.suppressed && (includeHidden || !comp.hidden));
     const rows = usable.length
       ? usable.map((comp) => ({
+          comp,
+          key: `${comp.path}|${comp.configuration || "默认"}`,
           row: parts[`${comp.path}|${comp.configuration || "默认"}`],
           matrix: worldMatrix(comp.transformSI),
         }))
-      : Object.values(parts).map((row) => ({ row, matrix: new THREE.Matrix4() }));
-    for (const { row, matrix } of rows) {
+      : Object.keys(parts).map((key) => ({ comp: null, key, row: parts[key], matrix: new THREE.Matrix4() }));
+    for (const { comp, key, row, matrix } of rows) {
       if (!row) continue;
-      for (const { geometry, fill } of partLocalGeometries(row)) appendTransformed(positions, indices, colors, geometry, matrix, fill);
+      const acc: Acc = { positions: [], indices: [], colors: [] };
+      for (const { geometry, fill } of partLocalGeometries(row)) {
+        appendTransformed(acc.positions, acc.indices, acc.colors, geometry, matrix, fill);
+      }
+      const base = total.positions.length / 3;
+      total.positions.push(...acc.positions);
+      total.colors.push(...acc.colors);
+      for (const i of acc.indices) total.indices.push(i + base);
+      if (acc.indices.length >= 3) {
+        entries.push({ acc, name: comp?.name || comp?.path?.split("/").pop() || key, partKey: key });
+      }
     }
+    return { total, entries };
   };
-  bake(false);
-  if (indices.length < 3) bake(true);
-  if (indices.length < 3) throw new Error("这个项目没有可放进空间的网格");
-  const geometry = new THREE.BufferGeometry();
-  geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
-  geometry.setIndex(indices);
-  geometry.setAttribute("color", new THREE.Float32BufferAttribute(colors, 3));
-  const baked = sceneGeometryFromMmZUp(geometry);
-  projectGeometryCache.set(filePath, baked);
-  return baked;
+  let { total, entries } = bake(false);
+  if (total.indices.length < 3) ({ total, entries } = bake(true));
+  if (total.indices.length < 3) throw new Error("这个项目没有可放进空间的网格");
+  // 整装配归一化一次，子件复用同一平移量，保证逐件渲染与合并件对齐
+  const merged = new THREE.BufferGeometry();
+  merged.setAttribute("position", new THREE.Float32BufferAttribute(total.positions, 3));
+  merged.setIndex(total.indices);
+  merged.setAttribute("color", new THREE.Float32BufferAttribute(total.colors, 3));
+  mmOrientToScene(merged);
+  merged.computeBoundingBox();
+  const box = merged.boundingBox ?? new THREE.Box3();
+  const ox = -(box.min.x + box.max.x) / 2;
+  const oy = -box.min.y;
+  const oz = -(box.min.z + box.max.z) / 2;
+  const subParts: Feudal3dSubPart[] = entries.map(({ acc, name, partKey }) => {
+    const g = new THREE.BufferGeometry();
+    g.setAttribute("position", new THREE.Float32BufferAttribute(acc.positions, 3));
+    g.setIndex(acc.indices);
+    g.setAttribute("color", new THREE.Float32BufferAttribute(acc.colors, 3));
+    mmOrientToScene(g);
+    g.translate(ox, oy, oz);
+    return { name: name || "零件", partKey, geometry: finishSceneGeometry(g) };
+  });
+  merged.translate(ox, oy, oz);
+  const model = { geometry: finishSceneGeometry(merged), subParts };
+  projectGeometryCache.set(filePath, model);
+  return model;
+}
+
+/** 最近项目整装配烘成一件可拿在手上的网格（mm、按组件位姿拼好，再落到场景地面）。 */
+export async function loadFeudal3dProjectGeometry(filePath: string): Promise<THREE.BufferGeometry> {
+  return (await loadFeudal3dProjectModel(filePath)).geometry;
 }
