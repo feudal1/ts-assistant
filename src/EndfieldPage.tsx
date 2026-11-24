@@ -291,6 +291,10 @@ type HeldItem = ItemOrigin & {
   geomOffset?: [number, number, number];
   /** 框选后多拿：组成员（rel = 相对组锚点的世界系偏移，[x, posY, z]），有它放下时逐件还原 */
   members?: HeldMember[];
+  /** 从场上拿起来的：原物品记录（B 取消放置时原样放回），物品栏拿出来的没有 */
+  from?: PlacedItem[];
+  /** 从小动物栏里捡的：取消时放回 critters 列表而不是 placedItems */
+  fromCritters?: PlacedItem[];
 };
 
 type HeldMember = ItemOrigin & {
@@ -477,6 +481,72 @@ function dropPose(character: THREE.Object3D, offset?: readonly [number, number],
   };
 }
 
+/** 无贴图物品（feudal3d 零件/建筑件/工程件）的表面纹理：canvas 程序化生成的灰泥噪点+风斑块，
+ * 近白灰底——乘上零件自带顶点色后色相不变，只加表面细节，零件之间也不会一块塑料感。 */
+let buildingTex: THREE.Texture | null = null;
+function getBuildingTexture(): THREE.Texture {
+  if (buildingTex) return buildingTex;
+  const size = 256;
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = size;
+  const ctx = canvas.getContext("2d")!;
+  ctx.fillStyle = "#dedede";
+  ctx.fillRect(0, 0, size, size);
+  const img = ctx.getImageData(0, 0, size, size);
+  for (let i = 0; i < img.data.length; i += 4) {
+    const n = (Math.random() - 0.5) * 24;
+    img.data[i] = Math.max(0, Math.min(255, img.data[i] + n));
+    img.data[i + 1] = Math.max(0, Math.min(255, img.data[i + 1] + n));
+    img.data[i + 2] = Math.max(0, Math.min(255, img.data[i + 2] + n));
+  }
+  ctx.putImageData(img, 0, 0);
+  for (let i = 0; i < 70; i++) {
+    const x = Math.random() * size;
+    const y = Math.random() * size;
+    const r = 8 + Math.random() * 28;
+    const v = Math.random() > 0.45 ? 255 : 140;
+    const g = ctx.createRadialGradient(x, y, 0, x, y, r);
+    g.addColorStop(0, `rgba(${v},${v},${v},0.09)`);
+    g.addColorStop(1, "rgba(0,0,0,0)");
+    ctx.fillStyle = g;
+    ctx.fillRect(x - r, y - r, r * 2, r * 2);
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  buildingTex = tex;
+  return tex;
+}
+
+/** 无 uv 的几何补盒式投影 uv：按顶点法线主轴选投影面，scale = 贴图平铺周期（场景单位，角色高约 20）。
+ * 已有 uv 的几何（BoxGeometry 等）也覆盖——0~1/面的 uv 在大件上会把贴图拉糊，统一盒式投影。 */
+function ensureBoxUv(geometry: THREE.BufferGeometry, scale = 7): void {
+  if (geometry.userData.boxUv) return;
+  geometry.userData.boxUv = true;
+  const pos = geometry.getAttribute("position");
+  const nor = geometry.getAttribute("normal");
+  const uv = new Float32Array(pos.count * 2);
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i);
+    const y = pos.getY(i);
+    const z = pos.getZ(i);
+    const nx = nor ? Math.abs(nor.getX(i)) : 0;
+    const ny = nor ? Math.abs(nor.getY(i)) : 1;
+    const nz = nor ? Math.abs(nor.getZ(i)) : 0;
+    if (nx >= ny && nx >= nz) {
+      uv[i * 2] = z / scale;
+      uv[i * 2 + 1] = y / scale;
+    } else if (ny >= nx && ny >= nz) {
+      uv[i * 2] = x / scale;
+      uv[i * 2 + 1] = z / scale;
+    } else {
+      uv[i * 2] = x / scale;
+      uv[i * 2 + 1] = y / scale;
+    }
+  }
+  geometry.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2));
+}
+
 function PlacedItemMesh({
   item,
   selected,
@@ -507,6 +577,7 @@ function PlacedItemMesh({
   };
   // 装配体：逐子件渲染，各自材质——支持单件隐藏/透明/高亮
   if (item.subParts?.length) {
+    for (const part of item.subParts) ensureBoxUv(part.geometry);
     return (
       <group ref={ref} position={pos} rotation-y={item.rotY} onPointerDown={onDownHandler}>
         {item.subParts.map((part, i) => {
@@ -515,10 +586,11 @@ function PlacedItemMesh({
           return (
             <mesh key={i} geometry={part.geometry} visible={!vis?.h}>
               <meshStandardMaterial
+                map={getBuildingTexture()}
                 vertexColors={hasColor}
                 color={hasColor ? "#ffffff" : selPart === i ? "#ffcf7a" : selected ? "#ffcf7a" : near ? "#a7e6b6" : "#b7c3cf"}
-                metalness={0.4}
-                roughness={0.5}
+                metalness={0.1}
+                roughness={0.85}
                 transparent={Boolean(vis?.t)}
                 opacity={vis?.t ? 0.32 : 1}
                 emissive={selPart === i ? "#7a5210" : emissive}
@@ -529,15 +601,18 @@ function PlacedItemMesh({
       </group>
     );
   }
+  // 无自带贴图的件统一上建筑纹理（灰底噪点 × 顶点色/固有色）
+  if (!item.map) ensureBoxUv(item.geometry);
+  const ownTex = item.map ?? getBuildingTexture();
   return (
     <group ref={ref} position={pos} rotation-y={item.rotY} onPointerDown={onDownHandler}>
       <mesh geometry={item.geometry} position={item.geomOffset ?? [0, 0, 0]}>
         <meshStandardMaterial
-          map={item.map ?? null}
+          map={ownTex}
           vertexColors={vertexColors}
           color={item.map || vertexColors ? "#ffffff" : selected ? "#ffcf7a" : near ? "#a7e6b6" : "#b7c3cf"}
-          metalness={item.map ? 0.05 : 0.4}
-          roughness={item.map ? 0.62 : 0.5}
+          metalness={item.map ? 0.05 : 0.1}
+          roughness={item.map ? 0.62 : 0.85}
           emissive={emissive}
         />
       </mesh>
@@ -1914,6 +1989,7 @@ export default function EndfieldPage() {
       partIndex: item.partIndex,
       partKey: item.partKey,
       geomOffset: item.geomOffset,
+      from: [item],
     });
     setHeldPosY(item.posY ?? 0);
     setHeldOffset([0, 0]);
@@ -2094,6 +2170,7 @@ export default function EndfieldPage() {
       source: items[0].source,
       key: items[0].key,
       members,
+      from: items,
     });
     setHeldPosY(0);
     setHeldOffset([0, 0]);
@@ -2280,6 +2357,7 @@ export default function EndfieldPage() {
       }
       const mesh = window.__endfieldMesh as THREE.Object3D | undefined;
       (window as unknown as Record<string, unknown>).__endfieldMode = st.mode;
+      (window as unknown as Record<string, unknown>).__endfieldHeld = st.held ? st.held.name : null;
       (window as unknown as Record<string, unknown>).__endfieldPad = { ...pad, placed: st.placed.length };
       (window as unknown as Record<string, unknown>).__endfieldViewPanel = st.view;
 
@@ -2375,8 +2453,19 @@ export default function EndfieldPage() {
 
       if (st.mode === "normal") {
         if (st.held) {
-          // 手持：Y/F/回车 放在角色面前
-          if (edge("y") || fNow || enterNow) {
+          // B/Esc 取消放置：场上拿的放回原位，物品栏拿的直接收回
+          if (edge("b") || escNow) {
+            const held = st.held;
+            if (held.from?.length) setPlacedItems((list) => [...list, ...held.from!]);
+            if (held.fromCritters?.length) setCritters((list) => [...list, ...held.fromCritters!]);
+            setHeldItem(null);
+            setHeldOffset([0, 0]);
+            setHeldRot(0);
+            setHeldPosY(0);
+            const back = held.from?.length || held.fromCritters?.length ? "（已放回原位）" : "";
+            setStatus({ kind: "idle", message: `已取消放置：${held.name}${back}` });
+            // 手持：Y/F/回车 放在角色面前
+          } else if (edge("y") || fNow || enterNow) {
             const held = st.held;
             if (mesh) {
               const anchor = dropPose(mesh, st.heldOffset, st.heldRot);
@@ -2835,7 +2924,7 @@ export default function EndfieldPage() {
       if (critter.name !== "小鸭" || remaining.some((item) => item.pickup === "duck")) return remaining;
       return [...remaining, { ...critter, id: `farm-duck-${Date.now()}`, position: [critter.position[0] + 3, critter.position[1] + 3] }];
     });
-    setHeldItem({ name: critter.name, geometry: critter.geometry, map: null, source: "prop", key: critter.pickup });
+    setHeldItem({ name: critter.name, geometry: critter.geometry, map: null, source: "prop", key: critter.pickup, fromCritters: [critter] });
     setHeldPosY(0);
     setHeldOffset([0, 0]);
     setHeldRot(0);
