@@ -311,6 +311,7 @@ export const ROOT_NAV_ITEMS: readonly RootNavItem[] = [
             label: "草稿纸",
             url: "https://feudalscratch.infy.click/?v=2026-11-23&q=1",
             title: "每日两题草稿纸（B站互动视频配套，feudalscratch.infy.click）",
+            icon: "scratch-paper.svg",
           },
           {
             id: "bilibili",
@@ -324,11 +325,13 @@ export const ROOT_NAV_ITEMS: readonly RootNavItem[] = [
             label: "懒石图纸",
             url: "https://www.lazystones.com/project?category_type=mechanical_equipment&drawing_type=free",
             title: "懒石网 · 机械设备免费图纸/模型下载",
+            icon: "lazystones.ico",
           },
           {
             id: "lazy3d-web",
             label: "懒石3D",
             title: "本地懒石3D阅读器（列表+3D视图右键拖拽缩放）：打开 http://127.0.0.1:8897；服务未启动时先启动再打开",
+            icon: "lazystones.ico",
           },
         ],
       },
@@ -355,35 +358,41 @@ export const ROOT_NAV_ITEMS: readonly RootNavItem[] = [
             id: "dsh-web",
             label: "DeepSeek Harness",
             title: "打开 http://127.0.0.1:3080；服务未启动时先启动再打开",
+            icon: "deepseek.ico",
           },
           {
             id: "stock-web",
             label: "股票模拟",
             title: "打开 http://localhost:5174（stock-sim-qqbot/web）；服务未启动时先启动再打开",
+            icon: "stock-web.svg",
           },
           {
             id: "mod-site",
             label: "Mod 下载站",
             url: "https://feudalmodmake.ifree.page/",
             title: "游戏 mod 自留地（feudalmodmake.ifree.page）",
+            icon: "mod-site.svg",
           },
           {
             id: "voice-site",
             label: "音频模型站",
             url: "https://feudalmodmake.ifree.page/voice/",
             title: "GPT-SoVITS 角色语音模型下载（feudalmodmake.ifree.page/voice）",
+            icon: "voice-site.svg",
           },
           {
             id: "kancolle-mod-review",
             label: "舰c魔改筛选页面",
             url: "http://100.98.16.77:8934/",
             title: "舰C魔改立绘筛选（与本机筛选页同步）",
+            icon: "kancolle-anchor.svg",
           },
           {
             id: "kcwiki",
             label: "舰娘百科",
             url: "https://zh.kcwiki.cn/wiki/首页",
             title: "舰娘百科（舰队Collection 中文 wiki，zh.kcwiki.cn）",
+            icon: "kcwiki.ico",
           },
         ],
       },
@@ -484,6 +493,18 @@ for (const id of ROOT_TAB_IDS) {
   if (id === "home") continue;
   if (!NAV_TAB_IDS.has(id)) {
     console.warn(`[rootTabs] 页面「${id}」未放入 ROOT_NAV_ITEMS，顶部导航会找不到它`);
+  }
+}
+
+// 外链没配图标的提醒：新加链接时在 public/page-icons/ 放图标并填 icon 字段
+for (const item of ROOT_NAV_ITEMS) {
+  if (item.kind !== "group") continue;
+  for (const sec of item.sections ?? []) {
+    for (const link of sec.links ?? []) {
+      if (!link.icon) {
+        console.warn(`[rootTabs] 链接「${link.label}」(${link.id}) 没有 icon，菜单主页会缺图标`);
+      }
+    }
   }
 }
 

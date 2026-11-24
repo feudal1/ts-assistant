@@ -143,6 +143,16 @@ export default function MenuHomePage({ tab, selectTab }: MenuHomePageProps) {
     window.open(`https://www.bing.com/search?q=${encodeURIComponent(q)}`, "_blank", "noopener");
   }, [webQuery]);
 
+  const renderLinkIcon = (link: RootNavLink) =>
+    link.icon ? (
+      <img
+        className="menu-home-item-icon"
+        src={new URL(`page-icons/${link.icon}`, document.baseURI).href}
+        alt=""
+        loading="lazy"
+      />
+    ) : null;
+
   const renderLink = (link: RootNavLink) => {
     if (link.url) {
       return (
@@ -154,14 +164,7 @@ export default function MenuHomePage({ tab, selectTab }: MenuHomePageProps) {
           target="_blank"
           rel="noreferrer"
         >
-          {link.icon ? (
-            <img
-              className="menu-home-item-icon"
-              src={new URL(`page-icons/${link.icon}`, document.baseURI).href}
-              alt=""
-              loading="lazy"
-            />
-          ) : null}
+          {renderLinkIcon(link)}
           {link.label}
         </a>
       );
@@ -176,6 +179,7 @@ export default function MenuHomePage({ tab, selectTab }: MenuHomePageProps) {
           disabled={dshBusy}
           onClick={() => void openDsh()}
         >
+          {renderLinkIcon(link)}
           {dshBusy ? "正在启动…" : link.label}
         </button>
       );
@@ -190,6 +194,7 @@ export default function MenuHomePage({ tab, selectTab }: MenuHomePageProps) {
           disabled={lazy3dBusy}
           onClick={() => void openLazy3d()}
         >
+          {renderLinkIcon(link)}
           {lazy3dBusy ? "正在启动…" : link.label}
         </button>
       );
@@ -204,6 +209,7 @@ export default function MenuHomePage({ tab, selectTab }: MenuHomePageProps) {
           disabled={stockBusy}
           onClick={() => void openStock()}
         >
+          {renderLinkIcon(link)}
           {stockBusy ? "正在启动…" : link.label}
         </button>
       );
