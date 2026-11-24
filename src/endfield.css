@@ -693,3 +693,131 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
+
+.endfield-cmdbar {
+  position: absolute;
+  left: 50%;
+  bottom: 84px;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border-radius: 999px;
+  background: rgba(26, 31, 38, 0.92);
+  color: #ffffff;
+  font-size: 13px;
+  white-space: nowrap;
+  z-index: 6;
+  box-shadow: 0 8px 28px rgba(10, 14, 18, 0.35);
+}
+
+.endfield-cmdbar-key {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  height: 22px;
+  padding: 0 6px;
+  border-radius: 5px;
+  background: #9c27b0; /* LT во */
+  color: #ffffff;
+  font-weight: 700;
+  font-size: 12px;
+}
+
+.endfield-cmd {
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  background: rgba(255, 255, 255, 0.1);
+  color: #ffffff;
+  font: inherit;
+  font-size: 13px;
+  padding: 6px 14px;
+  border-radius: 999px;
+  cursor: pointer;
+}
+
+.endfield-cmd--active {
+  background: #f4c81f;
+  border-color: #f4c81f;
+  color: #1a1f26;
+  font-weight: 700;
+}
+
+.endfield-cmdbar-hint {
+  font-size: 11px;
+  color: rgba(255, 255, 255, 0.62);
+  padding-left: 4px;
+}
+
+.endfield-marquee-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 6;
+  cursor: crosshair;
+  touch-action: none;
+}
+
+.endfield-marquee-rect {
+  position: absolute;
+  border: 1.5px solid #f4c81f;
+  background: rgba(244, 200, 31, 0.14);
+  pointer-events: none;
+}
+
+.endfield-marquee-cursor {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 26px;
+  height: 26px;
+  pointer-events: none;
+}
+
+.endfield-marquee-cursor span {
+  position: absolute;
+  inset: 0;
+  border: 2px solid #f4c81f;
+  border-radius: 50%;
+  box-shadow: 0 0 0 2px rgba(26, 31, 38, 0.55), inset 0 0 0 2px rgba(26, 31, 38, 0.35);
+}
+
+.endfield-marquee-cursor span::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 4px;
+  height: 4px;
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+  background: #f4c81f;
+}
+
+.endfield-marquee-tip {
+  position: absolute;
+  left: 50%;
+  bottom: 84px;
+  transform: translateX(-50%);
+  padding: 6px 14px;
+  border-radius: 999px;
+  background: rgba(26, 31, 38, 0.88);
+  color: #ffffff;
+  font-size: 12px;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.endfield-selcount {
+  position: absolute;
+  right: 14px;
+  bottom: 84px;
+  padding: 5px 12px;
+  border-radius: 999px;
+  background: rgba(244, 200, 31, 0.95);
+  color: #1a1f26;
+  font-size: 12px;
+  font-weight: 700;
+  z-index: 5;
+  pointer-events: none;
+}

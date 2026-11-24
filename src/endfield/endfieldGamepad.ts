@@ -1,4 +1,4 @@
-/** 终末地手柄采样：三杠键 圆形菜单 / 三杠键+RS 视角 / A 确认 / B 返回 / Y 拾取，左摇杆移动（标准映射） */
+/** 终末地手柄采样：三杠键 圆形菜单 / 三杠键+RS 视角 / A 确认 / B 返回 / Y 拾取 / LT 命令栏 / LB·RB 旋转，左摇杆移动（标准映射） */
 
 export type EndfieldPadSample = {
   ax: number;
@@ -8,6 +8,8 @@ export type EndfieldPadSample = {
   a: boolean;
   b: boolean;
   y: boolean;
+  /** 左扳机：命令栏（框选/拿起所选/删除所选） */
+  lt: boolean;
   lb: boolean;
   rb: boolean;
   /** 十字键，标准映射 12–15 */
@@ -37,7 +39,7 @@ export function sampleEndfieldPad(): EndfieldPadSample {
     }
   }
   if (!pad) {
-    return { ax: 0, ay: 0, menu: false, rs: false, a: false, b: false, y: false, lb: false, rb: false, du: false, dd: false, dl: false, dr: false, connected: false };
+    return { ax: 0, ay: 0, menu: false, rs: false, a: false, b: false, y: false, lt: false, lb: false, rb: false, du: false, dd: false, dl: false, dr: false, connected: false };
   }
   const pressed = (i: number) => (pad.buttons[i]?.pressed ?? false) || (pad.buttons[i]?.value ?? 0) > TRIGGER;
   return {
@@ -48,6 +50,7 @@ export function sampleEndfieldPad(): EndfieldPadSample {
     a: pressed(0),
     b: pressed(1),
     y: pressed(3),
+    lt: pressed(6),
     lb: pressed(4),
     rb: pressed(5),
     du: pressed(12),

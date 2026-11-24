@@ -267,6 +267,12 @@ type PlacedItem = ItemOrigin & {
   /** 物品基准高度（默认 0 = 落地；>0 悬空，工程平台用它搭空中楼板） */
   posY?: number;
   pickup?: "chicken" | "duck";
+  /** 装配体拆出的单件：在 source==="project" 工程模型里的子件序号（恢复时重建几何以它定位） */
+  partIndex?: number;
+  /** 拆出件对应工程里的 partKey（编辑聚焦用，恢复时随子件重建） */
+  partKey?: string;
+  /** 几何在自身局部系里的附加平移——拆出件几何仍在装配坐标系，用它把锚点挪回件心 */
+  geomOffset?: [number, number, number];
   /** feudal3d 装配体：逐子件几何（有它就按子件渲染，可单选、单独隐藏/透明） */
   subParts?: Feudal3dSubPart[];
   /** 子件显隐/透明状态，键是 subParts 序号 */
@@ -280,10 +286,28 @@ type HeldItem = ItemOrigin & {
   map?: THREE.Texture | null;
   subParts?: Feudal3dSubPart[];
   partVis?: Record<string, PartVis>;
+  partIndex?: number;
+  partKey?: string;
+  geomOffset?: [number, number, number];
+  /** 框选后多拿：组成员（rel = 相对组锚点的世界系偏移，[x, posY, z]），有它放下时逐件还原 */
+  members?: HeldMember[];
 };
 
-/** Y/F 拾取判定半径（角色脚下平面距离，模型身高约 20 units） */
+type HeldMember = ItemOrigin & {
+  name: string;
+  geometry: THREE.BufferGeometry;
+  map?: THREE.Texture | null;
+  partIndex?: number;
+  partKey?: string;
+  geomOffset?: [number, number, number];
+  partVis?: Record<string, PartVis>;
+  rel: [number, number, number];
+  rotY: number;
+};
+
+/** Y/F 拾取判定：物品原点 7 内，或包围盒表面 1.8 内（大件站在上面/贴着就算碰到） */
 const PICKUP_RADIUS = 7;
+const PICKUP_TOUCH = 1.8;
 
 /** 物品栏菜单每页格子数（4 列 × 3 行网格） */
 const INV_PER_PAGE = 12;
@@ -302,8 +326,8 @@ function recentProjectThumb(path: string, thumbDataUrl?: string): string {
   return `${getChatProxyDefaultOrigin()}/api/chat-artifact?path=${encodeURIComponent(side)}`;
 }
 
-/** 三杠键 圆形菜单：先选入口，再进入物品栏 / 人物 / 场景。 */
-type SpaceMode = "normal" | "wheel" | "inventory" | "character" | "scene" | "object" | "contacts";
+/** 三杠键 圆形菜单：先选入口，再进入物品栏 / 人物 / 场景；LT 命令栏（cmd）→ 框选（marquee）选多件。 */
+type SpaceMode = "normal" | "wheel" | "inventory" | "character" | "scene" | "object" | "contacts" | "cmd" | "marquee";
 
 const WHEEL_CHOICES = [
   { label: "物品栏", hint: "拿出零件和武器" },
@@ -318,19 +342,127 @@ function canEditInFeudal3d(item: ItemOrigin): boolean {
   if (item.source === "part") return Boolean(item.projectPath);
   return false;
 }
-/** 拾取半径内的全部摆放物，按距离排序（Y 拾取多件时列出来换行选） */
+/** 物品包围盒缓存（拾取/框选共用；item 对象一变自动失效） */
+const itemBoxCache = new WeakMap<PlacedItem, THREE.Box3>();
+/** 物品在自身局部系（已含 geomOffset）的包围盒；subParts 取可见子件并集 */
+function itemLocalBox(item: PlacedItem): THREE.Box3 {
+  const cached = itemBoxCache.get(item);
+  if (cached) return cached;
+  const box = new THREE.Box3();
+  if (item.subParts?.length) {
+    for (const [i, part] of item.subParts.entries()) {
+      if (item.partVis?.[i]?.h) continue;
+      if (!part.geometry.boundingBox) part.geometry.computeBoundingBox();
+      if (part.geometry.boundingBox) box.union(part.geometry.boundingBox);
+    }
+  } else {
+    if (!item.geometry.boundingBox) item.geometry.computeBoundingBox();
+    if (item.geometry.boundingBox) box.copy(item.geometry.boundingBox);
+  }
+  const off = item.geomOffset;
+  if (off) box.translate(new THREE.Vector3(off[0], off[1], off[2]));
+  if (box.isEmpty()) box.setFromCenterAndSize(new THREE.Vector3(), new THREE.Vector3(1, 1, 1));
+  itemBoxCache.set(item, box);
+  return box;
+}
+
+/** 角色脚下一点到物品包围盒（含朝向）的水平距离；0 = 站在件上/贴着 */
+function itemSurfaceDistance(item: PlacedItem, x: number, z: number): number {
+  const box = itemLocalBox(item);
+  const dx = x - item.position[0];
+  const dz = z - item.position[1];
+  const c = Math.cos(item.rotY);
+  const s = Math.sin(item.rotY);
+  const lx = dx * c - dz * s;
+  const lz = dx * s + dz * c;
+  const ex = Math.max(box.min.x - lx, 0, lx - box.max.x);
+  const ez = Math.max(box.min.z - lz, 0, lz - box.max.z);
+  return Math.hypot(ex, ez);
+}
+
+/** 拾取范围内的全部摆放物：原点半径内 或 包围盒表面碰到 都算，按表面距离排序（Y 拾取多件时列出来换行选） */
 function nearbyPickupItems(items: PlacedItem[], pos: THREE.Vector3): PlacedItem[] {
   return items
-    .filter((item) => Math.hypot(item.position[0] - pos.x, item.position[1] - pos.z) < PICKUP_RADIUS)
-    .sort(
-      (a, b) =>
-        Math.hypot(a.position[0] - pos.x, a.position[1] - pos.z) - Math.hypot(b.position[0] - pos.x, b.position[1] - pos.z),
-    )
-    .slice(0, 8);
+    .map((item) => ({
+      item,
+      origin: Math.hypot(item.position[0] - pos.x, item.position[1] - pos.z),
+      surface: itemSurfaceDistance(item, pos.x, pos.z),
+    }))
+    .filter((row) => row.origin < PICKUP_RADIUS || row.surface < PICKUP_TOUCH)
+    .sort((a, b) => Math.min(a.surface, a.origin) - Math.min(b.surface, b.origin))
+    .slice(0, 8)
+    .map((row) => row.item);
 }
 
 function nearestPickupItem(items: PlacedItem[], pos: THREE.Vector3): PlacedItem | null {
   return nearbyPickupItems(items, pos)[0] ?? null;
+}
+
+/** 二维旋转（three rotation.y 约定：x'=x·cos+z·sin，z'=-x·sin+z·cos） */
+function rot2XZ(x: number, z: number, yaw: number): [number, number] {
+  return [x * Math.cos(yaw) + z * Math.sin(yaw), -x * Math.sin(yaw) + z * Math.cos(yaw)];
+}
+
+/** 装配子件 → 独立物品（几何仍共享装配坐标系：geomOffset 把锚点挪回件心，锚点位置=落点+旋转后的件心） */
+function partToPlacedItem(part: Feudal3dSubPart, partIndex: number, anchorPos: [number, number], anchorPosY: number, totalYaw: number, source: HeldItem["source"], key: string | undefined, stamp: number | string): PlacedItem {
+  const g = part.geometry;
+  if (!g.boundingBox) g.computeBoundingBox();
+  const box = g.boundingBox ?? new THREE.Box3();
+  const cx = (box.min.x + box.max.x) / 2;
+  const my = box.min.y;
+  const cz = (box.min.z + box.max.z) / 2;
+  const [ox, oz] = rot2XZ(cx, cz, totalYaw);
+  return {
+    id: `placed-${stamp}-${partIndex}`,
+    name: part.name,
+    geometry: g,
+    source,
+    key,
+    partIndex,
+    partKey: part.partKey,
+    geomOffset: [-cx, -my, -cz],
+    position: [anchorPos[0] + ox, anchorPos[1] + oz],
+    posY: anchorPosY + my,
+    rotY: totalYaw,
+  };
+}
+
+/** 手持物落下成摆放物：组合件（框选多拿）→ 逐件还原；装配体 → 逐子件拆成独立物品；其余单件 */
+function dropHeldItems(held: HeldItem, anchor: { position: [number, number]; rotY: number }, posY: number, stamp: number): PlacedItem[] {
+  const totalYaw = anchor.rotY;
+  const [ax, az] = anchor.position;
+  if (held.members?.length) {
+    return held.members.map((m, i) => {
+      const [ox, oz] = rot2XZ(m.rel[0], m.rel[2], totalYaw);
+      return {
+        id: `placed-${stamp}-${i}`,
+        name: m.name,
+        geometry: m.geometry,
+        map: m.map,
+        source: m.source,
+        key: m.key,
+        projectPath: m.projectPath,
+        ramp: m.ramp,
+        partIndex: m.partIndex,
+        partKey: m.partKey,
+        geomOffset: m.geomOffset,
+        partVis: m.partVis,
+        position: [ax + ox, az + oz] as [number, number],
+        posY: posY + m.rel[1],
+        rotY: m.rotY + totalYaw,
+      };
+    });
+  }
+  if (held.source === "project" && held.subParts?.length) {
+    const out: PlacedItem[] = [];
+    held.subParts.forEach((part, i) => {
+      if (held.partVis?.[i]?.h) return; // 隐藏过的子件不再落回来
+      out.push(partToPlacedItem(part, i, [ax, az], posY, totalYaw, "project", held.key, stamp));
+    });
+    if (out.length) return out;
+  }
+  const { members: _members, ...rest } = held;
+  return [{ id: `placed-${stamp}`, ...rest, position: anchor.position, rotY: anchor.rotY, posY }];
 }
 
 /** 手持物品放下时的落点：角色面前 4.5 units + 手持挪位偏移，朝向 = 角色朝向 + 手持旋转量（LB/RB 调的） */
@@ -398,22 +530,18 @@ function PlacedItemMesh({
     );
   }
   return (
-    <mesh
-      ref={ref}
-      geometry={item.geometry}
-      position={pos}
-      rotation-y={item.rotY}
-      onPointerDown={onDownHandler}
-    >
-      <meshStandardMaterial
-        map={item.map ?? null}
-        vertexColors={vertexColors}
-        color={item.map || vertexColors ? "#ffffff" : selected ? "#ffcf7a" : near ? "#a7e6b6" : "#b7c3cf"}
-        metalness={item.map ? 0.05 : 0.4}
-        roughness={item.map ? 0.62 : 0.5}
-        emissive={emissive}
-      />
-    </mesh>
+    <group ref={ref} position={pos} rotation-y={item.rotY} onPointerDown={onDownHandler}>
+      <mesh geometry={item.geometry} position={item.geomOffset ?? [0, 0, 0]}>
+        <meshStandardMaterial
+          map={item.map ?? null}
+          vertexColors={vertexColors}
+          color={item.map || vertexColors ? "#ffffff" : selected ? "#ffcf7a" : near ? "#a7e6b6" : "#b7c3cf"}
+          metalness={item.map ? 0.05 : 0.4}
+          roughness={item.map ? 0.62 : 0.5}
+          emissive={emissive}
+        />
+      </mesh>
+    </group>
   );
 }
 
@@ -432,7 +560,7 @@ function HeldItemMesh({
   rot?: number;
 }) {
   const camera = useThree((s) => s.camera) as THREE.PerspectiveCamera;
-  const ref = useRef<THREE.Mesh>(null);
+  const ref = useRef<THREE.Group>(null);
   const hold = useMemo(() => {
     const g = item.geometry;
     if (!g.boundingBox) g.computeBoundingBox();
@@ -471,17 +599,30 @@ function HeldItemMesh({
     m.rotation.y = yaw + hold.yawOffset + rot;
   });
   const vertexColors = !item.map && item.geometry.hasAttribute("color");
+  const matProps = {
+    map: item.map ?? null,
+    vertexColors,
+    color: item.map || vertexColors ? "#ffffff" : "#a7e6b6",
+    metalness: item.map ? 0.05 : 0.4,
+    roughness: item.map ? 0.62 : 0.5,
+    emissive: item.map ? "#000000" : "#1e6b45",
+  };
   return (
-    <mesh ref={ref} geometry={item.geometry}>
-      <meshStandardMaterial
-        map={item.map ?? null}
-        vertexColors={vertexColors}
-        color={item.map || vertexColors ? "#ffffff" : "#a7e6b6"}
-        metalness={item.map ? 0.05 : 0.4}
-        roughness={item.map ? 0.62 : 0.5}
-        emissive={item.map ? "#000000" : "#1e6b45"}
-      />
-    </mesh>
+    <group ref={ref}>
+      {item.members?.length ? (
+        item.members.map((m, i) => (
+          <group key={i} position={[m.rel[0], m.rel[1], m.rel[2]]} rotation-y={m.rotY}>
+            <mesh geometry={m.geometry} position={m.geomOffset ?? [0, 0, 0]}>
+              <meshStandardMaterial {...matProps} map={m.map ?? null} vertexColors={!m.map && m.geometry.hasAttribute("color")} color={m.map || m.geometry.hasAttribute("color") ? "#ffffff" : "#a7e6b6"} />
+            </mesh>
+          </group>
+        ))
+      ) : (
+        <mesh geometry={item.geometry} position={item.geomOffset ?? [0, 0, 0]}>
+          <meshStandardMaterial {...matProps} />
+        </mesh>
+      )}
+    </group>
   );
 }
 
@@ -499,7 +640,7 @@ function DropGhostMesh({
   offset: readonly [number, number];
   rot?: number;
 }) {
-  const ref = useRef<THREE.Mesh>(null);
+  const ref = useRef<THREE.Group>(null);
   const offsetRef = useRef(offset);
   offsetRef.current = offset;
   useFrame(() => {
@@ -513,10 +654,21 @@ function DropGhostMesh({
     );
     m.rotation.y = yaw + rot;
   });
+  const ghostMat = (
+    <meshStandardMaterial color="#7ec8ff" transparent opacity={0.35} depthWrite={false} emissive="#14405e" />
+  );
   return (
-    <mesh ref={ref} geometry={item.geometry}>
-      <meshStandardMaterial color="#7ec8ff" transparent opacity={0.35} depthWrite={false} emissive="#14405e" />
-    </mesh>
+    <group ref={ref}>
+      {item.members?.length ? (
+        item.members.map((m, i) => (
+          <group key={i} position={[m.rel[0], m.rel[1], m.rel[2]]} rotation-y={m.rotY}>
+            <mesh geometry={m.geometry} position={m.geomOffset ?? [0, 0, 0]}>{ghostMat}</mesh>
+          </group>
+        ))
+      ) : (
+        <mesh geometry={item.geometry} position={item.geomOffset ?? [0, 0, 0]}>{ghostMat}</mesh>
+      )}
+    </group>
   );
 }
 
@@ -558,6 +710,22 @@ function DragGround({
       window.removeEventListener("pointerup", up);
     };
   }, [active, camera, gl]);
+  return null;
+}
+
+/** 世界点 → 屏幕像素投影器，注册给外层组件（框选按屏幕矩形命中物品用） */
+function ProjectorBridge({
+  out,
+}: {
+  out: { current: ((x: number, y: number, z: number) => { x: number; y: number; behind: boolean }) | null };
+}) {
+  const camera = useThree((s) => s.camera);
+  const size = useThree((s) => s.size);
+  const v = useRef(new THREE.Vector3());
+  out.current = (x, y, z) => {
+    const p = v.current.set(x, y, z).project(camera);
+    return { x: (p.x * 0.5 + 0.5) * size.width, y: (-p.y * 0.5 + 0.5) * size.height, behind: p.z > 1 };
+  };
   return null;
 }
 
@@ -638,8 +806,9 @@ function PickupPromptWatcher({
       el.style.opacity = "0";
       return;
     }
-    if (!near.geometry.boundingBox) near.geometry.computeBoundingBox();
-    const anchorY = (near.geometry.boundingBox?.max.y ?? 2) + 1.2;
+    // 提示锚点 = 物品顶面（含 posY/geomOffset/子件），超高件按 ~26 限高，免得提示飘出屏幕
+    const topY = itemLocalBox(near).max.y;
+    const anchorY = (near.posY ?? 0) + Math.min(topY, 26) + 1.2;
     const v = s.v.set(near.position[0], anchorY, near.position[1]).project(camera);
     if (v.z > 1) {
       // 物品在相机背面：藏提示，别挂在屏幕边缘
@@ -673,6 +842,7 @@ function EndfieldScene({
   onPadChange,
   placedItems,
   selectedItemId,
+  selectedIds,
   nearItemId,
   objectSelPart,
   pickupEnabled,
@@ -719,6 +889,8 @@ function EndfieldScene({
   onPadChange: (connected: boolean) => void;
   placedItems: PlacedItem[];
   selectedItemId: string | null;
+  /** 框选多选集合（命令栏 拿起所选/删除所选 的目标，琥珀高亮） */
+  selectedIds?: ReadonlySet<string>;
   nearItemId: string | null;
   /** 对象菜单里正在浏览的装配体子件（id+序号），高亮显示 */
   objectSelPart?: { id: string | null; i: number } | null;
@@ -790,7 +962,7 @@ function EndfieldScene({
         <PlacedItemMesh
           key={item.id}
           item={item}
-          selected={item.id === selectedItemId}
+          selected={item.id === selectedItemId || Boolean(selectedIds?.has(item.id))}
           near={item.id === nearItemId}
           selPart={objectSelPart?.id === item.id ? objectSelPart.i : undefined}
           onDown={onItemDown}
@@ -1072,11 +1244,24 @@ export default function EndfieldPage() {
   const [selectedItemId, setSelectedItemId] = useState<string | null>(null);
   const [draggingId, setDraggingId] = useState<string | null>(null);
   const [nearItemId, setNearItemId] = useState<string | null>(null);
+  /** 框选多选中的物品 id 集（LT 命令栏的 拿起所选/删除所选/取消选择 用它） */
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  /** 命令栏当前高亮命令 */
+  const [cmdIndex, setCmdIndex] = useState(0);
   const promptElRef = useRef<HTMLDivElement | null>(null);
+  /** 世界点→屏幕像素投影（Canvas 里的 ProjectorBridge 注册；框选命中判定用） */
+  const projectRef = useRef<((x: number, y: number, z: number) => { x: number; y: number; behind: boolean }) | null>(null);
+  /** 框选：手柄准星位置 / 已定第一角 / 鼠标拖拽起点（屏幕 px） */
+  const mqCursorRef = useRef({ x: 0, y: 0 });
+  const mqAnchorRef = useRef<{ x: number; y: number } | null>(null);
+  const mqMouseRef = useRef<{ x: number; y: number } | null>(null);
+  const mqCursorElRef = useRef<HTMLDivElement | null>(null);
+  const mqRectElRef = useRef<HTMLDivElement | null>(null);
   const fEdgeRef = useRef(false);
   const escEdgeRef = useRef(false);
   const enterEdgeRef = useRef(false);
   const iEdgeRef = useRef(false);
+  const qEdgeRef = useRef(false);
   const pgUpEdgeRef = useRef(false);
   const pgDnEdgeRef = useRef(false);
   const vEdgeRef = useRef(false);
@@ -1273,6 +1458,7 @@ export default function EndfieldPage() {
       rotY: item.rotY,
       ...(item.posY ? { posY: item.posY } : {}),
       ...(item.pickup ? { pickup: item.pickup } : {}),
+      ...(item.partIndex != null ? { partIndex: item.partIndex } : {}),
       ...(item.partVis && Object.keys(item.partVis).length ? { partVis: item.partVis } : {}),
     })), []);
 
@@ -1303,6 +1489,17 @@ export default function EndfieldPage() {
         }
         const source = row.source ?? "part";
         const key = row.key ?? "";
+        // 装配体件（partIndex）：从工程模型取对应子件几何重建
+        if (source === "project" && Number.isInteger(row.partIndex)) {
+          const part = (await loadFeudal3dProjectModel(key)).subParts[Number(row.partIndex)];
+          if (!part) throw new Error("子件不存在");
+          const partItem = partToPlacedItem(part, Number(row.partIndex), [Number(row.position[0]) || 0, Number(row.position[1]) || 0], 0, 0, "project", key, `restored-${list.length}`);
+          partItem.position = [Number(row.position[0]) || 0, Number(row.position[1]) || 0];
+          partItem.rotY = Number(row.rotY) || 0;
+          partItem.posY = Number.isFinite(row.posY) ? Number(row.posY) : 0;
+          list.push(partItem);
+          continue;
+        }
         const geometry =
           source === "weapon" ? await loadWeaponGeometry(key)
           : source === "prop" ? await loadPropGeometry(key)
@@ -1310,7 +1507,22 @@ export default function EndfieldPage() {
           : source === "eng" ? await engItemGeometry(key)
           : await loadFeudal3dItemGeometry(key);
         const map = source === "weapon" ? await loadWeaponMap(key) : source === "prop" ? await loadPropMap(key) : null;
-        const subParts = source === "project" ? (await loadFeudal3dProjectModel(key)).subParts : undefined;
+        if (source === "project") {
+          // 旧档整体装配：恢复时直接拆成独立子件物品（隐藏件跳过）
+          const { subParts } = await loadFeudal3dProjectModel(key);
+          if (subParts.length) {
+            const rot = Number(row.rotY) || 0;
+            const posY = Number.isFinite(row.posY) ? Number(row.posY) : 0;
+            const pos: [number, number] = [Number(row.position[0]) || 0, Number(row.position[1]) || 0];
+            const vis = row.partVis && typeof row.partVis === "object" ? (row.partVis as PlacedItem["partVis"]) : undefined;
+            subParts.forEach((part, i) => {
+              if (vis?.[i]?.h) return;
+              const item = partToPlacedItem(part, i, pos, posY, rot, "project", key, `restored-${list.length}-${i}`);
+              list.push(item);
+            });
+            continue;
+          }
+        }
         list.push({
           id: `placed-restored-${list.length}`,
           name: String(row.name),
@@ -1320,7 +1532,6 @@ export default function EndfieldPage() {
           ramp: row.ramp,
           geometry,
           map,
-          subParts: subParts?.length ? subParts : undefined,
           partVis: row.partVis && typeof row.partVis === "object" ? row.partVis : undefined,
           position: [Number(row.position[0]) || 0, Number(row.position[1]) || 0],
           rotY: Number(row.rotY) || 0,
@@ -1659,6 +1870,8 @@ export default function EndfieldPage() {
     heldPosY: 0,
     heldOffset: [0, 0] as [number, number],
     heldRot: 0,
+    selIds: [] as string[],
+    cmdIndex: 0,
   });
   invStateRef.current = {
     mode: itemMode,
@@ -1686,6 +1899,8 @@ export default function EndfieldPage() {
     heldPosY,
     heldOffset: [heldOffset[0], heldOffset[1]],
     heldRot,
+    selIds: selectedIds,
+    cmdIndex,
   };
   const modelChoicesRef = useRef(modelChoices);
   modelChoicesRef.current = modelChoices;
@@ -1735,7 +1950,8 @@ export default function EndfieldPage() {
       const old = invStateRef.current.held;
       const mesh = modelRef.current;
       if (old && mesh) {
-        setPlacedItems((list) => [...list, { id: `placed-${Date.now()}`, ...old, ...dropPose(mesh, invStateRef.current.heldOffset, invStateRef.current.heldRot), posY: invStateRef.current.heldPosY }]);
+        const anchor = dropPose(mesh, invStateRef.current.heldOffset, invStateRef.current.heldRot);
+        setPlacedItems((list) => [...list, ...dropHeldItems(old, anchor, invStateRef.current.heldPosY, Date.now())]);
       }
       // 斜坡类默认基准高 = 脚下支撑面 − 坡底：站在平台边取梯子/平台，落地自动齐平
       const footY = mesh?.position.y ?? 0;
@@ -1777,6 +1993,9 @@ export default function EndfieldPage() {
       ramp: item.ramp,
       subParts: item.subParts,
       partVis: item.partVis,
+      partIndex: item.partIndex,
+      partKey: item.partKey,
+      geomOffset: item.geomOffset,
     });
     setHeldPosY(item.posY ?? 0);
     setHeldOffset([0, 0]);
@@ -1853,8 +2072,11 @@ export default function EndfieldPage() {
     if (st.objectStage === "actions") {
       return [
         { id: "pickup", label: "拿起", run: () => pickupPlacedRef.current(target) },
+        ...(target.partIndex != null && target.partKey
+          ? [{ id: "edit-part", label: "在 Feudal3D 中编辑此零件", run: () => void editPlacedRef.current(target, target.partKey, target.name) }]
+          : []),
         ...(canEditInFeudal3d(target)
-          ? [{ id: "edit", label: "在 Feudal3D 中编辑", run: () => void editPlacedRef.current(target) }]
+          ? [{ id: "edit", label: target.partIndex != null ? "在 Feudal3D 中编辑整个装配体" : "在 Feudal3D 中编辑", run: () => void editPlacedRef.current(target) }]
           : []),
         ...(target.subParts?.length
           ? [{ id: "parts", label: `零件（${target.subParts.length}）`, run: () => { setObjectStage("parts"); setObjectIndex(0); } }]
@@ -1918,6 +2140,161 @@ export default function EndfieldPage() {
   const objectBackRef = useRef(objectBack);
   objectBackRef.current = objectBack;
 
+  /** 框选多拿：所选物品成组拿到手上（rel=相对组心偏移，放下逐件还原，原朝向保留） */
+  const pickupSelection = () => {
+    const st = invStateRef.current;
+    const items = st.placed.filter((it) => st.selIds.includes(it.id) && !it.pickup);
+    if (!items.length) return;
+    const mesh = modelRef.current;
+    if (st.held && mesh) {
+      const anchor = dropPose(mesh, st.heldOffset, st.heldRot);
+      const held = st.held;
+      setPlacedItems((list) => [...list, ...dropHeldItems(held, anchor, st.heldPosY, Date.now())]);
+    }
+    const cx = items.reduce((s, it) => s + it.position[0], 0) / items.length;
+    const cz = items.reduce((s, it) => s + it.position[1], 0) / items.length;
+    const members: HeldMember[] = items.map((it) => ({
+      name: it.name,
+      geometry: it.geometry,
+      map: it.map,
+      source: it.source,
+      key: it.key,
+      projectPath: it.projectPath,
+      ramp: it.ramp,
+      partIndex: it.partIndex,
+      partKey: it.partKey,
+      geomOffset: it.geomOffset,
+      partVis: it.partVis,
+      rel: [it.position[0] - cx, it.posY ?? 0, it.position[1] - cz],
+      rotY: it.rotY,
+    }));
+    const ids = new Set(items.map((it) => it.id));
+    setPlacedItems((list) => list.filter((it) => !ids.has(it.id)));
+    setHeldItem({
+      name: items.length === 1 ? items[0].name : `组合 ${items.length} 件`,
+      geometry: items[0].geometry,
+      source: items[0].source,
+      key: items[0].key,
+      members,
+    });
+    setHeldPosY(0);
+    setHeldOffset([0, 0]);
+    // heldRot = −角色朝向 → 落下时 totalYaw=0，组成员相对布局原样保留
+    setHeldRot(-(modelRef.current?.rotation.y ?? 0));
+    setSelectedIds([]);
+    setItemMode("normal");
+    setStatus({
+      kind: "ready",
+      fileName: `${items.length} 件`,
+      message: `手持：${items.length} 件物品（Y/F 成组放下 · 移动=挪落点 · LB/RB 整组旋转）`,
+    });
+  };
+  const pickupSelectionRef = useRef(pickupSelection);
+  pickupSelectionRef.current = pickupSelection;
+
+  /** 框选收尾：矩形内（含中心落在矩形里的）物品全部选中，回命令栏 */
+  const finishMarquee = (ax: number, ay: number, bx: number, by: number) => {
+    mqAnchorRef.current = null;
+    mqMouseRef.current = null;
+    const rectEl = mqRectElRef.current;
+    if (rectEl) rectEl.style.display = "none";
+    const x0 = Math.min(ax, bx);
+    const x1 = Math.max(ax, bx);
+    const y0 = Math.min(ay, by);
+    const y1 = Math.max(ay, by);
+    setItemMode("cmd");
+    if (x1 - x0 < 6 && y1 - y0 < 6) return;
+    const project = projectRef.current;
+    (window as unknown as Record<string, unknown>).__mqDebug = { hasProject: Boolean(project), rect: [x0, y0, x1, y1], checked: 0, hit: [] as string[] };
+    if (!project) return;
+    const ids: string[] = [];
+    for (const it of invStateRef.current.placed) {
+      if (it.pickup) continue;
+      const dbg = (window as unknown as Record<string, unknown>).__mqDebug as { checked: number; hit: string[] };
+      dbg.checked++;
+      const box = itemLocalBox(it);
+      let hit = false;
+      for (const px of [box.min.x, box.max.x]) {
+        for (const py of [box.min.y, box.max.y]) {
+          for (const pz of [box.min.z, box.max.z]) {
+            const [rx, rz] = rot2XZ(px, pz, it.rotY);
+            const p = project(it.position[0] + rx, (it.posY ?? 0) + py, it.position[1] + rz);
+            if (p.behind) continue;
+            if (p.x >= x0 && p.x <= x1 && p.y >= y0 && p.y <= y1) {
+              hit = true;
+              break;
+            }
+          }
+          if (hit) break;
+        }
+        if (hit) break;
+      }
+      if (!hit) {
+        // 锚点兜底：大件角全甩出屏幕时，件的摆放点在框内就算选中
+        const p = project(it.position[0], it.posY ?? 0, it.position[1]);
+        (dbg as { centers?: unknown[] }).centers ??= [];
+        ((dbg as { centers?: unknown[] }).centers as unknown[]).push({ n: it.name, c: [p.x, p.y], b: p.behind });
+        if (!p.behind && p.x >= x0 && p.x <= x1 && p.y >= y0 && p.y <= y1) hit = true;
+      }
+      if (hit) {
+        ids.push(it.id);
+        dbg.hit.push(it.name);
+      }
+    }
+    setSelectedIds(ids);
+    setCmdIndex(ids.length ? 2 : 0);
+    setStatus({ kind: "idle", message: ids.length ? `框选已选 ${ids.length} 件物品` : "框选范围内没有物品" });
+  };
+  const finishMarqueeRef = useRef(finishMarquee);
+  finishMarqueeRef.current = finishMarquee;
+
+  /** LT/Q 命令栏的命令行：框选永远有，有选择时多 拿起/删除/取消 */
+  const cmdRows = (): { id: string; label: string; run: () => void }[] => {
+    const st = invStateRef.current;
+    const n = st.selIds.length;
+    const rows: { id: string; label: string; run: () => void }[] = [
+      {
+        id: "marquee",
+        label: "框选",
+        run: () => {
+          mqAnchorRef.current = null;
+          mqMouseRef.current = null;
+          mqCursorRef.current = { x: -1, y: -1 };
+          setItemMode("marquee");
+        },
+      },
+    ];
+    if (n) {
+      rows.push(
+        { id: "pickup", label: `拿起所选（${n}）`, run: () => pickupSelectionRef.current() },
+        {
+          id: "del",
+          label: `删除所选（${n}）`,
+          run: () => {
+            const ids = new Set(invStateRef.current.selIds);
+            setPlacedItems((list) => list.filter((it) => !ids.has(it.id)));
+            setSelectedIds([]);
+            setStatus({ kind: "idle", message: `已删除 ${n} 件摆放物` });
+          },
+        },
+        { id: "clear", label: "取消选择", run: () => setSelectedIds([]) },
+      );
+    } else {
+      rows.push({
+        id: "all",
+        label: "全部选中",
+        run: () => {
+          const ids = invStateRef.current.placed.filter((it) => !it.pickup).map((it) => it.id);
+          setSelectedIds(ids);
+          setStatus({ kind: "idle", message: `已选中 ${ids.length} 件物品` });
+        },
+      });
+    }
+    return rows;
+  };
+  const cmdRowsRef = useRef(cmdRows);
+  cmdRowsRef.current = cmdRows;
+
   useEffect(() => {
     // 键盘兜底：F 拿起/放下、Enter 确认、Esc 取消/关菜单、I 开物品栏、V 切第一人称
     const onKeyDown = (e: KeyboardEvent) => {
@@ -1927,6 +2304,7 @@ export default function EndfieldPage() {
       if (e.code === "Escape") escEdgeRef.current = true;
       if (e.code === "Enter") enterEdgeRef.current = true;
       if (e.code === "KeyI") iEdgeRef.current = true;
+      if (e.code === "KeyQ") qEdgeRef.current = true;
       if (e.code === "KeyV") vEdgeRef.current = true;
       if (e.code === "PageUp") pgUpEdgeRef.current = true;
       if (e.code === "PageDown") pgDnEdgeRef.current = true;
@@ -1944,13 +2322,13 @@ export default function EndfieldPage() {
     let hdRepeat = 0; // 调高度按住连调计时
     let lastRotDir = 0; // 手持物品旋转的上一次方向
     let rotRepeat = 0; // 旋转按住连转计时
-    const prev = { menu: false, rs: false, a: false, b: false, y: false, lb: false, rb: false };
+    const prev = { menu: false, rs: false, a: false, b: false, y: false, lt: false, lb: false, rb: false };
     const loop = () => {
       raf = requestAnimationFrame(loop);
       const dt = Math.min((performance.now() - last) / 1000, 0.05);
       last = performance.now();
       const pad = sampleEndfieldPad();
-      const edge = (key: "menu" | "rs" | "a" | "b" | "y" | "lb" | "rb") => {
+      const edge = (key: "menu" | "rs" | "a" | "b" | "y" | "lt" | "lb" | "rb") => {
         const v = pad[key];
         const e = v && !prev[key];
         prev[key] = v;
@@ -1965,6 +2343,7 @@ export default function EndfieldPage() {
       const escNow = consume(escEdgeRef);
       const enterNow = consume(enterEdgeRef);
       const iNow = consume(iEdgeRef);
+      const qNow = consume(qEdgeRef);
       const vNow = consume(vEdgeRef);
       const pgUpNow = consume(pgUpEdgeRef);
       const pgDnNow = consume(pgDnEdgeRef);
@@ -2020,6 +2399,18 @@ export default function EndfieldPage() {
         }
       }
 
+      // LT（或键盘 Q）：命令栏——框选/拿起所选/删除所选/取消选择
+      if (edge("lt") || qNow) {
+        if (st.mode === "cmd" || st.mode === "marquee") {
+          mqAnchorRef.current = null;
+          mqMouseRef.current = null;
+          setItemMode("normal");
+        } else if (st.mode === "normal" && !st.view) {
+          setCmdIndex(0);
+          setItemMode("cmd");
+        }
+      }
+
       // 视角面板：上下选行，左右调数值（按住连调），A 切人称，B/Esc 关闭
       if (st.view) {
         // 行序：0 人称模式 / 1 距离 / 2 高度 / 3 视野；min/max 与 JSX 滑杆一致
@@ -2066,11 +2457,13 @@ export default function EndfieldPage() {
           if (edge("y") || fNow || enterNow) {
             const held = st.held;
             if (mesh) {
-              setPlacedItems((list) => [...list, { id: `placed-${Date.now()}`, ...held, ...dropPose(mesh, st.heldOffset, st.heldRot), posY: st.heldPosY }]);
+              const anchor = dropPose(mesh, st.heldOffset, st.heldRot);
+              setPlacedItems((list) => [...list, ...dropHeldItems(held, anchor, st.heldPosY, Date.now())]);
               setHeldItem(null);
               setHeldOffset([0, 0]);
               setHeldRot(0);
-              setStatus({ kind: "ready", fileName: held.name, message: `已放置：${held.name}${st.heldPosY ? `（高度 ${Math.round(st.heldPosY)}）` : ""}` });
+              const n = held.members?.length ?? (held.source === "project" && held.subParts?.length ? held.subParts.length : 1);
+              setStatus({ kind: "ready", fileName: held.name, message: `已放置：${held.name}${n > 1 ? ` ×${n}` : ""}${st.heldPosY ? `（高度 ${Math.round(st.heldPosY)}）` : ""}` });
             }
           } else {
             // 十字键上下 / PgUpPgDn 调高度（按住连调）；LB/RB 或 ,/. 旋转（按一下 45°，按住连转）
@@ -2112,6 +2505,69 @@ export default function EndfieldPage() {
         if ((edge("b") || escNow) && st.fp) {
           setFirstPerson(false);
           setStatus({ kind: "idle", message: "已切回第三人称" });
+        }
+        return;
+      }
+
+      if (st.mode === "cmd") {
+        const rows = cmdRowsRef.current();
+        if (!rows.length) {
+          setItemMode("normal");
+          return;
+        }
+        const dir = stickDir();
+        if (dir && dir !== lastDir) {
+          const delta = dir === "R" || dir === "D" ? 1 : dir === "L" || dir === "U" ? -1 : 0;
+          if (delta) setCmdIndex((i) => Math.min(rows.length - 1, Math.max(0, i + delta)));
+        }
+        lastDir = dir;
+        if (edge("a") || enterNow || fNow) {
+          rows[Math.min(st.cmdIndex, rows.length - 1)]?.run();
+        }
+        if (edge("b") || escNow) setItemMode("normal");
+        return;
+      }
+
+      if (st.mode === "marquee") {
+        // 左摇杆移准星（角色移动此模式已冻结）；A 定第一角、再按 A 定第二角成框；B 撤销角/退回命令栏
+        const cur = mqCursorRef.current;
+        const cel = mqCursorElRef.current;
+        const layer = cel?.parentElement;
+        if (layer) {
+          const rect = layer.getBoundingClientRect();
+          if (cur.x < 0) {
+            cur.x = rect.width / 2;
+            cur.y = rect.height / 2;
+          }
+          cur.x = Math.min(rect.width, Math.max(0, cur.x + pad.ax * 900 * dt));
+          cur.y = Math.min(rect.height, Math.max(0, cur.y + pad.ay * 900 * dt));
+          cel.style.transform = `translate(${cur.x.toFixed(1)}px, ${cur.y.toFixed(1)}px) translate(-50%, -50%)`;
+          cel.style.display = "block";
+        }
+        const anchor = mqAnchorRef.current;
+        const rel = mqRectElRef.current;
+        if (rel) {
+          if (anchor) {
+            rel.style.display = "block";
+            rel.style.left = `${Math.min(anchor.x, cur.x)}px`;
+            rel.style.top = `${Math.min(anchor.y, cur.y)}px`;
+            rel.style.width = `${Math.abs(cur.x - anchor.x)}px`;
+            rel.style.height = `${Math.abs(cur.y - anchor.y)}px`;
+          } else {
+            rel.style.display = "none";
+          }
+        }
+        if (edge("a") || enterNow || fNow) {
+          if (!anchor) mqAnchorRef.current = { x: cur.x, y: cur.y };
+          else finishMarqueeRef.current(anchor.x, anchor.y, cur.x, cur.y);
+        }
+        if (edge("b") || escNow) {
+          if (anchor) {
+            mqAnchorRef.current = null;
+            if (rel) rel.style.display = "none";
+          } else {
+            setItemMode("cmd");
+          }
         }
         return;
       }
@@ -2447,6 +2903,7 @@ export default function EndfieldPage() {
     setSelectedItemId(null);
   }, [selectedItemId]);
 
+  const selIdSet = useMemo(() => new Set(selectedIds), [selectedIds]);
   const selectedPlaced = placedItems.find((item) => item.id === selectedItemId) ?? null;
   const pickupCritter = useCallback((id: string) => {
     const critter = critters.find((item) => item.id === id);
@@ -2519,6 +2976,7 @@ export default function EndfieldPage() {
             onPadChange={setPadConnected}
             placedItems={[...placedItems, ...critters]}
             selectedItemId={selectedItemId}
+            selectedIds={selIdSet}
             nearItemId={nearItemId}
             objectSelPart={
               itemMode === "object" && (objectStage === "parts" || objectStage === "part")
@@ -2561,6 +3019,7 @@ export default function EndfieldPage() {
             sceneHasVegetation={sceneHasVegetation}
             onNudgeItem={nudgeSelectedItem}
           />
+          <ProjectorBridge out={projectRef} />
         </Canvas>
         <div className="feudalworld-look" role="group" aria-label="画面风格">
           <span>画面风格</span>
@@ -2597,6 +3056,65 @@ export default function EndfieldPage() {
             onHover={setObjectIndex}
             onBack={objectBack}
           />
+        ) : null}
+        {itemMode === "cmd" ? (
+          <div className="endfield-cmdbar" role="menu" aria-label="命令栏">
+            <span className="endfield-cmdbar-key">{padConnected ? "LT" : "Q"}</span>
+            {cmdRows().map((row, i) => (
+              <button
+                key={row.id}
+                type="button"
+                role="menuitem"
+                className={i === cmdIndex ? "endfield-cmd endfield-cmd--active" : "endfield-cmd"}
+                onMouseEnter={() => setCmdIndex(i)}
+                onClick={row.run}
+              >
+                {row.label}
+              </button>
+            ))}
+            <span className="endfield-cmdbar-hint">摇杆选择 · A/回车执行 · B/Esc 关闭</span>
+          </div>
+        ) : null}
+        {itemMode === "marquee" ? (
+          <div
+            className="endfield-marquee-layer"
+            onPointerDown={(e) => {
+              if (e.button !== 0) return;
+              const rect = e.currentTarget.getBoundingClientRect();
+              mqMouseRef.current = { x: e.clientX - rect.left, y: e.clientY - rect.top };
+              mqAnchorRef.current = null;
+            }}
+            onPointerMove={(e) => {
+              const start = mqMouseRef.current;
+              const rel = mqRectElRef.current;
+              if (!start || !rel) return;
+              const rect = e.currentTarget.getBoundingClientRect();
+              const x = e.clientX - rect.left;
+              const y = e.clientY - rect.top;
+              rel.style.display = "block";
+              rel.style.left = `${Math.min(start.x, x)}px`;
+              rel.style.top = `${Math.min(start.y, y)}px`;
+              rel.style.width = `${Math.abs(x - start.x)}px`;
+              rel.style.height = `${Math.abs(y - start.y)}px`;
+            }}
+            onPointerUp={(e) => {
+              const start = mqMouseRef.current;
+              if (!start) return;
+              const rect = e.currentTarget.getBoundingClientRect();
+              finishMarquee(start.x, start.y, e.clientX - rect.left, e.clientY - rect.top);
+            }}
+          >
+            <div ref={mqRectElRef} className="endfield-marquee-rect" style={{ display: "none" }} />
+            <div ref={mqCursorElRef} className="endfield-marquee-cursor" style={{ display: "none" }}>
+              <span />
+            </div>
+            <div className="endfield-marquee-tip">
+              {padConnected ? "框选：摇杆移准星 · A 定两角 · B 返回" : "框选：拖出方框圈住物品 · Esc 返回"}
+            </div>
+          </div>
+        ) : null}
+        {selectedIds.length && itemMode !== "marquee" ? (
+          <div className="endfield-selcount">已选 {selectedIds.length} 件{padConnected ? " · LT 命令" : " · Q 命令"}</div>
         ) : null}
         {itemMode === "wheel" ? (
           <div className="endfield-wheel">
