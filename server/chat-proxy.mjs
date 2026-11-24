@@ -13,6 +13,7 @@ import net from "node:net";
 import { homedir, tmpdir } from "node:os";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createServer, request as httpRequest } from "node:http";
+import { Readable } from "node:stream";
 import { closeSync, createReadStream, existsSync, openSync, promises as fs, readFileSync, statSync, watch as fsWatch, watchFile, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -7669,6 +7670,50 @@ const server = createServer(async (req, res) => {
       }
     } catch (err) {
       json(res, 500, { error: err instanceof Error ? err.message : String(err) });
+    }
+    return;
+  }
+
+  // TVPlay（海尔电视 App）美剧页等用的局域网中转：电视够不着的外网视频源走电脑代取。
+  // m3u8 返回重写过分段地址的播放列表（分段继续回本端点）；其余直接管道转发并透传 Range。
+  // 路径后缀 .m3u8/.ts 是给老设备 MediaPlayer 的格式提示，端点逻辑只看 ?u=。
+  if (req.method === "GET" && pathname.startsWith("/api/proxy")) {
+    const target = new URL(req.url || "", "http://127.0.0.1").searchParams.get("u") ?? "";
+    if (!/^https?:\/\//i.test(target)) {
+      json(res, 400, { error: "bad u" });
+      return;
+    }
+    try {
+      const up = new URL(target);
+      const headers = { "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)", accept: "*/*" };
+      if (/bili|upos|hdslb/i.test(up.hostname)) headers.referer = "https://www.bilibili.com";
+      if (req.headers.range) headers.range = String(req.headers.range);
+      const r = await fetch(target, { headers, redirect: "follow" });
+      const ct = r.headers.get("content-type") ?? "";
+      const isM3u8 = /\.m3u8(\?|$)/i.test(up.pathname) || /mpegurl|x-mpegurl/i.test(ct);
+      if (isM3u8 && r.ok) {
+        const base = r.url || target;
+        const body = await r.text();
+        const rewritten = body.split(/\r?\n/).map((line) => {
+          const t = line.trim();
+          if (!t || t.startsWith("#")) return line;
+          const abs = t.startsWith("http") ? t : new URL(t, base).href;
+          const ext = /\.m3u8(\?|$)/i.test(abs) ? ".m3u8" : ".ts";
+          return "/api/proxy" + ext + "?u=" + encodeURIComponent(abs);
+        }).join("\n");
+        res.writeHead(200, { "Content-Type": "application/vnd.apple.mpegurl", "Access-Control-Allow-Origin": "*" });
+        res.end(rewritten);
+        return;
+      }
+      const rh = { "Content-Type": ct || "application/octet-stream", "Access-Control-Allow-Origin": "*" };
+      for (const k of ["content-length", "content-range", "accept-ranges"]) {
+        const v = r.headers.get(k);
+        if (v) rh[k] = v;
+      }
+      res.writeHead(r.status, rh);
+      Readable.fromWeb(/** @type {import("node:stream/web").ReadableStream} */ (r.body)).pipe(res);
+    } catch (err) {
+      json(res, 502, { error: err instanceof Error ? err.message : String(err) });
     }
     return;
   }
