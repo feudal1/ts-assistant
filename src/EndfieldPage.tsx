@@ -839,6 +839,7 @@ function EndfieldScene({
   selectedIds,
   nearItemId,
   objectSelPart,
+  focusItemId,
   pickupEnabled,
   padConnected,
   promptEl,
@@ -888,6 +889,8 @@ function EndfieldScene({
   nearItemId: string | null;
   /** 对象菜单里正在浏览的装配体子件（id+序号），高亮显示 */
   objectSelPart?: { id: string | null; i: number } | null;
+  /** 就近浮标当前指向的物品：场景里琥珀高亮 */
+  focusItemId?: string | null;
   pickupEnabled: boolean;
   padConnected: boolean;
   promptEl: RefObject<HTMLDivElement | null>;
@@ -956,7 +959,7 @@ function EndfieldScene({
         <PlacedItemMesh
           key={item.id}
           item={item}
-          selected={item.id === selectedItemId || Boolean(selectedIds?.has(item.id))}
+          selected={item.id === selectedItemId || item.id === focusItemId || Boolean(selectedIds?.has(item.id))}
           near={item.id === nearItemId}
           selPart={objectSelPart?.id === item.id ? objectSelPart.i : undefined}
           onDown={onItemDown}
@@ -1086,6 +1089,74 @@ function ObjectWindow({
         </div>
         <div className="endfield-inventory-hint">摇杆上下选择 · A/回车确认 · B/Esc 返回</div>
       </div>
+    </div>
+  );
+}
+
+/** 就近物品的在场选择：名字浮标直接钉到各物品头顶（世界锚点逐帧投影），
+ * 摇杆/鼠标换目标、A/点击选中——选择发生在环境里，不弹窗。 */
+function NearbyItemChips({
+  items,
+  index,
+  hint,
+  project,
+  onPick,
+  onHover,
+}: {
+  items: PlacedItem[];
+  index: number;
+  hint: string;
+  project: { current: ((x: number, y: number, z: number) => { x: number; y: number; behind: boolean }) | null };
+  onPick: (i: number) => void;
+  onHover: (i: number) => void;
+}) {
+  const root = useRef<HTMLDivElement>(null);
+  const itemsRef = useRef(items);
+  itemsRef.current = items;
+  useEffect(() => {
+    let raf = 0;
+    const tick = () => {
+      const el = root.current;
+      const proj = project.current;
+      if (el && proj) {
+        const chips = el.querySelectorAll<HTMLElement>("[data-chip]");
+        for (const chip of chips) {
+          const it = itemsRef.current[Number(chip.dataset.chip)];
+          if (!it) {
+            chip.style.display = "none";
+            continue;
+          }
+          const box = itemLocalBox(it);
+          const p = proj(it.position[0], (it.posY ?? 0) + Math.min(box.max.y, 26) + 2, it.position[1]);
+          if (p.behind || p.x < -80 || p.x > el.clientWidth + 80 || p.y < -60 || p.y > el.clientHeight + 60) {
+            chip.style.display = "none";
+          } else {
+            chip.style.display = "";
+            chip.style.transform = `translate(${p.x}px, ${p.y}px) translate(-50%, -100%)`;
+          }
+        }
+      }
+      raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [project]);
+  return (
+    <div className="endfield-worldchips" ref={root}>
+      <div className="endfield-worldchips-hint">{hint}</div>
+      {items.map((it, i) => (
+        <button
+          key={it.id}
+          type="button"
+          data-chip={i}
+          className={i === index ? "endfield-worldchip endfield-worldchip--active" : "endfield-worldchip"}
+          onMouseEnter={() => onHover(i)}
+          onClick={() => onPick(i)}
+        >
+          <span className="endfield-worldchip-key">{i === index ? "A" : ""}</span>
+          {it.name}
+        </button>
+      ))}
     </div>
   );
 }
@@ -2994,6 +3065,7 @@ export default function EndfieldPage() {
                 ? { id: objectTargetId, i: objectStage === "part" ? objectPart : objectIndex }
                 : null
             }
+            focusItemId={itemMode === "object" && objectStage === "items" ? (objectItemIds[objectIndex] ?? null) : null}
             pickupEnabled={itemMode === "normal" && !draggingId && !heldItem}
             padConnected={padConnected}
             promptEl={promptElRef}
@@ -3051,22 +3123,31 @@ export default function EndfieldPage() {
           </span>
         </div>
         {itemMode === "object" ? (
-          <ObjectWindow
-            title={
-              objectStage === "items" ? "就近物品" : objectStage === "parts" || objectStage === "part" ? "零件" : "物体"
-            }
-            subtitle={
-              objectStage === "items"
-                ? `${objectItemIds.length} 件在拾取范围内`
-                : objectStage === "part"
+          objectStage === "items" ? (
+            <NearbyItemChips
+              items={objectItemIds
+                .map((id) => placedItems.find((it) => it.id === id))
+                .filter((it): it is PlacedItem => Boolean(it))}
+              index={objectIndex}
+              hint={padConnected ? "就近物品：摇杆选择 · A 确认 · B 返回" : "就近物品：点击选择 · Esc 返回"}
+              project={projectRef}
+              onHover={setObjectIndex}
+              onPick={(i) => objectMenuRows()[i]?.run()}
+            />
+          ) : (
+            <ObjectWindow
+              title={objectStage === "parts" || objectStage === "part" ? "零件" : "物体"}
+              subtitle={
+                objectStage === "part"
                   ? placedItems.find((it) => it.id === objectTargetId)?.subParts?.[objectPart]?.name
                   : placedItems.find((it) => it.id === objectTargetId)?.name
-            }
-            rows={objectMenuRows()}
-            index={objectIndex}
-            onHover={setObjectIndex}
-            onBack={objectBack}
-          />
+              }
+              rows={objectMenuRows()}
+              index={objectIndex}
+              onHover={setObjectIndex}
+              onBack={objectBack}
+            />
+          )
         ) : null}
         {itemMode === "cmd" ? (
           <div className="endfield-cmdbar" role="menu" aria-label="命令栏">
