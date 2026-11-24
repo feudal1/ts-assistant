@@ -835,7 +835,7 @@ function PickupPromptWatcher({
     labelKey: "",
     labelItems: [] as PlacedItem[],
     labelChips: [] as HTMLElement[],
-    labelCanvas: null as HTMLCanvasElement | null,
+    labelCanvas: null as SVGSVGElement | null,
     lastBeat: 0,
   });
   useFrame(({ clock }) => {
@@ -882,8 +882,8 @@ function PickupPromptWatcher({
         s.labelKey = key;
         s.labelItems = want;
         if (!s.labelCanvas) {
-          s.labelCanvas = document.createElement("canvas");
-          s.labelCanvas.className = "endfield-nearleads";
+          s.labelCanvas = document.createElementNS(SVG_NS, "svg");
+          s.labelCanvas.className.baseVal = "endfield-nearleads";
         }
         layer.replaceChildren(
           s.labelCanvas,
@@ -925,7 +925,7 @@ function PickupPromptWatcher({
         v.chip.style.opacity = "1";
       });
       if (s.labelCanvas) {
-        drawChipLeads(
+        drawSvgLeads(
           s.labelCanvas,
           vis.map((v, k) => ({ ax: v.ax, ay: v.ay, lx: spots[k].x, ly: spots[k].y })),
         );
@@ -1309,35 +1309,52 @@ function spreadChipPositions(
   });
 }
 
-/** 引线层：从浮标底边中点画细线到物品锚点（锚点处点小圆点），active 的用金色 */
-function drawChipLeads(
-  canvas: HTMLCanvasElement,
+const SVG_NS = "http://www.w3.org/2000/svg";
+/** 引线层（SVG）：从浮标底边中点画细线到物品锚点（锚点处点小圆点），active 的用金色。
+ * 不用 2D canvas——WebView2 里全屏 canvas 的合成层会栅格成不透明白块盖住整个舞台（白屏根因）。 */
+function drawSvgLeads(
+  svg: SVGSVGElement,
   pairs: { ax: number; ay: number; lx: number; ly: number; active?: boolean }[],
 ) {
-  const dpr = window.devicePixelRatio || 1;
-  const w = canvas.clientWidth;
-  const h = canvas.clientHeight;
-  if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
-    canvas.width = Math.round(w * dpr);
-    canvas.height = Math.round(h * dpr);
+  const vb = `0 0 ${svg.clientWidth} ${svg.clientHeight}`;
+  if (svg.getAttribute("viewBox") !== vb) svg.setAttribute("viewBox", vb);
+  let gL = svg.children[0] as SVGGElement | undefined;
+  let gC = svg.children[1] as SVGGElement | undefined;
+  if (!gL || gL.tagName !== "g" || !gC) {
+    gL = document.createElementNS(SVG_NS, "g");
+    gC = document.createElementNS(SVG_NS, "g");
+    svg.replaceChildren(gL, gC);
   }
-  const ctx = canvas.getContext("2d");
-  if (!ctx) return;
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  ctx.clearRect(0, 0, w, h);
+  let used = 0;
   for (const p of pairs) {
+    if (![p.ax, p.ay, p.lx, p.ly].every(Number.isFinite)) continue;
     if (Math.hypot(p.lx - p.ax, p.ly - p.ay) < 8) continue;
-    ctx.strokeStyle = p.active ? "#ffd24a" : "rgba(220,232,244,0.5)";
-    ctx.lineWidth = p.active ? 1.6 : 1;
-    ctx.beginPath();
-    ctx.moveTo(p.lx, p.ly);
-    ctx.lineTo(p.ax, p.ay - 4);
-    ctx.stroke();
-    ctx.fillStyle = p.active ? "#ffd24a" : "rgba(220,232,244,0.65)";
-    ctx.beginPath();
-    ctx.arc(p.ax, p.ay - 4, 2, 0, Math.PI * 2);
-    ctx.fill();
+    let line = gL.children[used] as SVGLineElement | undefined;
+    let dot = gC.children[used] as SVGCircleElement | undefined;
+    if (!line) {
+      line = document.createElementNS(SVG_NS, "line");
+      gL.appendChild(line);
+    }
+    if (!dot) {
+      dot = document.createElementNS(SVG_NS, "circle");
+      dot.setAttribute("r", "2");
+      gC.appendChild(dot);
+    }
+    line.setAttribute("x1", String(p.lx));
+    line.setAttribute("y1", String(p.ly));
+    line.setAttribute("x2", String(p.ax));
+    line.setAttribute("y2", String(p.ay - 4));
+    line.setAttribute("stroke", p.active ? "#ffd24a" : "rgba(220,232,244,0.5)");
+    line.setAttribute("stroke-width", p.active ? "1.6" : "1");
+    line.style.display = "";
+    dot.setAttribute("cx", String(p.ax));
+    dot.setAttribute("cy", String(p.ay - 4));
+    dot.setAttribute("fill", p.active ? "#ffd24a" : "rgba(220,232,244,0.65)");
+    dot.style.display = "";
+    used++;
   }
+  for (let i = used; i < gL.children.length; i++) (gL.children[i] as SVGElement).style.display = "none";
+  for (let i = used; i < gC.children.length; i++) (gC.children[i] as SVGElement).style.display = "none";
 }
 
 /** 就近物品的在场选择：名字浮标直接钉到各物品头顶（世界锚点逐帧投影），
@@ -1358,7 +1375,7 @@ function NearbyItemChips({
   onHover: (i: number) => void;
 }) {
   const root = useRef<HTMLDivElement>(null);
-  const leadRef = useRef<HTMLCanvasElement | null>(null);
+  const leadRef = useRef<SVGSVGElement | null>(null);
   const itemsRef = useRef(items);
   itemsRef.current = items;
   const indexRef = useRef(index);
@@ -1392,7 +1409,7 @@ function NearbyItemChips({
           v.chip.style.transform = `translate(${spots[k].x}px, ${spots[k].y}px) translate(-50%, -100%)`;
         });
         if (leadRef.current) {
-          drawChipLeads(
+          drawSvgLeads(
             leadRef.current,
             vis.map((v, k) => ({ ax: v.ax, ay: v.ay, lx: spots[k].x, ly: spots[k].y, active: v.i === indexRef.current })),
           );
@@ -1405,7 +1422,7 @@ function NearbyItemChips({
   }, [project]);
   return (
     <div className="endfield-worldchips" ref={root}>
-      <canvas className="endfield-nearleads" ref={leadRef} />
+      <svg className="endfield-nearleads" ref={leadRef} />
       <div className="endfield-worldchips-hint">{hint}</div>
       {items.map((it, i) => (
         <button
