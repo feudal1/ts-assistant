@@ -182,6 +182,29 @@ function pmxRigidBodyCount(mesh: THREE.Object3D): number {
   return mmd?.rigidBodies?.length ?? 0;
 }
 
+type MotionSlot = "idle" | "walk" | "run";
+const MOTION_KIND: [MotionSlot, RegExp][] = [
+  ["idle", /待机|等待|idle/i],
+  ["walk", /走路|walk|猫步/i],
+  ["run", /跑步|run/i],
+];
+function motionSlotForFile(file: string): MotionSlot | null {
+  for (const [slot, re] of MOTION_KIND) if (re.test(file)) return slot;
+  return null;
+}
+/** 槽位候选动作（按优先级）：角色专属（<名>·<类>）→ 通用（无·前缀）→ 标准身体通用件 */
+function slotMotionCandidates<T extends { file: string }>(character: string, slot: MotionSlot, motions: T[]): T[] {
+  const kind = MOTION_KIND.find(([s]) => s === slot)![1];
+  const match = (m: T) => kind.test(m.file);
+  const own = motions.filter((m) => m.file.startsWith(`${character}·`) && match(m));
+  const generic = motions.filter((m) => !m.file.includes("·") && match(m));
+  const standard = motions.filter((m) => m.file.startsWith("标准身体·") && match(m));
+  return [...own, ...generic, ...standard];
+}
+function hasIkTracks(clip: THREE.AnimationClip): boolean {
+  return clip.tracks.some((track) => /ik/i.test(track.name.normalize("NFKC")));
+}
+
 function attachLocomotion(mesh: THREE.SkinnedMesh, clips = createLocomotionClips(mesh), ik: LocomotionRuntime["ik"] = {}) {
   const helper = getSharedHelper();
   if (helper.objects.has(mesh)) helper.remove(mesh);
@@ -1124,19 +1147,25 @@ export default function EndfieldPage() {
         const url = apiUrl(["motions", file]) + (mtimeMs ? `?v=${mtimeMs}` : "");
         const { clip, rig } = await loadVmdClipFromUrl(url, mesh);
         const clips = createLocomotionClips(mesh);
-        const slot = /跑步|run/i.test(file) ? "run" : "walk";
+        const slot = motionSlotForFile(file) ?? "walk";
         clips[slot] = clip;
-        const ik: LocomotionRuntime["ik"] = { [slot]: clip.tracks.some((track) => /ik/i.test(track.name.normalize("NFKC"))) };
-        // Preload the character's own run; never borrow a different character's animation.
-        const character = loadedModelPathRef.current.split("/").pop()?.replace(/\.[^.]+$/, "");
-        const run = motionsRef.current.find((motion) => motion.file.startsWith(`${character}·`) && /跑步|run/i.test(motion.file)) ??
-          motionsRef.current.find((motion) => !motion.file.includes("·") && /跑步|run/i.test(motion.file));
-        if (slot !== "run" && run) {
-          try {
-            const loaded = await loadVmdClipFromUrl(apiUrl(["motions", run.file]) + `?v=${run.mtimeMs ?? 0}`, mesh);
-            clips.run = loaded.clip;
-            ik.run = loaded.clip.tracks.some((track) => /ik/i.test(track.name.normalize("NFKC")));
-          } catch { /* Built-in FK running remains available if an optional VMD cannot bind. */ }
+        const ik: LocomotionRuntime["ik"] = { [slot]: hasIkTracks(clip) };
+        // 其余槽位自动补齐：专属 → 通用 → 标准身体，绑不上的槽留程序化动作兜底。
+        const character = loadedModelPathRef.current.split("/").pop()?.replace(/\.[^.]+$/, "") ?? "";
+        for (const other of ["idle", "walk", "run"] as const) {
+          if (other === slot) continue;
+          // 逐个候选尝试，绑不上就退下一个（通用件骨架常不兼容）
+          for (const candidate of slotMotionCandidates(character, other, motionsRef.current)) {
+            try {
+              const loaded = await loadVmdClipFromUrl(
+                apiUrl(["motions", candidate.file]) + `?v=${candidate.mtimeMs ?? 0}`,
+                mesh,
+              );
+              clips[other] = loaded.clip;
+              ik[other] = hasIkTracks(loaded.clip);
+              break;
+            } catch { /* Built-in FK motion remains available if every VMD fails to bind. */ }
+          }
         }
         if (!mountedRef.current || requestId !== motionRequestRef.current || modelRef.current !== mesh) return;
         attachLocomotion(mesh, clips, ik);
