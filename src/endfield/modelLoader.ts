@@ -352,13 +352,13 @@ function applyWulingBaseUv(geometry: THREE.BufferGeometry, materialName: string)
 }
 
 /** Blender 导出的场景 GLB（米制）。缩放到 MMD 单位后落到人流最密的地面，不可点选。 */
-export async function loadSceneFromGlbUrl(url: string): Promise<THREE.Group> {
+export async function loadSceneFromGlbUrl(url: string, scale = 12.5): Promise<THREE.Group> {
   const gltf = await loadGlbStraightAlpha(url);
   const root = gltf.scene;
   root.name = "scene";
   root.userData.kind = "glb-stage";
-  // Blender 米 → 场景单位（1.6m 角色 ≈ 20）
-  root.scale.setScalar(12.5);
+  // Blender 米 → 场景单位（1.6m 角色 ≈ 20）；scene.json 可按场景覆盖
+  root.scale.setScalar(scale);
   root.traverse((node) => {
     const mesh = node as THREE.Mesh;
     if (!mesh.isMesh) return;

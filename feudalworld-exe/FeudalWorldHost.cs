@@ -726,13 +726,29 @@ internal static class FeudalWorldHost
                 var kind = files.Exists(f => f.EndsWith(".glb", StringComparison.OrdinalIgnoreCase) ||
                                              f.EndsWith(".gltf", StringComparison.OrdinalIgnoreCase)) ? "glb"
                     : files.Exists(f => f.EndsWith(".pmx", StringComparison.OrdinalIgnoreCase)) ? "pmx" : "obj";
-                rows.Add(new Dictionary<string, object>
+                var row = new Dictionary<string, object>
                 {
                     ["name"] = Path.GetFileName(sub),
                     ["files"] = files,
                     ["kind"] = kind,
                     ["hasVegetation"] = Directory.Exists(Path.Combine(sub, "vegetation")),
-                });
+                };
+                // 可选 scene.json：{"scale": 20} 覆盖 GLB 场景缩放（默认 12.5）
+                try
+                {
+                    var confPath = Path.Combine(sub, "scene.json");
+                    if (File.Exists(confPath))
+                    {
+                        var conf = Json.Deserialize<Dictionary<string, object>>(File.ReadAllText(confPath, Encoding.UTF8));
+                        if (conf != null && conf.TryGetValue("scale", out var sv))
+                        {
+                            var sc = Convert.ToDouble(sv);
+                            if (sc > 0) row["scale"] = sc;
+                        }
+                    }
+                }
+                catch { }
+                rows.Add(row);
             }
         }
         return JsonResp(200, new { scenes = rows });

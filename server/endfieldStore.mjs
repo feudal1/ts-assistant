@@ -215,7 +215,13 @@ async function listScenes(root) {
       : files.some((f) => /\.(pmx|pmd)$/i.test(f))
         ? "pmx"
         : "obj";
-    scenes.push({ name: entry.name, files, kind, hasVegetation });
+    // 可选 scene.json：{"scale": 20} 覆盖 GLB 场景的米→场景单位缩放（默认 12.5）
+    let scale;
+    try {
+      const conf = JSON.parse(await fs.readFile(path.join(sceneDir, "scene.json"), "utf8"));
+      if (Number.isFinite(conf?.scale) && conf.scale > 0) scale = conf.scale;
+    } catch { /* 没有配置文件就用默认 */ }
+    scenes.push({ name: entry.name, files, kind, hasVegetation, ...(scale != null ? { scale } : {}) });
   }
   scenes.sort((a, b) => a.name.localeCompare(b.name, "zh-Hans-CN"));
   return scenes;

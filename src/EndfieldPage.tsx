@@ -70,6 +70,8 @@ type SceneEntry = {
   files: string[];
   kind?: "obj" | "pmx" | "glb" | "builtin";
   hasVegetation?: boolean;
+  /** scene.json 可选：GLB 场景整体缩放（默认 12.5 = 米→场景单位） */
+  scale?: number;
 };
 
 const IDLE_STATUS: LoadStatus = {
@@ -1373,7 +1375,7 @@ export default function EndfieldPage() {
       const pmxUrl = urls.find((u) => /\.(pmx|pmd)(?:$|\?)/i.test(u));
       const objUrls = urls.filter((u) => /\.obj(?:$|\?)/i.test(u));
       const group = entry.kind === "builtin" ? createVillageWorld().group : glbUrl
-        ? await loadSceneFromGlbUrl(glbUrl)
+        ? await loadSceneFromGlbUrl(glbUrl, entry.scale ?? 12.5)
         : pmxUrl
           ? await loadSceneFromPmxUrl(pmxUrl)
           : await loadSceneFromFiles(objUrls);
