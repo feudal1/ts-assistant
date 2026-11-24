@@ -2310,6 +2310,10 @@ export default function EndfieldPage() {
       if (e.code === "PageDown") pgDnEdgeRef.current = true;
       if (e.code === "Comma") commaEdgeRef.current = true;
       if (e.code === "Period") periodEdgeRef.current = true;
+      if (e.code === "Delete") {
+        const m = invStateRef.current.mode;
+        if (m === "normal" || m === "cmd") cmdRowsRef.current().find((r) => r.id === "del")?.run();
+      }
     };
     window.addEventListener("keydown", onKeyDown);
 
@@ -3114,7 +3118,32 @@ export default function EndfieldPage() {
           </div>
         ) : null}
         {selectedIds.length && itemMode !== "marquee" ? (
-          <div className="endfield-selcount">已选 {selectedIds.length} 件{padConnected ? " · LT 命令" : " · Q 命令"}</div>
+          <div className="endfield-selcount">
+            已选 {selectedIds.length} 件{padConnected ? " · LT 命令" : " · Q 命令"}
+            <span className="endfield-sel-actions">
+              <button
+                type="button"
+                className="endfield-sel-btn"
+                onClick={() => cmdRowsRef.current().find((r) => r.id === "pickup")?.run()}
+              >
+                拿起
+              </button>
+              <button
+                type="button"
+                className="endfield-sel-btn endfield-sel-btn--danger"
+                onClick={() => cmdRowsRef.current().find((r) => r.id === "del")?.run()}
+              >
+                删除
+              </button>
+              <button
+                type="button"
+                className="endfield-sel-btn"
+                onClick={() => cmdRowsRef.current().find((r) => r.id === "clear")?.run()}
+              >
+                取消
+              </button>
+            </span>
+          </div>
         ) : null}
         {itemMode === "wheel" ? (
           <div className="endfield-wheel">

@@ -720,7 +720,7 @@
   height: 22px;
   padding: 0 6px;
   border-radius: 5px;
-  background: #9c27b0; /* LT во */
+  background: #9c27b0; /* LT О©╫О©╫ */
   color: #ffffff;
   font-weight: 700;
   font-size: 12px;
@@ -820,4 +820,35 @@
   font-weight: 700;
   z-index: 5;
   pointer-events: none;
+}
+
+.endfield-sel-actions {
+  display: inline-flex;
+  gap: 4px;
+  margin-left: 8px;
+  pointer-events: auto;
+}
+
+.endfield-sel-btn {
+  padding: 2px 8px;
+  border: none;
+  border-radius: 999px;
+  background: #1a1f26;
+  color: #ffd24a;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.endfield-sel-btn:hover {
+  background: #000;
+}
+
+.endfield-sel-btn--danger {
+  color: #ff7a7a;
+}
+
+.endfield-sel-btn--danger:hover {
+  background: #7a1a1a;
+  color: #fff;
 }
