@@ -5,7 +5,7 @@ import { useCallback, useEffect, useRef } from "react";
 import * as THREE from "three";
 import { resetToBindPose } from "./modelLoader";
 import { groundHeight, moveInWorld, type WorldCollision } from "../feudalworld/worldPhysics";
-import { itemRampHeight, type WorldRamp } from "./itemRamps";
+import { itemMeshHeight, itemRampHeight, type WorldRamp } from "./itemRamps";
 import { updateRunToggle } from "../feudalworld/playerInput";
 import { updateLocomotion, type LocomotionRuntime } from "./locomotion";
 import { verticalStep } from "../feudalworld/verticalMotion";
@@ -65,6 +65,7 @@ export function CharacterController({
   worldCollision,
   worldSpawn,
   itemRamps,
+  itemMeshes,
 }: {
   object: THREE.Object3D;
   helper: MmdHelperLike | null;
@@ -92,6 +93,8 @@ export function CharacterController({
   worldSpawn?: { x: number; z: number; yaw?: number };
   /** 已放置工程物品（梯子/斜坡）的可行走斜面，随摆放实时更新 */
   itemRamps?: WorldRamp[];
+  /** 已放置物品的场景网格（f3d 零件/装配、武器等）：向下射线打真实表面，能站上去 */
+  itemMeshes?: ReadonlyMap<unknown, THREE.Object3D>;
 }) {
   const camera = useThree((s) => s.camera) as THREE.PerspectiveCamera;
   const controls = useThree((s) => s.controls) as OrbitLike | null;
@@ -304,12 +307,14 @@ export function CharacterController({
     let base = jump.ground;
     if (worldCollision) {
       base = groundHeight(object.position.x, object.position.z, worldCollision, object.position.y);
-    } else if (itemRamps?.length) {
+    } else if (itemRamps?.length || itemMeshes) {
       base = 0;
     }
-    jump.ground = itemRamps?.length
-      ? Math.max(base, itemRampHeight(object.position.x, object.position.z, object.position.y, itemRamps))
-      : base;
+    const itemSupport = Math.max(
+      itemRamps?.length ? itemRampHeight(object.position.x, object.position.z, object.position.y, itemRamps) : 0,
+      itemMeshes ? itemMeshHeight(object.position.x, object.position.z, object.position.y, itemMeshes.values()) : 0,
+    );
+    jump.ground = itemSupport > 0 ? Math.max(base, itemSupport) : base;
     const jumpPressed = keys.has("Space") || Boolean(pad?.buttons[0]?.pressed);
     const vertical = verticalStep(object.position.y, jump.velocity, jump.ground, dt, movementAllowed && !driving && jumpPressed && !jump.pressed);
     object.position.y = vertical.y;

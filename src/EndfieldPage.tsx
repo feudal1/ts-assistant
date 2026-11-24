@@ -314,15 +314,22 @@ function PlacedItemMesh({
   selected,
   near,
   onDown,
+  groundMeshes,
 }: {
   item: PlacedItem;
   selected: boolean;
   near: boolean;
   onDown: (id: string) => void;
+  /** id→网格注册表：角色控制器向下打射线算支撑面（踩上去用） */
+  groundMeshes?: Map<string, THREE.Object3D>;
 }) {
   const vertexColors = !item.map && item.geometry.hasAttribute("color");
   return (
     <mesh
+      ref={(m) => {
+        if (m) groundMeshes?.set(item.id, m);
+        else groundMeshes?.delete(item.id);
+      }}
       geometry={item.geometry}
       position={[item.position[0], item.posY ?? 0, item.position[1]]}
       rotation-y={item.rotY}
@@ -612,6 +619,7 @@ function EndfieldScene({
   heldRot,
   onNudgeHeld,
   itemRamps,
+  itemMeshes,
   itemMode,
   overlayOpen,
   firstPerson,
@@ -661,6 +669,8 @@ function EndfieldScene({
   onNudgeHeld?: (dx: number, dz: number) => void;
   /** 已放置工程物品的可行走坡面（世界坐标） */
   itemRamps: WorldRamp[];
+  /** 已放置物品的网格注册表：角色向下射线打真实表面，能踩上去 */
+  itemMeshes?: Map<string, THREE.Object3D>;
   itemMode: SpaceMode;
   /** 覆盖层（考研/Feudal3D 编辑）开着：冻结角色移动，输入归 iframe */
   overlayOpen: boolean;
@@ -711,6 +721,7 @@ function EndfieldScene({
           selected={item.id === selectedItemId}
           near={item.id === nearItemId}
           onDown={onItemDown}
+          groundMeshes={itemMeshes}
         />
       ))}
       {model && heldItem ? <HeldItemMesh item={heldItem} character={model} firstPerson={firstPerson} rot={heldRot} /> : null}
@@ -752,6 +763,7 @@ function EndfieldScene({
           worldCollision={stage?.userData.feudalworldCollision}
           worldSpawn={stage?.userData.feudalworldSpawn}
           itemRamps={itemRamps}
+          itemMeshes={itemMeshes}
         />
       ) : null}
       <PickupPromptWatcher
@@ -968,6 +980,8 @@ export default function EndfieldPage() {
   const [thumbRev, setThumbRev] = useState(0);
   const [thumbHint, setThumbHint] = useState("");
   const [placedItems, setPlacedItems] = useState<PlacedItem[]>([]);
+  /** id→场景网格注册表：角色控制器向下打射线，摆放物表面可当落脚点 */
+  const placedMeshMap = useRef(new Map<string, THREE.Object3D>());
   const [critters, setCritters] = useState<PlacedItem[]>(() => Array.from({ length: 5 }, (_, i) => ({
     id: `farm-critter-${i}`, name: i < 3 ? "小鸡" : "小鸭", pickup: i < 3 ? "chicken" as const : "duck" as const,
     geometry: new THREE.SphereGeometry(i % 2 ? 0.52 : 0.46, 16, 12),
@@ -2311,6 +2325,7 @@ export default function EndfieldPage() {
             heldRot={heldRot}
             onNudgeHeld={nudgeHeldItem}
             itemRamps={itemRamps}
+            itemMeshes={placedMeshMap.current}
             itemMode={itemMode}
             overlayOpen={kaoyanOpen || Boolean(f3dEdit)}
             firstPerson={firstPerson}
