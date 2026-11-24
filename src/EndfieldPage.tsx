@@ -545,87 +545,6 @@ function PlacedItemMesh({
   );
 }
 
-/** 手持物品渲染：第三人称悬浮在角色身前，跟随移动与转身（模型身高约 20，胸口高度 ~9.5）。
- * 长条物品（剑/方管等）把长轴对准前进方向平举，并按长度把悬浮点前移，避免穿模。
- * 第一人称时改为挂在相机右下前方（持械视角，稍缩小），能直接看到手上的东西。 */
-function HeldItemMesh({
-  item,
-  character,
-  firstPerson,
-  rot = 0,
-}: {
-  item: HeldItem;
-  character: THREE.Object3D;
-  firstPerson: boolean;
-  rot?: number;
-}) {
-  const camera = useThree((s) => s.camera) as THREE.PerspectiveCamera;
-  const ref = useRef<THREE.Group>(null);
-  const hold = useMemo(() => {
-    const g = item.geometry;
-    if (!g.boundingBox) g.computeBoundingBox();
-    const size = g.boundingBox
-      ? g.boundingBox.getSize(new THREE.Vector3())
-      : new THREE.Vector3(4, 2, 4);
-    const long = Math.max(size.x, size.z);
-    return {
-      // 长轴在本地 X 时转 90° 对齐前进方向（本地 Z）；几何 XZ 已居中，绕原点转即可
-      yawOffset: size.x >= size.z ? Math.PI / 2 : 0,
-      forward: Math.max(4.2, long / 2 + 1.2),
-    };
-  }, [item.geometry]);
-  const fpScratch = useRef({
-    offset: new THREE.Vector3(2.6, -6.5, 10),
-    q: new THREE.Quaternion(),
-    up: new THREE.Vector3(0, 1, 0),
-  });
-  useFrame(() => {
-    const m = ref.current;
-    if (!m) return;
-    if (firstPerson) {
-      const s = fpScratch.current;
-      m.position.copy(camera.position).add(s.offset.clone().applyQuaternion(camera.quaternion));
-      m.quaternion.copy(camera.quaternion).multiply(s.q.setFromAxisAngle(s.up, hold.yawOffset));
-      m.scale.setScalar(0.7);
-      return;
-    }
-    m.scale.setScalar(1);
-    const yaw = character.rotation.y;
-    m.position.set(
-      character.position.x + Math.sin(yaw) * hold.forward,
-      9.5,
-      character.position.z + Math.cos(yaw) * hold.forward,
-    );
-    m.rotation.y = yaw + hold.yawOffset + rot;
-  });
-  const vertexColors = !item.map && item.geometry.hasAttribute("color");
-  const matProps = {
-    map: item.map ?? null,
-    vertexColors,
-    color: item.map || vertexColors ? "#ffffff" : "#a7e6b6",
-    metalness: item.map ? 0.05 : 0.4,
-    roughness: item.map ? 0.62 : 0.5,
-    emissive: item.map ? "#000000" : "#1e6b45",
-  };
-  return (
-    <group ref={ref}>
-      {item.members?.length ? (
-        item.members.map((m, i) => (
-          <group key={i} position={[m.rel[0], m.rel[1], m.rel[2]]} rotation-y={m.rotY}>
-            <mesh geometry={m.geometry} position={m.geomOffset ?? [0, 0, 0]}>
-              <meshStandardMaterial {...matProps} map={m.map ?? null} vertexColors={!m.map && m.geometry.hasAttribute("color")} color={m.map || m.geometry.hasAttribute("color") ? "#ffffff" : "#a7e6b6"} />
-            </mesh>
-          </group>
-        ))
-      ) : (
-        <mesh geometry={item.geometry} position={item.geomOffset ?? [0, 0, 0]}>
-          <meshStandardMaterial {...matProps} />
-        </mesh>
-      )}
-    </group>
-  );
-}
-
 /** 手持物品的落点预览：半透明幽灵摆在实际落点+目标高度上，悬空摆放时能对准位置。 */
 function DropGhostMesh({
   item,
@@ -969,7 +888,6 @@ function EndfieldScene({
           groundMeshes={itemMeshes}
         />
       ))}
-      {model && heldItem ? <HeldItemMesh item={heldItem} character={model} firstPerson={firstPerson} rot={heldRot} /> : null}
       {model && heldItem ? <DropGhostMesh item={heldItem} character={model} posY={heldPosY} offset={heldOffset} rot={heldRot} /> : null}
       <DragGround active={Boolean(draggingId)} onMove={onGroundMove} onUp={onDragUp} />
       <ControlsGate disabled={Boolean(draggingId)} />
