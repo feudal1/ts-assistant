@@ -379,6 +379,12 @@ export const ROOT_NAV_ITEMS: readonly RootNavItem[] = [
             url: "http://100.98.16.77:8934/",
             title: "舰C魔改立绘筛选（与本机筛选页同步）",
           },
+          {
+            id: "kcwiki",
+            label: "舰娘百科",
+            url: "https://zh.kcwiki.cn/wiki/首页",
+            title: "舰娘百科（舰队Collection 中文 wiki，zh.kcwiki.cn）",
+          },
         ],
       },
       { label: "学习", tabs: ["dailyQuiz", "musicRoom", "aiMonitor", "mathVideos"] },
