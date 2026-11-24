@@ -73,3 +73,13 @@ interface ImportMetaEnv {
 interface ImportMeta {
   readonly env: ImportMetaEnv;
 }
+
+declare module "ammojs3/dist/ammo.wasm.js" {
+  const AmmoFactory: (args?: { locateFile?: (file: string) => string }) => Promise<unknown>;
+  export default AmmoFactory;
+}
+
+declare module "ammojs3/dist/ammo.wasm.wasm?url" {
+  const url: string;
+  export default url;
+}

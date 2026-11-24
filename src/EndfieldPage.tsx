@@ -155,15 +155,49 @@ function getSharedHelper(): MMDAnimationHelper {
   return sharedHelper;
 }
 
+let ammoLoading: Promise<void> | null = null;
+
+/** MMD 刚体物理需要全局 Ammo（ammo.js wasm 构建，约 1.7MB）。只在遇到带刚体的 PMX 时按需加载一次。 */
+function ensureMmdAmmo(): Promise<void> {
+  ammoLoading ??= (async () => {
+    const [{ default: AmmoFactory }, { default: wasmUrl }] = await Promise.all([
+      import("ammojs3/dist/ammo.wasm.js"),
+      import("ammojs3/dist/ammo.wasm.wasm?url"),
+    ]);
+    // 工厂内部有一句 this.Ammo = module——裸调用 this 是 undefined 会静默卡死，必须绑到 globalThis
+    const api = await (AmmoFactory as (this: unknown, args?: { locateFile?: (file: string) => string }) => Promise<unknown>).call(globalThis, {
+      locateFile: () => wasmUrl,
+    });
+    (window as { Ammo?: unknown }).Ammo = api ?? (globalThis as { Ammo?: unknown }).Ammo;
+  })();
+  return ammoLoading;
+}
+
+/** PMX 网格自带的 MMD 刚体数（头发/裙摆/挂饰物理）；无刚体的模型（武器等）走动画 only。 */
+function pmxRigidBodyCount(mesh: THREE.Object3D): number {
+  const geometry = (mesh as THREE.SkinnedMesh).geometry as THREE.BufferGeometry | undefined;
+  const mmd = geometry?.userData?.MMD as { rigidBodies?: unknown[] } | undefined;
+  return mmd?.rigidBodies?.length ?? 0;
+}
+
 function attachLocomotion(mesh: THREE.SkinnedMesh, clips = createLocomotionClips(mesh), ik: LocomotionRuntime["ik"] = {}) {
   const helper = getSharedHelper();
   if (helper.objects.has(mesh)) helper.remove(mesh);
   resetToBindPose(mesh);
   helper.enable("grant", true);
   helper.enable("ik", false);
-  helper.add(mesh, { animation: clips.walk, physics: false });
+  const wantsPhysics = pmxRigidBodyCount(mesh) > 0;
+  const ammoReady = Boolean((window as { Ammo?: unknown }).Ammo);
+  helper.add(mesh, { animation: clips.walk, physics: wantsPhysics && ammoReady, warmup: 45 });
   const mixer = helper.objects.get(mesh)?.mixer;
   if (mixer) installLocomotion(mesh, mixer, clips, ik);
+  if (wantsPhysics && !ammoReady) {
+    void ensureMmdAmmo()
+      .then(() => {
+        if (helper.objects.has(mesh)) attachLocomotion(mesh, clips, ik);
+      })
+      .catch((error: unknown) => console.warn("MMD 物理初始化失败", error));
+  }
 }
 
 /** WebGL's default clear is black. Set both the renderer clear and scene.background. */
