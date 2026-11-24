@@ -380,7 +380,7 @@ export function CharacterController({
     const moving = characterMoving;
     const locomotion = object.userData.feudalLocomotion as LocomotionRuntime | undefined;
     if (locomotion) {
-      const state = riding || driving ? "idle" : jump.time >= 0 ? "jump" : moving ? (running ? "run" : "walk") : playing ? "walk" : "idle";
+      const state = riding || driving ? "idle" : jump.time >= 0 ? "jump" : moving ? (running ? "run" : "walk") : "idle";
       const baseSpeed = (worldCollision ? 50 : BASE_SPEED) * (state === "run" ? RUN_MULT : 1);
       updateLocomotion(locomotion, state, moving ? actualSpeed / baseSpeed : 0.5);
       if (helper?.objects.has(object)) {

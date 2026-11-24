@@ -1241,16 +1241,35 @@ export default function EndfieldPage() {
       position: item.position,
       rotY: item.rotY,
       ...(item.posY ? { posY: item.posY } : {}),
+      ...(item.pickup ? { pickup: item.pickup } : {}),
       ...(item.partVis && Object.keys(item.partVis).length ? { partVis: item.partVis } : {}),
     })), []);
 
-  /** 开页恢复上次摆放：几何按 source 重取，单件失败跳过不拖垮整批 */
+  /** 恢复时几何加载失败、没能重建的存档行——写回时原样带上，接口抖动不丢档（下次开页重试恢复） */
+  const lostPlacedRowsRef = useRef<unknown[]>([]);
+
+  /** 开页恢复上次摆放：几何按 source 重取；取不到的行留在 lostPlacedRowsRef 随下次写回保留，不丢档 */
   const restorePlaced = useCallback(async (rows: unknown[]) => {
     const list: PlacedItem[] = [];
+    const lost: unknown[] = [];
     for (const raw of rows) {
       const row = raw as Partial<PlacedItem>;
       if (!row?.name || !Array.isArray(row.position) || row.position.length !== 2) continue;
       try {
+        // 小动物用球体几何本地重建，不走接口（接口抖一下小动物就没了）
+        if (row.pickup === "chicken" || row.pickup === "duck") {
+          list.push({
+            id: `placed-restored-${list.length}`,
+            name: String(row.name),
+            source: "prop",
+            pickup: row.pickup,
+            geometry: new THREE.SphereGeometry(row.pickup === "duck" ? 0.52 : 0.46, 16, 12),
+            position: [Number(row.position[0]) || 0, Number(row.position[1]) || 0],
+            rotY: Number(row.rotY) || 0,
+            posY: 0,
+          });
+          continue;
+        }
         const source = row.source ?? "part";
         const key = row.key ?? "";
         const geometry =
@@ -1276,12 +1295,23 @@ export default function EndfieldPage() {
           rotY: Number(row.rotY) || 0,
           posY: Number.isFinite(row.posY) ? Number(row.posY) : 0,
         });
-      } catch { /* 单件几何取不到就跳过 */ }
+      } catch {
+        lost.push(raw); // 恢复失败的行原样留在存档里
+      }
     }
-    if (!mountedRef.current || !list.length) return;
+    lostPlacedRowsRef.current = lost;
+    // 恢复到此才算完成——此前的 placedItems 变化不允许写回（会用残缺状态盖掉存档）
+    placedHydratedRef.current = true;
+    if (!mountedRef.current || !list.length) {
+      if (lost.length) setStatus({ kind: "idle", message: `${lost.length} 件摆放物恢复失败（数据仍在存档里）` });
+      return;
+    }
     // 恢复耗时 ~1s，期间用户可能已放了东西——合并而不是覆盖
     setPlacedItems((cur) => (cur.length ? [...cur, ...list] : list));
-    setStatus({ kind: "idle", message: `已恢复 ${list.length} 件摆放物` });
+    setStatus({
+      kind: "idle",
+      message: `已恢复 ${list.length} 件摆放物${lost.length ? `，${lost.length} 件恢复失败（数据仍在）` : ""}`,
+    });
   }, []);
 
   /** 摆放变化即存（view.json 里的 placed 字段，800ms 去抖；keepalive 保证关页前最后一笔也发出去） */
@@ -1289,7 +1319,8 @@ export default function EndfieldPage() {
   useEffect(() => {
     if (!placedHydratedRef.current) return;
     const timer = setTimeout(() => {
-      publishView({ placed: serializePlaced(placedItems) });
+      // 恢复失败的存档行一并写回——只丢「这次重建不出来」的几何，不丢数据
+      publishView({ placed: [...serializePlaced(placedItems), ...lostPlacedRowsRef.current] });
     }, 800);
     return () => clearTimeout(timer);
   }, [placedItems, publishView, serializePlaced]);
@@ -1393,8 +1424,6 @@ export default function EndfieldPage() {
         await applyScene(preferred);
       }
       void restorePlaced(shared.placed ?? []);
-      // 恢复动作已取到持久化数据，此后的 placedItems 变化都该写回
-      placedHydratedRef.current = true;
     })();
   }, [applyScene, fetchLists, fetchSceneList, fetchView, loadLibraryPmx, restorePlaced]);
 

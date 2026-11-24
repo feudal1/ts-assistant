@@ -492,6 +492,7 @@ function sanitizePlacedItems(raw) {
     if (item.projectPath) row.projectPath = String(item.projectPath).slice(0, 400);
     if (Number.isFinite(item.posY)) row.posY = Math.max(0, Math.min(160, Number(item.posY)));
     if (item.ramp && typeof item.ramp === "object" && !Array.isArray(item.ramp)) row.ramp = item.ramp;
+    if (item.pickup === "chicken" || item.pickup === "duck") row.pickup = item.pickup;
     // 装配体子件显隐/透明状态：{ "序号": {h,t} }
     if (item.partVis && typeof item.partVis === "object" && !Array.isArray(item.partVis)) {
       const vis = {};
