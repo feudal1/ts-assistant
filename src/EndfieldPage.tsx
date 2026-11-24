@@ -1,6 +1,7 @@
 import { OrbitControls } from "@react-three/drei";
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import {
+  Component,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -9,6 +10,7 @@ import {
   useState,
   type ChangeEvent,
   type DragEvent,
+  type ReactNode,
   type RefObject,
 } from "react";
 import { MMDAnimationHelper } from "three-stdlib";
@@ -55,7 +57,65 @@ import "./feudalworld/worldUi.css";
 import { WorldVisuals } from "./feudalworld/WorldLookRenderer";
 import { readWorldLook, saveWorldLook, type WorldLook } from "./feudalworld/worldMaterials";
 
+/** 崩溃探针：error/unhandledrejection/webglcontextlost → localStorage 环形日志。
+ * 白屏复现后读 localStorage["endfield-crashlog"] 即可定位是渲染崩还是上下文丢。 */
+{
+  const w = window as unknown as { __endfieldCrashTrap?: boolean };
+  if (!w.__endfieldCrashTrap) {
+    w.__endfieldCrashTrap = true;
+    const log = (kind: string, msg: string) => {
+      try {
+        const raw = localStorage.getItem("endfield-crashlog");
+        const arr = raw ? (JSON.parse(raw) as { t: string; kind: string; msg: string }[]) : [];
+        arr.push({ t: new Date().toISOString(), kind, msg: msg.slice(0, 800) });
+        while (arr.length > 60) arr.shift();
+        localStorage.setItem("endfield-crashlog", JSON.stringify(arr));
+      } catch { /* 存储挂了就算了 */ }
+    };
+    window.addEventListener("error", (e) => {
+      const er = e.error as { stack?: string } | undefined;
+      log("error", `${e.message} @${e.filename}:${e.lineno} ${er?.stack ?? ""}`);
+    });
+    window.addEventListener("unhandledrejection", (e) => {
+      const r = e.reason as { message?: string; stack?: string } | string;
+      log("rejection", typeof r === "string" ? r : `${r?.message ?? ""} ${r?.stack ?? ""}`);
+    });
+    document.addEventListener("webglcontextlost", (e) => log("webglcontextlost", String((e.target as Element)?.tagName)), true);
+  }
+}
+
 type OrbitLike = { target: THREE.Vector3; update: () => void };
+
+/** 渲染错误边界：以前树里任一处抛错 = 整页白屏（endfield-page 白底）。
+ * 现在兜成错误条（错误原文进 crashlog），场景至少还剩 UI 可用。 */
+class ErrorBoundary extends Component<{ children?: ReactNode }, { err: Error | null }> {
+  override state = { err: null as Error | null };
+  static getDerivedStateFromError(err: Error) {
+    return { err };
+  }
+  override componentDidCatch(err: Error) {
+    try {
+      const raw = localStorage.getItem("endfield-crashlog");
+      const arr = raw ? (JSON.parse(raw) as { t: string; kind: string; msg: string }[]) : [];
+      arr.push({ t: new Date().toISOString(), kind: "render", msg: `${err.message} ${err.stack ?? ""}`.slice(0, 800) });
+      while (arr.length > 60) arr.shift();
+      localStorage.setItem("endfield-crashlog", JSON.stringify(arr));
+    } catch { /* noop */ }
+  }
+  override render() {
+    if (this.state.err) {
+      return (
+        <div style={{ position: "absolute", inset: 0, zIndex: 9999, background: "#1a1f26", color: "#ffb4b4", padding: 24, fontSize: 13, whiteSpace: "pre-wrap", overflow: "auto" }}>
+          <b style={{ color: "#ffd24a" }}>场景渲染崩了（详情已记入 crashlog）</b>
+          {"\n"}{this.state.err.message}
+          {"\n\n"}{(this.state.err.stack ?? "").split("\n").slice(0, 12).join("\n")}
+          {"\n\n"}刷新页面重试
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
 
 type LoadStatus =
   | { kind: "idle"; message: string }
@@ -353,16 +413,18 @@ function itemLocalBox(item: PlacedItem): THREE.Box3 {
   const cached = itemBoxCache.get(item);
   if (cached) return cached;
   const box = new THREE.Box3();
-  if (item.subParts?.length) {
-    for (const [i, part] of item.subParts.entries()) {
-      if (item.partVis?.[i]?.h) continue;
-      if (!part.geometry.boundingBox) part.geometry.computeBoundingBox();
-      if (part.geometry.boundingBox) box.union(part.geometry.boundingBox);
+  try {
+    if (item.subParts?.length) {
+      for (const [i, part] of item.subParts.entries()) {
+        if (item.partVis?.[i]?.h) continue;
+        if (!part.geometry?.boundingBox) part.geometry?.computeBoundingBox();
+        if (part.geometry?.boundingBox) box.union(part.geometry.boundingBox);
+      }
+    } else if (item.geometry) {
+      if (!item.geometry.boundingBox) item.geometry.computeBoundingBox();
+      if (item.geometry.boundingBox) box.copy(item.geometry.boundingBox);
     }
-  } else {
-    if (!item.geometry.boundingBox) item.geometry.computeBoundingBox();
-    if (item.geometry.boundingBox) box.copy(item.geometry.boundingBox);
-  }
+  } catch { /* 畸形几何别炸掉整棵树 */ }
   const off = item.geomOffset;
   if (off) box.translate(new THREE.Vector3(off[0], off[1], off[2]));
   if (box.isEmpty()) box.setFromCenterAndSize(new THREE.Vector3(), new THREE.Vector3(1, 1, 1));
@@ -774,11 +836,25 @@ function PickupPromptWatcher({
     labelItems: [] as PlacedItem[],
     labelChips: [] as HTMLElement[],
     labelCanvas: null as HTMLCanvasElement | null,
+    lastBeat: 0,
   });
   useFrame(({ clock }) => {
+    try {
     const el = promptEl.current;
     if (!el) return;
     const s = state.current;
+    // 心跳面包屑：白屏后从 crashlog 看崩溃前一刻的 mode/附近物品
+    if (clock.elapsedTime >= s.lastBeat) {
+      s.lastBeat = clock.elapsedTime + 4;
+      try {
+        const w = window as unknown as { __endfieldMode?: string; __endfieldHeld?: unknown; __endfieldPlaced?: { name?: string }[] };
+        const raw = localStorage.getItem("endfield-crashlog");
+        const arr = raw ? (JSON.parse(raw) as { t: string; kind: string; msg: string }[]) : [];
+        arr.push({ t: new Date().toISOString(), kind: "beat", msg: `mode=${w.__endfieldMode ?? "?"} near=${s.lastId ?? "-"} held=${w.__endfieldHeld ? "y" : "n"} items=${w.__endfieldPlaced?.length ?? 0}` });
+        while (arr.length > 60) arr.shift();
+        localStorage.setItem("endfield-crashlog", JSON.stringify(arr));
+      } catch { /* noop */ }
+    }
     if (s.root !== el) {
       s.root = el;
       s.keyEl = el.querySelector<HTMLElement>(".endfield-pickup-key");
@@ -892,6 +968,19 @@ function PickupPromptWatcher({
     const nearLabel = nearList.length > 1 ? `${near.name}（共${nearList.length}件）` : near.name;
     if (s.nameEl && s.nameEl.textContent !== nearLabel) s.nameEl.textContent = nearLabel;
     el.style.opacity = "1";
+    } catch (err) {
+      // 帧循环里抛错不能让它炸出去（会弄死整个 frameloop）——记进 crashlog
+      try {
+        const raw = localStorage.getItem("endfield-crashlog");
+        const arr = raw ? (JSON.parse(raw) as { t: string; kind: string; msg: string }[]) : [];
+        const m = err instanceof Error ? `${err.message} ${err.stack ?? ""}` : String(err);
+        if (arr[arr.length - 1]?.msg !== m) {
+          arr.push({ t: new Date().toISOString(), kind: "frame", msg: m.slice(0, 800) });
+          while (arr.length > 60) arr.shift();
+          localStorage.setItem("endfield-crashlog", JSON.stringify(arr));
+        }
+      } catch { /* noop */ }
+    }
   });
   return null;
 }
@@ -3326,6 +3415,7 @@ export default function EndfieldPage() {
 
   return (
     <div className="endfield-page">
+      <ErrorBoundary>
       <div
         className={dragging ? "endfield-stage endfield-stage--drag" : "endfield-stage"}
         onDrop={onDrop}
@@ -4003,6 +4093,7 @@ export default function EndfieldPage() {
           </div>
         ) : null}
       </div>
+      </ErrorBoundary>
     </div>
   );
 }
