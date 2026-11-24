@@ -263,15 +263,15 @@ function nearestPickupItem(items: PlacedItem[], pos: THREE.Vector3): PlacedItem 
   return best;
 }
 
-/** 手持物品放下时的落点：角色面前 4.5 units + 手持挪位偏移，朝向跟随角色 */
-function dropPose(character: THREE.Object3D, offset?: readonly [number, number]): { position: [number, number]; rotY: number } {
+/** 手持物品放下时的落点：角色面前 4.5 units + 手持挪位偏移，朝向 = 角色朝向 + 手持旋转量（LB/RB 调的） */
+function dropPose(character: THREE.Object3D, offset?: readonly [number, number], rot = 0): { position: [number, number]; rotY: number } {
   const yaw = character.rotation.y;
   return {
     position: [
       character.position.x + Math.sin(yaw) * 4.5 + (offset?.[0] ?? 0),
       character.position.z + Math.cos(yaw) * 4.5 + (offset?.[1] ?? 0),
     ],
-    rotY: yaw,
+    rotY: yaw + rot,
   };
 }
 
@@ -316,10 +316,12 @@ function HeldItemMesh({
   item,
   character,
   firstPerson,
+  rot = 0,
 }: {
   item: HeldItem;
   character: THREE.Object3D;
   firstPerson: boolean;
+  rot?: number;
 }) {
   const camera = useThree((s) => s.camera) as THREE.PerspectiveCamera;
   const ref = useRef<THREE.Mesh>(null);
@@ -358,7 +360,7 @@ function HeldItemMesh({
       9.5,
       character.position.z + Math.cos(yaw) * hold.forward,
     );
-    m.rotation.y = yaw + hold.yawOffset;
+    m.rotation.y = yaw + hold.yawOffset + rot;
   });
   const vertexColors = !item.map && item.geometry.hasAttribute("color");
   return (
@@ -381,11 +383,13 @@ function DropGhostMesh({
   character,
   posY,
   offset,
+  rot = 0,
 }: {
   item: HeldItem;
   character: THREE.Object3D;
   posY: number;
   offset: readonly [number, number];
+  rot?: number;
 }) {
   const ref = useRef<THREE.Mesh>(null);
   const offsetRef = useRef(offset);
@@ -399,7 +403,7 @@ function DropGhostMesh({
       posY,
       character.position.z + Math.cos(yaw) * 4.5 + offsetRef.current[1],
     );
-    m.rotation.y = yaw;
+    m.rotation.y = yaw + rot;
   });
   return (
     <mesh ref={ref} geometry={item.geometry}>
@@ -571,6 +575,7 @@ function EndfieldScene({
   heldItem,
   heldPosY,
   heldOffset,
+  heldRot,
   onNudgeHeld,
   itemRamps,
   itemMode,
@@ -616,6 +621,8 @@ function EndfieldScene({
   heldPosY: number;
   /** 手持物品的落点水平偏移（手持时移动输入改成挪落点） */
   heldOffset: readonly [number, number];
+  /** 手持物品的放置旋转量（相对角色朝向的弧度，LB/RB 调的） */
+  heldRot: number;
   /** 手持时移动输入转为挪落点（世界 dx/dz） */
   onNudgeHeld?: (dx: number, dz: number) => void;
   /** 已放置工程物品的可行走坡面（世界坐标） */
@@ -672,8 +679,8 @@ function EndfieldScene({
           onDown={onItemDown}
         />
       ))}
-      {model && heldItem ? <HeldItemMesh item={heldItem} character={model} firstPerson={firstPerson} /> : null}
-      {model && heldItem ? <DropGhostMesh item={heldItem} character={model} posY={heldPosY} offset={heldOffset} /> : null}
+      {model && heldItem ? <HeldItemMesh item={heldItem} character={model} firstPerson={firstPerson} rot={heldRot} /> : null}
+      {model && heldItem ? <DropGhostMesh item={heldItem} character={model} posY={heldPosY} offset={heldOffset} rot={heldRot} /> : null}
       <DragGround active={Boolean(draggingId)} onMove={onGroundMove} onUp={onDragUp} />
       <ControlsGate disabled={Boolean(draggingId)} />
 
@@ -912,6 +919,8 @@ export default function EndfieldPage() {
   const [objectIndex, setObjectIndex] = useState(0);
   const [heldItem, setHeldItem] = useState<HeldItem | null>(null);
   const [heldOffset, setHeldOffset] = useState<readonly [number, number]>([0, 0]);
+  /** 手持物品的放置旋转量（相对角色朝向，LB/RB 或 ,/. 调整） */
+  const [heldRot, setHeldRot] = useState(0);
   /** 手持物品的目标放置高度：十字键/PgUpPgDn 调，斜坡物品按当前支撑面自动起算 */
   const [heldPosY, setHeldPosY] = useState(0);
   const [firstPerson, setFirstPerson] = useState(false);
@@ -947,6 +956,8 @@ export default function EndfieldPage() {
   const pgUpEdgeRef = useRef(false);
   const pgDnEdgeRef = useRef(false);
   const vEdgeRef = useRef(false);
+  const commaEdgeRef = useRef(false);
+  const periodEdgeRef = useRef(false);
 
 
   useEffect(() => {
@@ -1481,6 +1492,7 @@ export default function EndfieldPage() {
     f3dOpen: false,
     heldPosY: 0,
     heldOffset: [0, 0] as [number, number],
+    heldRot: 0,
   });
   invStateRef.current = {
     mode: itemMode,
@@ -1504,6 +1516,7 @@ export default function EndfieldPage() {
     contactIndex,
     heldPosY,
     heldOffset: [heldOffset[0], heldOffset[1]],
+    heldRot,
   };
   const modelChoicesRef = useRef(modelChoices);
   modelChoicesRef.current = modelChoices;
@@ -1552,13 +1565,14 @@ export default function EndfieldPage() {
       const old = invStateRef.current.held;
       const mesh = modelRef.current;
       if (old && mesh) {
-        setPlacedItems((list) => [...list, { id: `placed-${Date.now()}`, ...old, ...dropPose(mesh, invStateRef.current.heldOffset), posY: invStateRef.current.heldPosY }]);
+        setPlacedItems((list) => [...list, { id: `placed-${Date.now()}`, ...old, ...dropPose(mesh, invStateRef.current.heldOffset, invStateRef.current.heldRot), posY: invStateRef.current.heldPosY }]);
       }
       // 斜坡类默认基准高 = 脚下支撑面 − 坡底：站在平台边取梯子/平台，落地自动齐平
       const footY = mesh?.position.y ?? 0;
       const posY = item.ramp ? Math.max(0, Math.round(footY - item.ramp.h0)) : 0;
       setHeldPosY(posY);
       setHeldOffset([0, 0]);
+      setHeldRot(0);
       setHeldItem({
         name: item.name,
         geometry,
@@ -1568,7 +1582,7 @@ export default function EndfieldPage() {
         projectPath: item.projectPath,
         ramp: item.ramp,
       });
-      setStatus({ kind: "ready", fileName: item.name, message: `手持：${item.name}（Y/F 放下 · 移动=挪落点 · 十字键上下调高度 ${posY}）` });
+      setStatus({ kind: "ready", fileName: item.name, message: `手持：${item.name}（Y/F 放下 · 移动=挪落点 · 十字键上下调高度 ${posY} · LB/RB 旋转）` });
     } catch (err) {
       if (!mountedRef.current) return;
       setStatus({
@@ -1593,9 +1607,11 @@ export default function EndfieldPage() {
     });
     setHeldPosY(item.posY ?? 0);
     setHeldOffset([0, 0]);
+    // 拾起来的东西保持原朝向：heldRot = 原 rotY − 当前角色朝向，放回去还是原来的角度
+    setHeldRot(item.rotY - (modelRef.current?.rotation.y ?? 0));
     setObjectTargetId(null);
     setItemMode("normal");
-    setStatus({ kind: "ready", fileName: item.name, message: `手持：${item.name}（Y/F 放下 · 移动=挪落点 · 十字键上下调高度 ${item.posY ?? 0}）` });
+    setStatus({ kind: "ready", fileName: item.name, message: `手持：${item.name}（Y/F 放下 · 移动=挪落点 · 十字键上下调高度 ${item.posY ?? 0} · LB/RB 旋转）` });
   }, []);
 
   const editPlaced = useCallback(async (item: PlacedItem) => {
@@ -1649,6 +1665,8 @@ export default function EndfieldPage() {
       if (e.code === "KeyV") vEdgeRef.current = true;
       if (e.code === "PageUp") pgUpEdgeRef.current = true;
       if (e.code === "PageDown") pgDnEdgeRef.current = true;
+      if (e.code === "Comma") commaEdgeRef.current = true;
+      if (e.code === "Period") periodEdgeRef.current = true;
     };
     window.addEventListener("keydown", onKeyDown);
 
@@ -1659,6 +1677,8 @@ export default function EndfieldPage() {
     let viewRepeat = 0; // 视角面板滑杆按住连调的计时
     let lastHD = 0; // 手持物品调高度的上一次方向
     let hdRepeat = 0; // 调高度按住连调计时
+    let lastRotDir = 0; // 手持物品旋转的上一次方向
+    let rotRepeat = 0; // 旋转按住连转计时
     const prev = { menu: false, rs: false, a: false, b: false, y: false, lb: false, rb: false };
     const loop = () => {
       raf = requestAnimationFrame(loop);
@@ -1683,6 +1703,8 @@ export default function EndfieldPage() {
       const vNow = consume(vEdgeRef);
       const pgUpNow = consume(pgUpEdgeRef);
       const pgDnNow = consume(pgDnEdgeRef);
+      const commaNow = consume(commaEdgeRef);
+      const periodNow = consume(periodEdgeRef);
       const st = invStateRef.current;
       // 考研覆盖层开着时手柄/快捷键全部放行给 iframe，底下的轮盘和场景不吃输入；
       // Esc 例外——iframe 没拿键盘焦点时父级 Esc 负责关覆盖层
@@ -1779,16 +1801,16 @@ export default function EndfieldPage() {
           if (edge("y") || fNow || enterNow) {
             const held = st.held;
             if (mesh) {
-              setPlacedItems((list) => [...list, { id: `placed-${Date.now()}`, ...held, ...dropPose(mesh, st.heldOffset), posY: st.heldPosY }]);
+              setPlacedItems((list) => [...list, { id: `placed-${Date.now()}`, ...held, ...dropPose(mesh, st.heldOffset, st.heldRot), posY: st.heldPosY }]);
               setHeldItem(null);
               setHeldOffset([0, 0]);
+              setHeldRot(0);
               setStatus({ kind: "ready", fileName: held.name, message: `已放置：${held.name}${st.heldPosY ? `（高度 ${Math.round(st.heldPosY)}）` : ""}` });
             }
           } else {
-            // 十字键上下 / PgUpPgDn 粗调（按住连调），LB/RB 微调 ±4
+            // 十字键上下 / PgUpPgDn 调高度（按住连调）；LB/RB 或 ,/. 旋转（按一下 45°，按住连转）
             const hd = (pad.du ? 1 : 0) - (pad.dd ? 1 : 0) + (pgUpNow ? 1 : 0) - (pgDnNow ? 1 : 0);
-            const fine = (edge("rb") ? 1 : 0) - (edge("lb") ? 1 : 0);
-            let delta = fine * 4;
+            let delta = 0;
             if (hd !== 0 && hd !== lastHD) { delta += hd * 4; hdRepeat = 0; }
             else if (hd !== 0) { hdRepeat += dt; if (hdRepeat > 0.35) delta += hd * 18 * dt; }
             else hdRepeat = 0;
@@ -1799,6 +1821,15 @@ export default function EndfieldPage() {
                 setHeldPosY(next);
                 setStatus({ kind: "ready", fileName: st.held.name, message: `手持：${st.held.name} · 放置高度 ${Math.round(next)}` });
               }
+            }
+            const rotDir = (pad.rb ? 1 : 0) - (pad.lb ? 1 : 0) + (periodNow ? 1 : 0) - (commaNow ? 1 : 0);
+            let rotDelta = 0;
+            if (rotDir !== 0 && rotDir !== lastRotDir) { rotDelta = rotDir * Math.PI / 4; rotRepeat = 0; }
+            else if (rotDir !== 0) { rotRepeat += dt; if (rotRepeat > 0.35) rotDelta = rotDir * 2.6 * dt; }
+            else rotRepeat = 0;
+            lastRotDir = rotDir;
+            if (rotDelta !== 0) {
+              setHeldRot((r) => r + rotDelta);
             }
           }
         } else if ((edge("y") || fNow) && mesh) {
@@ -2164,6 +2195,7 @@ export default function EndfieldPage() {
     setHeldItem({ name: critter.name, geometry: critter.geometry, map: null, source: "prop", key: critter.pickup });
     setHeldPosY(0);
     setHeldOffset([0, 0]);
+    setHeldRot(0);
     setStatus({ kind: "ready", fileName: critter.name, message: `捡到${critter.name}，可用 Y/F 放下` });
     setItemMode("normal");
     setSelectedItemId(null);
@@ -2242,6 +2274,7 @@ export default function EndfieldPage() {
             heldItem={heldItem}
             heldPosY={heldPosY}
             heldOffset={heldOffset}
+            heldRot={heldRot}
             onNudgeHeld={nudgeHeldItem}
             itemRamps={itemRamps}
             itemMode={itemMode}
