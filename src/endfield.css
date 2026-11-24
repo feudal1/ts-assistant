@@ -917,6 +917,21 @@
   display: none;
 }
 
+/* 场景加载期遮罩：盖住未加载场景的空白格，别让人对着白屏干等 */
+.endfield-loading {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: linear-gradient(180deg, #141a20 0%, #1d242c 100%);
+  color: rgba(223, 231, 239, 0.8);
+  font-size: 14px;
+  letter-spacing: 2px;
+  pointer-events: none;
+}
+
 /* 附近物品的被动名字浮标：靠近就挂，不用按 Y；浮标摊开防重叠，
    与锚点错开的由 canvas 引线接回去；点浮标直接开该物品的操作菜单 */
 .endfield-nearlabels {

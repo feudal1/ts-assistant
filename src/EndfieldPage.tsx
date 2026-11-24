@@ -1708,80 +1708,93 @@ export default function EndfieldPage() {
 
   /** 开页恢复上次摆放：几何按 source 重取；取不到的行留在 lostPlacedRowsRef 随下次写回保留，不丢档 */
   const restorePlaced = useCallback(async (rows: unknown[]) => {
-    const list: PlacedItem[] = [];
-    const lost: unknown[] = [];
-    for (const raw of rows) {
-      const row = raw as Partial<PlacedItem>;
-      if (!row?.name || !Array.isArray(row.position) || row.position.length !== 2) continue;
-      try {
-        // 小动物用球体几何本地重建，不走接口（接口抖一下小动物就没了）
-        if (row.pickup === "chicken" || row.pickup === "duck") {
-          list.push({
-            id: `placed-restored-${list.length}`,
-            name: String(row.name),
-            source: "prop",
-            pickup: row.pickup,
-            geometry: new THREE.SphereGeometry(row.pickup === "duck" ? 0.52 : 0.46, 16, 12),
-            position: [Number(row.position[0]) || 0, Number(row.position[1]) || 0],
-            rotY: Number(row.rotY) || 0,
-            posY: 0,
-          });
-          continue;
-        }
-        const source = row.source ?? "part";
-        const key = row.key ?? "";
-        // 装配体件（partIndex）：从工程模型取对应子件几何重建
-        if (source === "project" && Number.isInteger(row.partIndex)) {
-          const part = (await loadFeudal3dProjectModel(key)).subParts[Number(row.partIndex)];
-          if (!part) throw new Error("子件不存在");
-          const partItem = partToPlacedItem(part, Number(row.partIndex), [Number(row.position[0]) || 0, Number(row.position[1]) || 0], 0, 0, "project", key, `restored-${list.length}`);
-          partItem.position = [Number(row.position[0]) || 0, Number(row.position[1]) || 0];
-          partItem.rotY = Number(row.rotY) || 0;
-          partItem.posY = Number.isFinite(row.posY) ? Number(row.posY) : 0;
-          list.push(partItem);
-          continue;
-        }
-        const geometry =
-          source === "weapon" ? await loadWeaponGeometry(key)
-          : source === "prop" ? await loadPropGeometry(key)
-          : source === "project" ? await loadFeudal3dProjectGeometry(key)
-          : source === "eng" ? await engItemGeometry(key)
-          : await loadFeudal3dItemGeometry(key);
-        const map = source === "weapon" ? await loadWeaponMap(key) : source === "prop" ? await loadPropMap(key) : null;
-        if (source === "project") {
-          // 旧档整体装配：恢复时直接拆成独立子件物品（隐藏件跳过）
-          const { subParts } = await loadFeudal3dProjectModel(key);
-          if (subParts.length) {
-            const rot = Number(row.rotY) || 0;
-            const posY = Number.isFinite(row.posY) ? Number(row.posY) : 0;
-            const pos: [number, number] = [Number(row.position[0]) || 0, Number(row.position[1]) || 0];
-            const vis = row.partVis && typeof row.partVis === "object" ? (row.partVis as PlacedItem["partVis"]) : undefined;
-            subParts.forEach((part, i) => {
-              if (vis?.[i]?.h) return;
-              const item = partToPlacedItem(part, i, pos, posY, rot, "project", key, `restored-${list.length}-${i}`);
-              list.push(item);
-            });
-            continue;
-          }
-        }
-        list.push({
-          id: `placed-restored-${list.length}`,
-          name: String(row.name),
-          source,
-          key,
-          projectPath: row.projectPath,
-          ramp: row.ramp,
-          geometry,
-          map,
-          partVis: row.partVis && typeof row.partVis === "object" ? row.partVis : undefined,
-          position: [Number(row.position[0]) || 0, Number(row.position[1]) || 0],
-          rotY: Number(row.rotY) || 0,
-          posY: Number.isFinite(row.posY) ? Number(row.posY) : 0,
-        });
-      } catch {
-        lost.push(raw); // 恢复失败的行原样留在存档里
+    // 并行恢复：几十件逐个 await 会拉出十几秒的白屏加载；同 key 经 dedupe 合并（装配体 N 件只拉一次工程）
+    const pending = new Map<string, Promise<unknown>>();
+    const dedupe = <T,>(key: string, fn: () => Promise<T>): Promise<T> => {
+      let p = pending.get(key) as Promise<T> | undefined;
+      if (!p) {
+        p = fn().finally(() => pending.delete(key));
+        pending.set(key, p as Promise<unknown>);
       }
-    }
+      return p;
+    };
+    const results = await Promise.all(
+      rows.map(async (raw, i) => {
+        const row = raw as Partial<PlacedItem>;
+        if (!row?.name || !Array.isArray(row.position) || row.position.length !== 2) return { items: [] as PlacedItem[] };
+        try {
+          // 小动物用球体几何本地重建，不走接口（接口抖一下小动物就没了）
+          if (row.pickup === "chicken" || row.pickup === "duck") {
+            return {
+              items: [{
+                id: `placed-restored-${i}`,
+                name: String(row.name),
+                source: "prop" as const,
+                pickup: row.pickup,
+                geometry: new THREE.SphereGeometry(row.pickup === "duck" ? 0.52 : 0.46, 16, 12),
+                position: [Number(row.position[0]) || 0, Number(row.position[1]) || 0] as [number, number],
+                rotY: Number(row.rotY) || 0,
+                posY: 0,
+              }],
+            };
+          }
+          const source = row.source ?? "part";
+          const key = row.key ?? "";
+          const pos: [number, number] = [Number(row.position[0]) || 0, Number(row.position[1]) || 0];
+          // 装配体件（partIndex）：从工程模型取对应子件几何重建
+          if (source === "project" && Number.isInteger(row.partIndex)) {
+            const part = (await dedupe(`proj:${key}`, () => loadFeudal3dProjectModel(key))).subParts[Number(row.partIndex)];
+            if (!part) throw new Error("子件不存在");
+            const partItem = partToPlacedItem(part, Number(row.partIndex), pos, 0, 0, "project", key, `restored-${i}`);
+            partItem.position = pos;
+            partItem.rotY = Number(row.rotY) || 0;
+            partItem.posY = Number.isFinite(row.posY) ? Number(row.posY) : 0;
+            return { items: [partItem] };
+          }
+          const geometry =
+            source === "weapon" ? await dedupe(`w:${key}`, () => loadWeaponGeometry(key))
+            : source === "prop" ? await dedupe(`p:${key}`, () => loadPropGeometry(key))
+            : source === "project" ? await dedupe(`pg:${key}`, () => loadFeudal3dProjectGeometry(key))
+            : source === "eng" ? await dedupe(`e:${key}`, () => engItemGeometry(key))
+            : await dedupe(`i:${key}`, () => loadFeudal3dItemGeometry(key));
+          const map = source === "weapon" ? await dedupe(`wm:${key}`, () => loadWeaponMap(key)) : source === "prop" ? await dedupe(`pm:${key}`, () => loadPropMap(key)) : null;
+          if (source === "project") {
+            // 旧档整体装配：恢复时直接拆成独立子件物品（隐藏件跳过）
+            const { subParts } = await dedupe(`proj:${key}`, () => loadFeudal3dProjectModel(key));
+            if (subParts.length) {
+              const rot = Number(row.rotY) || 0;
+              const posY = Number.isFinite(row.posY) ? Number(row.posY) : 0;
+              const vis = row.partVis && typeof row.partVis === "object" ? (row.partVis as PlacedItem["partVis"]) : undefined;
+              return {
+                items: subParts
+                  .map((part, j) => (vis?.[j]?.h ? null : partToPlacedItem(part, j, pos, posY, rot, "project", key, `restored-${i}-${j}`)))
+                  .filter((it): it is PlacedItem => Boolean(it)),
+              };
+            }
+          }
+          return {
+            items: [{
+              id: `placed-restored-${i}`,
+              name: String(row.name),
+              source,
+              key,
+              projectPath: row.projectPath,
+              ramp: row.ramp,
+              geometry,
+              map,
+              partVis: row.partVis && typeof row.partVis === "object" ? row.partVis : undefined,
+              position: pos,
+              rotY: Number(row.rotY) || 0,
+              posY: Number.isFinite(row.posY) ? Number(row.posY) : 0,
+            }],
+          };
+        } catch {
+          return { lost: raw }; // 恢复失败的行原样留在存档里
+        }
+      }),
+    );
+    const list = results.flatMap((r) => r.items ?? []);
+    const lost = results.flatMap((r) => ("lost" in r ? [r.lost] : []));
     lostPlacedRowsRef.current = lost;
     // 恢复到此才算完成——此前的 placedItems 变化不允许写回（会用残缺状态盖掉存档）
     placedHydratedRef.current = true;
@@ -3407,6 +3420,7 @@ export default function EndfieldPage() {
           />
           <ProjectorBridge out={projectRef} />
         </Canvas>
+        {!stage ? <div className="endfield-loading"><span>场景加载中…</span></div> : null}
         <div className="feudalworld-look" role="group" aria-label="画面风格">
           <span>画面风格</span>
           {(["toon", "cinematic", "megascan"] as const).map(look => (

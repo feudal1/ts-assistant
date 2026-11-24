@@ -57,12 +57,17 @@ ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(
   await page.keyboard.press("KeyI");
   await page.getByRole("menuitem", { name: "物品栏" }).click();
   await page.getByRole("button", { name: /景石/ }).click();
-  await page.waitForTimeout(1500);
-  await page.keyboard.press("Escape");
-  await page.waitForTimeout(300);
+  await page.waitForFunction(() => window.__endfieldHeld, null, { timeout: 15000 });
   const n0 = await page.evaluate(() => (window.__endfieldPlaced ?? []).length);
-  await page.keyboard.press("KeyF");
-  await page.waitForFunction((c) => (window.__endfieldPlaced ?? []).length === c + 1, n0, { timeout: 8000 });
+  for (let i = 0; i < 3; i++) {
+    await page.keyboard.press("KeyF");
+    try {
+      await page.waitForFunction((c) => (window.__endfieldPlaced ?? []).length === c + 1, n0, { timeout: 6000 });
+      break;
+    } catch {
+      if (i === 2) throw new Error("F 放下失败");
+    }
+  }
   await page.waitForTimeout(1400); // 800ms 去抖写回
   const savedNames = (view.placed ?? []).map((i) => i.name);
   console.log("saved:", JSON.stringify(savedNames));
