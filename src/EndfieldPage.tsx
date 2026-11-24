@@ -1375,6 +1375,8 @@ export default function EndfieldPage() {
   const vEdgeRef = useRef(false);
   const commaEdgeRef = useRef(false);
   const periodEdgeRef = useRef(false);
+  /** 方向键菜单导航（U/D/L/R，等价摇杆四向，按键重复即连续导航） */
+  const arrowDirRef = useRef<"U" | "D" | "L" | "R" | null>(null);
 
 
   useEffect(() => {
@@ -2181,6 +2183,16 @@ export default function EndfieldPage() {
     if (st.objectStage === "actions") {
       return [
         { id: "pickup", label: "拿起", run: () => pickupPlacedRef.current(target) },
+        {
+          id: "del",
+          label: "删除",
+          run: () => {
+            setPlacedItems((list) => list.filter((it) => it.id !== target.id));
+            setObjectTargetId(null);
+            setItemMode("normal");
+            setStatus({ kind: "idle", message: `已删除：${target.name}` });
+          },
+        },
         ...(target.partIndex != null && target.partKey
           ? [{ id: "edit-part", label: "在 Feudal3D 中编辑此零件", run: () => void editPlacedRef.current(target, target.partKey, target.name) }]
           : []),
@@ -2221,6 +2233,40 @@ export default function EndfieldPage() {
     return [
       { id: "part-t", label: vis.t ? "取消透明" : "透明", run: () => setVis({ t: !vis.t }) },
       { id: "part-h", label: vis.h ? "显示" : "隐藏", run: () => setVis({ h: !vis.h }) },
+      {
+        id: "part-del",
+        label: "删除此零件",
+        run: () => {
+          const di = st.objectPart;
+          setPlacedItems((list) =>
+            list
+              .map((it) => {
+                if (it.id !== target.id) return it;
+                const subParts = (it.subParts ?? []).filter((_, j) => j !== di);
+                // 删光了就把整条物品移除——subParts 空了会回落整件几何让零件复活
+                if (!subParts.length) return null;
+                // partVis 的键是 subParts 序号，删掉一件后整体前移一位
+                const partVis: Record<string, PartVis> = {};
+                for (const [k, v] of Object.entries(it.partVis ?? {})) {
+                  const ki = Number(k);
+                  if (ki === di) continue;
+                  partVis[String(ki > di ? ki - 1 : ki)] = v;
+                }
+                return { ...it, subParts, partVis: Object.keys(partVis).length ? partVis : undefined };
+              })
+              .filter((it): it is PlacedItem => Boolean(it)),
+          );
+          if ((target.subParts?.length ?? 0) <= 1) {
+            setObjectTargetId(null);
+            setItemMode("normal");
+          } else {
+            setObjectStage("parts");
+            setObjectIndex(Math.max(0, di - 1));
+            setObjectPart(0);
+          }
+          setStatus({ kind: "idle", message: `已删除零件：${part.name}` });
+        },
+      },
       ...(target.source === "project" && part.partKey
         ? [{ id: "part-edit", label: "在 Feudal3D 中编辑此零件", run: () => void editPlacedRef.current(target, part.partKey, part.name) }]
         : []),
@@ -2420,6 +2466,10 @@ export default function EndfieldPage() {
       if (e.code === "PageDown") pgDnEdgeRef.current = true;
       if (e.code === "Comma") commaEdgeRef.current = true;
       if (e.code === "Period") periodEdgeRef.current = true;
+      if (e.code === "ArrowUp") arrowDirRef.current = "U";
+      if (e.code === "ArrowDown") arrowDirRef.current = "D";
+      if (e.code === "ArrowLeft") arrowDirRef.current = "L";
+      if (e.code === "ArrowRight") arrowDirRef.current = "R";
       if (e.code === "Delete") {
         const m = invStateRef.current.mode;
         if (m === "normal" || m === "cmd") cmdRowsRef.current().find((r) => r.id === "del")?.run();
@@ -2463,6 +2513,8 @@ export default function EndfieldPage() {
       const pgDnNow = consume(pgDnEdgeRef);
       const commaNow = consume(commaEdgeRef);
       const periodNow = consume(periodEdgeRef);
+      const arrowDir = arrowDirRef.current;
+      arrowDirRef.current = null;
       const st = invStateRef.current;
       // 考研覆盖层开着时手柄/快捷键全部放行给 iframe，底下的轮盘和场景不吃输入；
       // Esc 例外——iframe 没拿键盘焦点时父级 Esc 负责关覆盖层
@@ -2543,7 +2595,7 @@ export default function EndfieldPage() {
           if (!r) return;
           setViewSettings((s) => ({ ...s, [r.key]: Math.min(r.max, Math.max(r.min, s[r.key] + delta)) }));
         };
-        const dir = stickDir();
+        const dir = stickDir() || arrowDir || "";
         if (dir && dir !== lastViewDir) {
           if (dir === "U" || dir === "D") {
             setViewIndex((i) => Math.min(3, Math.max(0, i + (dir === "D" ? 1 : -1))));
@@ -2641,7 +2693,7 @@ export default function EndfieldPage() {
           setItemMode("normal");
           return;
         }
-        const dir = stickDir();
+        const dir = stickDir() || arrowDir || "";
         if (dir && dir !== lastDir) {
           const delta = dir === "R" || dir === "D" ? 1 : dir === "L" || dir === "U" ? -1 : 0;
           if (delta) setCmdIndex((i) => Math.min(rows.length - 1, Math.max(0, i + delta)));
@@ -2705,7 +2757,7 @@ export default function EndfieldPage() {
           setItemMode("normal");
           return;
         }
-        const dir = stickDir();
+        const dir = stickDir() || arrowDir || "";
         if (dir && dir !== lastDir && (dir === "U" || dir === "D")) {
           setObjectIndex((i) => Math.min(rows.length - 1, Math.max(0, i + (dir === "D" ? 1 : -1))));
         }
@@ -2749,7 +2801,7 @@ export default function EndfieldPage() {
       }
 
       if (st.mode === "contacts") {
-        const dir = stickDir();
+        const dir = stickDir() || arrowDir || "";
         const controls = [...document.querySelectorAll<HTMLElement>(".feudalworld-contacts [data-pad-contact]")];
         if (dir && dir !== lastDir && st.contactSelected && controls.length) {
           if (dir === "U") setContactIndex((i) => Math.max(0, i - 1));
@@ -2769,7 +2821,7 @@ export default function EndfieldPage() {
 
       if (st.mode === "scene") {
         const list = scenesRef.current;
-        const dir = stickDir();
+        const dir = stickDir() || arrowDir || "";
         if (dir && dir !== lastDir && list.length > 0) {
           setSceneIndex((i) => Math.min(list.length - 1, Math.max(0, i + (dir === "D" ? 1 : dir === "U" ? -1 : 0))));
         }
@@ -2784,7 +2836,7 @@ export default function EndfieldPage() {
 
       if (st.mode === "character") {
         const list = st.charCol === 0 ? modelChoicesRef.current : motionsRef.current;
-        const dir = stickDir();
+        const dir = stickDir() || arrowDir || "";
         if (dir && dir !== lastDir) {
           if (dir === "L" || dir === "R") {
             const nextCol = dir === "L" ? 0 : 1;
@@ -2812,7 +2864,7 @@ export default function EndfieldPage() {
 
       if (st.mode === "inventory") {
         const pageItems = f3dItemsRef.current.slice(st.page * INV_PER_PAGE, st.page * INV_PER_PAGE + INV_PER_PAGE);
-        const dir = stickDir();
+        const dir = stickDir() || arrowDir || "";
         if (edge("lb")) cycleInvCategory(-1);
         if (edge("rb") || edge("y")) cycleInvCategory(1);
         if (st.focus === "cats") {
