@@ -917,13 +917,22 @@
   display: none;
 }
 
-/* 附近物品的被动名字浮标：靠近就挂，不用按 Y（纯展示不拦截指针） */
+/* 附近物品的被动名字浮标：靠近就挂，不用按 Y；浮标摊开防重叠，
+   与锚点错开的由 canvas 引线接回去；点浮标直接开该物品的操作菜单 */
 .endfield-nearlabels {
   position: absolute;
   inset: 0;
   z-index: 4;
   pointer-events: none;
   overflow: hidden;
+}
+
+.endfield-nearleads {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
 }
 
 .endfield-nearlabel {
@@ -938,4 +947,11 @@
   font-weight: 600;
   white-space: nowrap;
   opacity: 0;
+  pointer-events: auto;
+  cursor: pointer;
+}
+
+.endfield-nearlabel:hover {
+  background: rgba(80, 60, 8, 0.85);
+  color: #ffe9a8;
 }

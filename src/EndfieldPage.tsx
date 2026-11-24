@@ -742,6 +742,7 @@ function PickupPromptWatcher({
   padConnected,
   promptEl,
   labelsEl,
+  onLabelPick,
   onNearItem,
 }: {
   object: THREE.Object3D | null;
@@ -753,10 +754,14 @@ function PickupPromptWatcher({
   promptEl: RefObject<HTMLDivElement | null>;
   /** 附近物品的环境名字浮标层：不用按 Y，靠近就实时挂名字（最近的件由提示气泡覆盖） */
   labelsEl?: RefObject<HTMLDivElement | null>;
+  /** 点名字浮标 = 直接打开该物品的操作菜单（不用先按 Y 进选择态） */
+  onLabelPick?: (id: string) => void;
   onNearItem: (id: string | null) => void;
 }) {
   const camera = useThree((s) => s.camera);
   const size = useThree((s) => s.size);
+  const pickRef = useRef(onLabelPick);
+  pickRef.current = onLabelPick;
   const state = useRef({
     v: new THREE.Vector3(),
     lastId: null as string | null,
@@ -767,6 +772,8 @@ function PickupPromptWatcher({
     lastCritterWander: 0,
     labelKey: "",
     labelItems: [] as PlacedItem[],
+    labelChips: [] as HTMLElement[],
+    labelCanvas: null as HTMLCanvasElement | null,
   });
   useFrame(({ clock }) => {
     const el = promptEl.current;
@@ -789,7 +796,8 @@ function PickupPromptWatcher({
     }
     const nearList = enabled && object ? nearbyPickupItems(items.filter((item) => !item.pickup || companion), object.position) : [];
     const near = nearList[0] ?? null;
-    // 附近零件的实时名字浮标：除最近那件（提示气泡已覆盖）外，其余名字直接挂世界锚点上
+    // 附近零件的实时名字浮标：除最近那件（提示气泡已覆盖）外，其余名字直接挂世界锚点上；
+    // 浮标会摊开防重叠，位置与锚点错开的画引线接回去；点浮标 = 直接开该物品的操作菜单
     const layer = labelsEl?.current;
     if (layer) {
       const want = nearList.slice(1, 13);
@@ -797,18 +805,25 @@ function PickupPromptWatcher({
       if (key !== s.labelKey) {
         s.labelKey = key;
         s.labelItems = want;
+        if (!s.labelCanvas) {
+          s.labelCanvas = document.createElement("canvas");
+          s.labelCanvas.className = "endfield-nearleads";
+        }
         layer.replaceChildren(
+          s.labelCanvas,
           ...want.map((it) => {
             const chip = document.createElement("div");
             chip.className = "endfield-nearlabel";
             chip.textContent = it.name;
+            chip.addEventListener("click", () => pickRef.current?.(it.id));
             return chip;
           }),
         );
+        s.labelChips = want.map((_, i) => layer.children[i + 1] as HTMLElement);
       }
-      const chipEls = layer.children;
+      const vis: { ax: number; ay: number; chip: HTMLElement }[] = [];
       for (let i = 0; i < s.labelItems.length; i++) {
-        const chip = chipEls[i] as HTMLElement | undefined;
+        const chip = s.labelChips[i];
         const it = s.labelItems[i];
         if (!chip || !it) continue;
         const box = itemLocalBox(it);
@@ -818,10 +833,26 @@ function PickupPromptWatcher({
           chip.style.opacity = "0";
           continue;
         }
-        const x = (p.x * 0.5 + 0.5) * size.width;
-        const y = (-p.y * 0.5 + 0.5) * size.height - 6;
-        chip.style.transform = `translate3d(${x.toFixed(1)}px, ${y.toFixed(1)}px, 0) translate(-50%, -100%)`;
-        chip.style.opacity = "1";
+        vis.push({
+          ax: (p.x * 0.5 + 0.5) * size.width,
+          ay: (-p.y * 0.5 + 0.5) * size.height - 6,
+          chip,
+        });
+      }
+      const spots = spreadChipPositions(
+        vis.map((v) => ({ x: v.ax, y: v.ay })),
+        vis.map((v) => v.chip.offsetWidth || 60),
+        20,
+      );
+      vis.forEach((v, k) => {
+        v.chip.style.transform = `translate3d(${spots[k].x.toFixed(1)}px, ${spots[k].y.toFixed(1)}px, 0) translate(-50%, -100%)`;
+        v.chip.style.opacity = "1";
+      });
+      if (s.labelCanvas) {
+        drawChipLeads(
+          s.labelCanvas,
+          vis.map((v, k) => ({ ax: v.ax, ay: v.ay, lx: spots[k].x, ly: spots[k].y })),
+        );
       }
     }
     if (companion && (companion.userData.aiAction === "follow" || companion.userData.aiAction === "explore")) {
@@ -884,6 +915,7 @@ function EndfieldScene({
   padConnected,
   promptEl,
   labelsEl,
+  onLabelPick,
   onNearItem,
   draggingId,
   onItemDown,
@@ -936,6 +968,8 @@ function EndfieldScene({
   padConnected: boolean;
   promptEl: RefObject<HTMLDivElement | null>;
   labelsEl?: RefObject<HTMLDivElement | null>;
+  /** 点被动名字浮标 = 直接打开该物品操作菜单 */
+  onLabelPick?: (id: string) => void;
   onNearItem: (id: string | null) => void;
   draggingId: string | null;
   onItemDown: (id: string) => void;
@@ -1058,6 +1092,7 @@ function EndfieldScene({
         padConnected={padConnected}
         promptEl={promptEl}
         labelsEl={labelsEl}
+        onLabelPick={onLabelPick}
         onNearItem={onNearItem}
       />
       {bounds ? <CameraRig bounds={bounds} resetKey={resetKey} /> : null}
@@ -1136,6 +1171,86 @@ function ObjectWindow({
   );
 }
 
+/** 屏幕方向打分：点相对原点在 dir 半平面内时返回「主向距离 + 垂向偏移×1.6」（越小越好），否则 -1 */
+function dirScore(dx: number, dy: number, dir: string): number {
+  let primary = -1;
+  let perp = 0;
+  if (dir === "L" && dx < -4) { primary = -dx; perp = Math.abs(dy); }
+  else if (dir === "R" && dx > 4) { primary = dx; perp = Math.abs(dy); }
+  else if (dir === "U" && dy < -4) { primary = -dy; perp = Math.abs(dx); }
+  else if (dir === "D" && dy > 4) { primary = dy; perp = Math.abs(dx); }
+  return primary < 0 ? -1 : primary + perp * 1.6;
+}
+
+/** 物品名字浮标的世界锚点（顶面+posY，限高 26）投到屏幕；背面返回 null */
+function itemAnchorScreen(it: PlacedItem, proj: (x: number, y: number, z: number) => { x: number; y: number; behind: boolean }) {
+  const box = itemLocalBox(it);
+  const p = proj(it.position[0], (it.posY ?? 0) + Math.min(box.max.y, 26) + 2, it.position[1]);
+  return p.behind ? null : p;
+}
+
+/** 浮标防重叠摊开：每个标签先取锚点上方一格，撞已占位置就继续往上摊，
+ * 顶到屏幕顶则翻到锚点下方往下摊。返回各标签「底边中点」坐标（配 translate(-50%,-100%)），
+ * 位置与锚点错开时由引线接回去。 */
+function spreadChipPositions(
+  anchors: { x: number; y: number }[],
+  widths: number[],
+  h: number,
+): { x: number; y: number }[] {
+  const placed: { x1: number; y1: number; x2: number; y2: number }[] = [];
+  return anchors.map((a, i) => {
+    const w = widths[i] || 72;
+    const x = a.x;
+    let y = a.y - 20;
+    let dir = -1;
+    for (let tries = 0; tries < 18; tries++) {
+      const r = { x1: x - w / 2, y1: y - h, x2: x + w / 2, y2: y };
+      if (!placed.some((p) => r.x1 < p.x2 && r.x2 > p.x1 && r.y1 < p.y2 && r.y2 > p.y1)) {
+        placed.push(r);
+        return { x, y };
+      }
+      y += dir * (h + 4);
+      if (dir < 0 && y - h < 44) {
+        y = a.y + 26;
+        dir = 1;
+      }
+    }
+    placed.push({ x1: x - w / 2, y1: y - h, x2: x + w / 2, y2: y });
+    return { x, y };
+  });
+}
+
+/** 引线层：从浮标底边中点画细线到物品锚点（锚点处点小圆点），active 的用金色 */
+function drawChipLeads(
+  canvas: HTMLCanvasElement,
+  pairs: { ax: number; ay: number; lx: number; ly: number; active?: boolean }[],
+) {
+  const dpr = window.devicePixelRatio || 1;
+  const w = canvas.clientWidth;
+  const h = canvas.clientHeight;
+  if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
+    canvas.width = Math.round(w * dpr);
+    canvas.height = Math.round(h * dpr);
+  }
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, w, h);
+  for (const p of pairs) {
+    if (Math.hypot(p.lx - p.ax, p.ly - p.ay) < 8) continue;
+    ctx.strokeStyle = p.active ? "#ffd24a" : "rgba(220,232,244,0.5)";
+    ctx.lineWidth = p.active ? 1.6 : 1;
+    ctx.beginPath();
+    ctx.moveTo(p.lx, p.ly);
+    ctx.lineTo(p.ax, p.ay - 4);
+    ctx.stroke();
+    ctx.fillStyle = p.active ? "#ffd24a" : "rgba(220,232,244,0.65)";
+    ctx.beginPath();
+    ctx.arc(p.ax, p.ay - 4, 2, 0, Math.PI * 2);
+    ctx.fill();
+  }
+}
+
 /** 就近物品的在场选择：名字浮标直接钉到各物品头顶（世界锚点逐帧投影），
  * 摇杆/鼠标换目标、A/点击选中——选择发生在环境里，不弹窗。 */
 function NearbyItemChips({
@@ -1154,8 +1269,11 @@ function NearbyItemChips({
   onHover: (i: number) => void;
 }) {
   const root = useRef<HTMLDivElement>(null);
+  const leadRef = useRef<HTMLCanvasElement | null>(null);
   const itemsRef = useRef(items);
   itemsRef.current = items;
+  const indexRef = useRef(index);
+  indexRef.current = index;
   useEffect(() => {
     let raf = 0;
     const tick = () => {
@@ -1163,20 +1281,32 @@ function NearbyItemChips({
       const proj = project.current;
       if (el && proj) {
         const chips = el.querySelectorAll<HTMLElement>("[data-chip]");
+        const vis: { ax: number; ay: number; chip: HTMLElement; i: number }[] = [];
         for (const chip of chips) {
-          const it = itemsRef.current[Number(chip.dataset.chip)];
-          if (!it) {
-            chip.style.display = "none";
-            continue;
-          }
-          const box = itemLocalBox(it);
-          const p = proj(it.position[0], (it.posY ?? 0) + Math.min(box.max.y, 26) + 2, it.position[1]);
-          if (p.behind || p.x < -80 || p.x > el.clientWidth + 80 || p.y < -60 || p.y > el.clientHeight + 60) {
+          const i = Number(chip.dataset.chip);
+          const it = itemsRef.current[i];
+          const p = it ? itemAnchorScreen(it, proj) : null;
+          if (!p || p.x < -80 || p.x > el.clientWidth + 80 || p.y < -60 || p.y > el.clientHeight + 60) {
             chip.style.display = "none";
           } else {
             chip.style.display = "";
-            chip.style.transform = `translate(${p.x}px, ${p.y}px) translate(-50%, -100%)`;
+            vis.push({ ax: p.x, ay: p.y, chip, i });
           }
+        }
+        // 防重叠摊开 + 引线连回锚点；当前项的引线金色
+        const spots = spreadChipPositions(
+          vis.map((v) => ({ x: v.ax, y: v.ay })),
+          vis.map((v) => v.chip.offsetWidth),
+          24,
+        );
+        vis.forEach((v, k) => {
+          v.chip.style.transform = `translate(${spots[k].x}px, ${spots[k].y}px) translate(-50%, -100%)`;
+        });
+        if (leadRef.current) {
+          drawChipLeads(
+            leadRef.current,
+            vis.map((v, k) => ({ ax: v.ax, ay: v.ay, lx: spots[k].x, ly: spots[k].y, active: v.i === indexRef.current })),
+          );
         }
       }
       raf = requestAnimationFrame(tick);
@@ -1186,6 +1316,7 @@ function NearbyItemChips({
   }, [project]);
   return (
     <div className="endfield-worldchips" ref={root}>
+      <canvas className="endfield-nearleads" ref={leadRef} />
       <div className="endfield-worldchips-hint">{hint}</div>
       {items.map((it, i) => (
         <button
@@ -2480,6 +2611,7 @@ export default function EndfieldPage() {
     let raf = 0;
     let last = performance.now();
     let lastDir = ""; // 菜单摇杆导航的上一次方向（边沿触发）
+    let lastSelDir = ""; // 普通模式下十字键/方向键直选物品的上一次方向
     let lastViewDir = ""; // 视角面板摇杆导航的上一次方向
     let viewRepeat = 0; // 视角面板滑杆按住连调的计时
     let lastHD = 0; // 手持物品调高度的上一次方向
@@ -2536,6 +2668,41 @@ export default function EndfieldPage() {
         if (pad.dd) return "D";
         if (Math.hypot(pad.ax, pad.ay) <= 0.55) return "";
         return Math.abs(pad.ax) > Math.abs(pad.ay) ? (pad.ax > 0 ? "R" : "L") : pad.ay > 0 ? "D" : "U";
+      };
+      // 屏幕方向选物：从屏幕中心往 dir 找最近的就近物品（普通模式十字键/方向键免 Y 入场用）
+      const screenDirPick = (items: PlacedItem[], dir: string) => {
+        const cx = window.innerWidth / 2;
+        const cy = window.innerHeight / 2;
+        let best = -1;
+        let bestScore = Infinity;
+        items.forEach((it, i) => {
+          const proj = projectRef.current;
+          const p = proj ? itemAnchorScreen(it, proj) : null;
+          if (!p) return;
+          const score = dirScore(p.x - cx, p.y - cy, dir);
+          if (score >= 0 && score < bestScore) { bestScore = score; best = i; }
+        });
+        return best >= 0 ? best : 0;
+      };
+      // 就近浮标 items 阶段的空间导航：从当前项的屏幕位置往 dir 找最近项，按空间顺序跳
+      const itemsSpatialIndex = (dir: string) => {
+        const proj = projectRef.current;
+        const ids = st.objectItemIds;
+        if (!proj || !ids.length) return st.objectIndex;
+        const curItem = st.placed.find((row) => row.id === ids[st.objectIndex]);
+        const cp = curItem ? itemAnchorScreen(curItem, proj) : null;
+        if (!cp) return st.objectIndex;
+        let best = -1;
+        let bestScore = Infinity;
+        ids.forEach((id, i) => {
+          if (i === st.objectIndex) return;
+          const it = st.placed.find((row) => row.id === id);
+          const p = it ? itemAnchorScreen(it, proj) : null;
+          if (!p) return;
+          const score = dirScore(p.x - cp.x, p.y - cp.y, dir);
+          if (score >= 0 && score < bestScore) { bestScore = score; best = i; }
+        });
+        return best >= 0 ? best : st.objectIndex;
       };
       const cycleInvCategory = (delta: number) => {
         setInvCategory((current) => {
@@ -2668,15 +2835,40 @@ export default function EndfieldPage() {
               setHeldRot((r) => r + rotDelta);
             }
           }
-        } else if ((edge("y") || fNow) && mesh) {
-          const near = nearbyPickupItems(st.placed, mesh.position);
-          if (near.length) {
-            setObjectItemIds(near.map((it) => it.id));
-            setObjectTargetId(near[0].id);
-            setObjectPart(0);
-            setObjectIndex(0);
-            setObjectStage(near.length > 1 ? "items" : "actions");
-            setItemMode("object");
+        } else if (mesh) {
+          // 十字键/方向键：不用先按 Y——直接按屏幕方向选就近物品进操作/选择
+          const selDir = (pad.du ? "U" : pad.dd ? "D" : pad.dl ? "L" : pad.dr ? "R" : "") || arrowDir || "";
+          if (selDir !== lastSelDir) {
+            lastSelDir = selDir;
+            if (selDir) {
+              const near = nearbyPickupItems(st.placed, mesh.position);
+              if (near.length === 1) {
+                setObjectItemIds([near[0].id]);
+                setObjectTargetId(near[0].id);
+                setObjectPart(0);
+                setObjectIndex(0);
+                setObjectStage("actions");
+                setItemMode("object");
+              } else if (near.length > 1) {
+                setObjectItemIds(near.map((it) => it.id));
+                setObjectTargetId(near[0].id);
+                setObjectIndex(screenDirPick(near, selDir));
+                setObjectPart(0);
+                setObjectStage("items");
+                setItemMode("object");
+              }
+            }
+          }
+          if (edge("y") || fNow) {
+            const near = nearbyPickupItems(st.placed, mesh.position);
+            if (near.length) {
+              setObjectItemIds(near.map((it) => it.id));
+              setObjectTargetId(near[0].id);
+              setObjectPart(0);
+              setObjectIndex(0);
+              setObjectStage(near.length > 1 ? "items" : "actions");
+              setItemMode("object");
+            }
           }
         }
         // B=返回（键盘 Esc）：第一人称退回第三人称
@@ -2758,8 +2950,14 @@ export default function EndfieldPage() {
           return;
         }
         const dir = stickDir() || arrowDir || "";
-        if (dir && dir !== lastDir && (dir === "U" || dir === "D")) {
-          setObjectIndex((i) => Math.min(rows.length - 1, Math.max(0, i + (dir === "D" ? 1 : -1))));
+        if (dir && dir !== lastDir) {
+          if (st.objectStage === "items") {
+            // 环境浮标：上下左右按屏幕空间顺序跳到那个方向的最近项
+            const next = itemsSpatialIndex(dir);
+            if (next !== st.objectIndex) setObjectIndex(next);
+          } else if (dir === "U" || dir === "D") {
+            setObjectIndex((i) => Math.min(rows.length - 1, Math.max(0, i + (dir === "D" ? 1 : -1))));
+          }
         }
         lastDir = dir;
         if (edge("a") || enterNow || fNow) {
@@ -3166,6 +3364,14 @@ export default function EndfieldPage() {
             padConnected={padConnected}
             promptEl={promptElRef}
             labelsEl={nearLabelsRef}
+            onLabelPick={(id) => {
+              setObjectItemIds([id]);
+              setObjectTargetId(id);
+              setObjectStage("actions");
+              setObjectIndex(0);
+              setObjectPart(0);
+              setItemMode("object");
+            }}
             onNearItem={setNearItemId}
             onPickupCritter={pickupCritter}
             draggingId={draggingId}
