@@ -7533,6 +7533,38 @@ const server = createServer(async (req, res) => {
       { name: "mech_video_build", dir: path.join(codeRoot, "mech_video_build") },
     ];
   };
+  // 在线视频清单：.local/math-videos-online.json（gitignored，改文件即生效，不用重启/重发版）
+  // 每条形如 { "title": "...", "url": "https://...mp4|m3u8", "group": "B站收藏" }
+  //       或 { "title": "...", "bvid": "BV1xx4y1G7xx", "group": "B站" }（页面嵌 bilibili 播放器）
+  const MATH_VIDEOS_ONLINE_PATH = path.join(PROJECT_ROOT, ".local", "math-videos-online.json");
+  const loadMathVideosOnline = async () => {
+    try {
+      const conf = JSON.parse((await fs.readFile(MATH_VIDEOS_ONLINE_PATH, "utf8")).replace(/^\uFEFF/, ""));
+      const list = Array.isArray(conf) ? conf : conf?.items;
+      if (!Array.isArray(list)) return [];
+      const out = [];
+      list.forEach((it, i) => {
+        const url = String(it?.url ?? "").trim();
+        const bvid = String(it?.bvid ?? it?.bv ?? "").trim();
+        if (!/^https?:\/\//i.test(url) && !bvid) return;
+        out.push({
+          id: `online/${i}`,
+          repo: "online",
+          source: bvid ? "bilibili" : "url",
+          lesson: String(it?.group ?? ""),
+          file: "",
+          title: String(it?.title ?? "") || bvid || url,
+          url,
+          bvid,
+          size: 0,
+          mtimeMs: Number(it?.mtimeMs) || 0,
+        });
+      });
+      return out;
+    } catch {
+      return []; // 没有清单文件/JSON 写错就当作没有在线视频
+    }
+  };
   // id = "<repo>/<仓库内相对路径>.mp4"；只允许落在白名单仓库内，防 ../ 越界读盘
   const mathVideoFilePath = (id) => {
     const segs = String(id).split("/");
@@ -7588,6 +7620,7 @@ const server = createServer(async (req, res) => {
           await collect(root, path.join(root.dir, ent.name), ent.name);
         }
       }
+      items.push(...(await loadMathVideosOnline()));
       items.sort((a, b) => b.mtimeMs - a.mtimeMs);
       json(res, 200, { ok: true, items });
     } catch (err) {

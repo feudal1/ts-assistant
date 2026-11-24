@@ -13,6 +13,12 @@ export type MathVideoItem = {
   title: string;
   size: number;
   mtimeMs: number;
+  /** 缺省=本地成片；"url"=在线直链（mp4/m3u8）、"bilibili"=B 站 bvid */
+  source?: "local" | "url" | "bilibili";
+  /** source==="url" 时的在线播放地址（mp4 直链或 m3u8） */
+  url?: string;
+  /** source==="bilibili" 时的 BV 号，页面嵌 player.bilibili.com 播放器 */
+  bvid?: string;
 };
 
 export type MathVideoListData = {

@@ -1,9 +1,12 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import Hls from "hls.js";
 import { fetchMathVideoList, mathVideoFileUrl, type MathVideoItem } from "./mathVideosApi";
 
 /**
  * 「数学视频」页：浏览/播放讲题视频仓库（phil_video_build 数学、mech_video_build 机械原理）
- * 生成的成片 mp4。列表与文件流来自 chat-proxy 的 /api/math-videos（带 Range，可拖进度条）。
+ * 生成的成片 mp4，外加服务器 .local/math-videos-online.json 里维护的在线视频
+ * （mp4/m3u8 直链走 video 标签，B 站 bvid 嵌 player.bilibili.com 播放器）。
+ * 列表与本地文件流来自 chat-proxy 的 /api/math-videos（带 Range，可拖进度条）。
  */
 
 function pad2(n: number): string {
@@ -25,7 +28,32 @@ function formatDate(ms: number): string {
 function repoLabel(repo: string): string {
   if (repo === "mech_video_build") return "机械原理讲解";
   if (repo === "phil_video_build") return "数学精讲";
+  if (repo === "online") return "在线视频";
   return repo;
+}
+
+/** 本地成片与在线直链共用的 video 播放器；m3u8 在非 Safari 上挂 hls.js */
+function StreamVideo({ item }: { item: MathVideoItem }) {
+  const ref = useRef<HTMLVideoElement>(null);
+  const src = item.source === "url" && item.url ? item.url : mathVideoFileUrl(item.id);
+  const isHls = /\.m3u8($|\?)/i.test(src);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || !isHls || el.canPlayType("application/vnd.apple.mpegurl")) return;
+    const hls = new Hls();
+    hls.loadSource(src);
+    hls.attachMedia(el);
+    return () => hls.destroy();
+  }, [src, isHls]);
+  return (
+    <video
+      ref={ref}
+      src={src}
+      controls
+      autoPlay
+      style={{ display: "block", width: "100%", maxHeight: 560, aspectRatio: "16/9", background: "#000" }}
+    />
+  );
 }
 
 const CARD_BTN_BASE: React.CSSProperties = {
@@ -92,7 +120,7 @@ export default function MathVideosPage() {
     <div style={{ padding: "16px 20px 40px", maxWidth: 1080, margin: "0 auto" }}>
       <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
         <div style={{ fontSize: 16, fontWeight: 600 }}>数学视频</div>
-        <span style={{ fontSize: 12, color: "#86909c" }}>共 {items.length} 部成片</span>
+        <span style={{ fontSize: 12, color: "#86909c" }}>共 {items.length} 条</span>
         <div style={{ flex: 1 }} />
         <input
           value={search}
@@ -137,13 +165,16 @@ export default function MathVideosPage() {
             background: "#000",
           }}
         >
-          <video
-            key={selected.id}
-            src={mathVideoFileUrl(selected.id)}
-            controls
-            autoPlay
-            style={{ display: "block", width: "100%", maxHeight: 560, aspectRatio: "16/9", background: "#000" }}
-          />
+          {selected.source === "bilibili" && selected.bvid ? (
+            <iframe
+              key={selected.id}
+              src={`https://player.bilibili.com/player.html?bvid=${encodeURIComponent(selected.bvid)}&autoplay=1&danmaku=0&high_quality=1`}
+              allowFullScreen
+              style={{ display: "block", width: "100%", aspectRatio: "16/9", border: "none", background: "#000" }}
+            />
+          ) : (
+            <StreamVideo key={selected.id} item={selected} />
+          )}
           <div
             style={{
               display: "flex",
@@ -157,7 +188,8 @@ export default function MathVideosPage() {
             <span style={{ fontWeight: 600 }}>{selected.title}</span>
             <span style={{ fontSize: 11, color: "#86909c" }}>
               {repoLabel(selected.repo)}
-              {selected.lesson ? ` · ${selected.lesson}` : ""} · {formatSize(selected.size)}
+              {selected.lesson ? ` · ${selected.lesson}` : ""}
+              {selected.size > 0 ? ` · ${formatSize(selected.size)}` : ""}
             </span>
           </div>
         </div>
@@ -209,7 +241,11 @@ export default function MathVideosPage() {
                   ) : null}
                   <span style={{ flex: 1 }} />
                   <span style={{ flexShrink: 0, fontSize: 11, color: "#86909c" }}>
-                    {formatSize(it.size)} · {formatDate(it.mtimeMs)}
+                    {it.source === "bilibili"
+                      ? "B站 · 在线"
+                      : it.source === "url"
+                        ? "在线"
+                        : `${formatSize(it.size)} · ${formatDate(it.mtimeMs)}`}
                   </span>
                 </button>
               );
@@ -220,7 +256,7 @@ export default function MathVideosPage() {
 
       {!loading && !hint && items.length === 0 ? (
         <div style={{ marginTop: 30, fontSize: 13, color: "#86909c", textAlign: "center" }}>
-          没有找到成片 mp4（扫描 phil_video_build / mech_video_build 各课目录）
+          没有找到成片 mp4（扫描 phil_video_build / mech_video_build 各课目录），在线视频在 .local/math-videos-online.json 里加
         </div>
       ) : null}
     </div>

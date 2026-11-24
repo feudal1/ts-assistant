@@ -38,6 +38,7 @@
     "dotenv": "^17.4.2",
     "exceljs": "^4.4.0",
     "fast-xml-parser": "^4.5.0",
+    "hls.js": "^1.7.4",
     "html-to-image": "^1.11.13",
     "jspdf": "^4.2.1",
     "katex": "^0.19.0",
