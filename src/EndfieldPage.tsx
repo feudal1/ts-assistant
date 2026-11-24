@@ -741,6 +741,7 @@ function PickupPromptWatcher({
   enabled,
   padConnected,
   promptEl,
+  labelsEl,
   onNearItem,
 }: {
   object: THREE.Object3D | null;
@@ -750,6 +751,8 @@ function PickupPromptWatcher({
   enabled: boolean;
   padConnected: boolean;
   promptEl: RefObject<HTMLDivElement | null>;
+  /** 附近物品的环境名字浮标层：不用按 Y，靠近就实时挂名字（最近的件由提示气泡覆盖） */
+  labelsEl?: RefObject<HTMLDivElement | null>;
   onNearItem: (id: string | null) => void;
 }) {
   const camera = useThree((s) => s.camera);
@@ -762,6 +765,8 @@ function PickupPromptWatcher({
     nameEl: null as HTMLElement | null,
     companionPickupId: "",
     lastCritterWander: 0,
+    labelKey: "",
+    labelItems: [] as PlacedItem[],
   });
   useFrame(({ clock }) => {
     const el = promptEl.current;
@@ -784,6 +789,41 @@ function PickupPromptWatcher({
     }
     const nearList = enabled && object ? nearbyPickupItems(items.filter((item) => !item.pickup || companion), object.position) : [];
     const near = nearList[0] ?? null;
+    // 附近零件的实时名字浮标：除最近那件（提示气泡已覆盖）外，其余名字直接挂世界锚点上
+    const layer = labelsEl?.current;
+    if (layer) {
+      const want = nearList.slice(1, 13);
+      const key = want.map((it) => it.id).join("|");
+      if (key !== s.labelKey) {
+        s.labelKey = key;
+        s.labelItems = want;
+        layer.replaceChildren(
+          ...want.map((it) => {
+            const chip = document.createElement("div");
+            chip.className = "endfield-nearlabel";
+            chip.textContent = it.name;
+            return chip;
+          }),
+        );
+      }
+      const chipEls = layer.children;
+      for (let i = 0; i < s.labelItems.length; i++) {
+        const chip = chipEls[i] as HTMLElement | undefined;
+        const it = s.labelItems[i];
+        if (!chip || !it) continue;
+        const box = itemLocalBox(it);
+        const anchorY = (it.posY ?? 0) + Math.min(box.max.y, 26) + 1.2;
+        const p = s.v.set(it.position[0], anchorY, it.position[1]).project(camera);
+        if (p.z > 1) {
+          chip.style.opacity = "0";
+          continue;
+        }
+        const x = (p.x * 0.5 + 0.5) * size.width;
+        const y = (-p.y * 0.5 + 0.5) * size.height - 6;
+        chip.style.transform = `translate3d(${x.toFixed(1)}px, ${y.toFixed(1)}px, 0) translate(-50%, -100%)`;
+        chip.style.opacity = "1";
+      }
+    }
     if (companion && (companion.userData.aiAction === "follow" || companion.userData.aiAction === "explore")) {
       const target = nearestPickupItem(items.filter((item) => item.pickup), companion.position);
       if (target && s.companionPickupId !== target.id && Math.hypot(target.position[0] - companion.position.x, target.position[1] - companion.position.z) < 4) {
@@ -843,6 +883,7 @@ function EndfieldScene({
   pickupEnabled,
   padConnected,
   promptEl,
+  labelsEl,
   onNearItem,
   draggingId,
   onItemDown,
@@ -894,6 +935,7 @@ function EndfieldScene({
   pickupEnabled: boolean;
   padConnected: boolean;
   promptEl: RefObject<HTMLDivElement | null>;
+  labelsEl?: RefObject<HTMLDivElement | null>;
   onNearItem: (id: string | null) => void;
   draggingId: string | null;
   onItemDown: (id: string) => void;
@@ -1015,6 +1057,7 @@ function EndfieldScene({
         enabled={pickupEnabled}
         padConnected={padConnected}
         promptEl={promptEl}
+        labelsEl={labelsEl}
         onNearItem={onNearItem}
       />
       {bounds ? <CameraRig bounds={bounds} resetKey={resetKey} /> : null}
@@ -1313,6 +1356,7 @@ export default function EndfieldPage() {
   /** 命令栏当前高亮命令 */
   const [cmdIndex, setCmdIndex] = useState(0);
   const promptElRef = useRef<HTMLDivElement | null>(null);
+  const nearLabelsRef = useRef<HTMLDivElement | null>(null);
   /** 世界点→屏幕像素投影（Canvas 里的 ProjectorBridge 注册；框选命中判定用） */
   const projectRef = useRef<((x: number, y: number, z: number) => { x: number; y: number; behind: boolean }) | null>(null);
   /** 框选：手柄准星位置 / 已定第一角 / 鼠标拖拽起点（屏幕 px） */
@@ -3069,6 +3113,7 @@ export default function EndfieldPage() {
             pickupEnabled={itemMode === "normal" && !draggingId && !heldItem}
             padConnected={padConnected}
             promptEl={promptElRef}
+            labelsEl={nearLabelsRef}
             onNearItem={setNearItemId}
             onPickupCritter={pickupCritter}
             draggingId={draggingId}
@@ -3116,6 +3161,7 @@ export default function EndfieldPage() {
         {stage?.userData.feudalworldBuiltin ? (
           <VillageMinimap stage={stage} player={model} />
         ) : null}
+        <div className="endfield-nearlabels" ref={nearLabelsRef} />
         <div className="endfield-pickup-prompt" ref={promptElRef}>
           <span className="endfield-pickup-key">Y</span>
           <span>
