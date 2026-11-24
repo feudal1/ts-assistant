@@ -19,7 +19,8 @@ import { verticalStep } from "../feudalworld/verticalMotion";
 
 const DEADZONE = 0.18;
 /** MMD 模型身高约 20 units，跑速取真人慢跑的观感值 */
-const BASE_SPEED = 9;
+const BASE_SPEED = 12;
+const RUN_MULT = 2.5;
 const TURN_SMOOTH = 10;
 const FOLLOW_SMOOTH = 8;
 /** 四号谷地整张约 2km，对角一半留一点余量（场景单位：1.6m 角色 ≈ 20） */
@@ -272,7 +273,7 @@ export function CharacterController({
         .addScaledVector(s.right, ax);
       if (s.move.lengthSq() > 1e-6) {
         s.move.normalize();
-        const speed = (worldCollision ? 38 : BASE_SPEED) * (running ? 2 : 1) * (riding?.speed ?? 1);
+        const speed = (worldCollision ? 50 : BASE_SPEED) * (running ? RUN_MULT : 1) * (riding?.speed ?? 1);
         const step = speed * magnitude * dt;
         if (movementAllowed) {
           const oldX = object.position.x;
@@ -375,7 +376,7 @@ export function CharacterController({
     const locomotion = object.userData.feudalLocomotion as LocomotionRuntime | undefined;
     if (locomotion) {
       const state = riding || driving ? "idle" : jump.time >= 0 ? "jump" : moving ? (running ? "run" : "walk") : playing ? "walk" : "idle";
-      const baseSpeed = (worldCollision ? 38 : BASE_SPEED) * (state === "run" ? 2 : 1);
+      const baseSpeed = (worldCollision ? 50 : BASE_SPEED) * (state === "run" ? RUN_MULT : 1);
       updateLocomotion(locomotion, state, moving ? actualSpeed / baseSpeed : 0.5);
       if (helper?.objects.has(object)) {
         helper.enable?.("ik", Boolean(locomotion.ik[state]));
@@ -396,7 +397,7 @@ export function CharacterController({
             action.fadeIn(0.15);
           }
           stopBlendRef.current = 0;
-          mixer.timeScale = actualSpeed / (worldCollision ? 38 : BASE_SPEED);
+          mixer.timeScale = actualSpeed / (worldCollision ? 50 : BASE_SPEED);
         } else if (playing) {
           if (action && !action.isRunning()) action.reset().fadeIn(0.15).play();
           mixer.timeScale = 0.25;
