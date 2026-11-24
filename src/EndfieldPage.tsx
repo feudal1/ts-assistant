@@ -1103,21 +1103,82 @@ export default function EndfieldPage() {
   const fetchView = useCallback(async () => {
     try {
       const res = await fetch("/api/endfield/view");
-      if (!res.ok) return { model: "", scene: "" };
-      const data = (await res.json()) as { model?: string; scene?: string };
-      return { model: data.model ?? "", scene: data.scene ?? "" };
+      if (!res.ok) return { model: "", scene: "", placed: [] };
+      const data = (await res.json()) as { model?: string; scene?: string; placed?: unknown };
+      return { model: data.model ?? "", scene: data.scene ?? "", placed: Array.isArray(data.placed) ? data.placed : [] };
     } catch {
-      return { model: "", scene: "" };
+      return { model: "", scene: "", placed: [] };
     }
   }, []);
 
-  const publishView = useCallback((patch: { model?: string; scene?: string }) => {
+  const publishView = useCallback((patch: { model?: string; scene?: string; placed?: unknown[] }) => {
     void fetch("/api/endfield/view", {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
+      keepalive: true,
       body: JSON.stringify(patch),
     });
   }, []);
+
+  /** 摆放物序列化（几何/贴图不存，按 source+key 重建；位置/朝向/悬空高/坡面定义带全） */
+  const serializePlaced = useCallback((list: PlacedItem[]) =>
+    list.map((item) => ({
+      name: item.name,
+      source: item.source ?? "part",
+      ...(item.key != null ? { key: item.key } : {}),
+      ...(item.projectPath ? { projectPath: item.projectPath } : {}),
+      ...(item.ramp ? { ramp: item.ramp } : {}),
+      position: item.position,
+      rotY: item.rotY,
+      ...(item.posY ? { posY: item.posY } : {}),
+    })), []);
+
+  /** 开页恢复上次摆放：几何按 source 重取，单件失败跳过不拖垮整批 */
+  const restorePlaced = useCallback(async (rows: unknown[]) => {
+    const list: PlacedItem[] = [];
+    for (const raw of rows) {
+      const row = raw as Partial<PlacedItem>;
+      if (!row?.name || !Array.isArray(row.position) || row.position.length !== 2) continue;
+      try {
+        const source = row.source ?? "part";
+        const key = row.key ?? "";
+        const geometry =
+          source === "weapon" ? await loadWeaponGeometry(key)
+          : source === "prop" ? await loadPropGeometry(key)
+          : source === "project" ? await loadFeudal3dProjectGeometry(key)
+          : source === "eng" ? await engItemGeometry(key)
+          : await loadFeudal3dItemGeometry(key);
+        const map = source === "weapon" ? await loadWeaponMap(key) : source === "prop" ? await loadPropMap(key) : null;
+        list.push({
+          id: `placed-restored-${list.length}`,
+          name: String(row.name),
+          source,
+          key,
+          projectPath: row.projectPath,
+          ramp: row.ramp,
+          geometry,
+          map,
+          position: [Number(row.position[0]) || 0, Number(row.position[1]) || 0],
+          rotY: Number(row.rotY) || 0,
+          posY: Number.isFinite(row.posY) ? Number(row.posY) : 0,
+        });
+      } catch { /* 单件几何取不到就跳过 */ }
+    }
+    if (!mountedRef.current || !list.length) return;
+    // 恢复耗时 ~1s，期间用户可能已放了东西——合并而不是覆盖
+    setPlacedItems((cur) => (cur.length ? [...cur, ...list] : list));
+    setStatus({ kind: "idle", message: `已恢复 ${list.length} 件摆放物` });
+  }, []);
+
+  /** 摆放变化即存（view.json 里的 placed 字段，800ms 去抖；keepalive 保证关页前最后一笔也发出去） */
+  const placedHydratedRef = useRef(false);
+  useEffect(() => {
+    if (!placedHydratedRef.current) return;
+    const timer = setTimeout(() => {
+      publishView({ placed: serializePlaced(placedItems) });
+    }, 800);
+    return () => clearTimeout(timer);
+  }, [placedItems, publishView, serializePlaced]);
 
   /** 拉模型库与动作清单；清单有变化才更新下拉（页面保持打开，不重导模型） */
   const fetchLists = useCallback(async () => {
@@ -1217,8 +1278,11 @@ export default function EndfieldPage() {
         setSceneIndex(at >= 0 ? at : 0);
         await applyScene(preferred);
       }
+      void restorePlaced(shared.placed ?? []);
+      // 恢复动作已取到持久化数据，此后的 placedItems 变化都该写回
+      placedHydratedRef.current = true;
     })();
-  }, [applyScene, fetchLists, fetchSceneList, fetchView, loadLibraryPmx]);
+  }, [applyScene, fetchLists, fetchSceneList, fetchView, loadLibraryPmx, restorePlaced]);
 
   // 轮询清单：往 motions/models/scenes 里新丢文件，几秒内出现在下拉里，页面不用刷新重导
   useEffect(() => {

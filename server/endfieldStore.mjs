@@ -451,23 +451,50 @@ async function readView(root) {
   let model = "";
   let scene = "";
   let updatedAt = "";
+  let placed = [];
   try {
     const parsed = JSON.parse(await fs.readFile(path.join(root, VIEW_FILE), "utf8"));
     model = typeof parsed.model === "string" ? parsed.model : "";
     scene = typeof parsed.scene === "string" ? parsed.scene : "";
     updatedAt = parsed.updatedAt || "";
+    if (Array.isArray(parsed.placed)) placed = parsed.placed;
   } catch {
-    return { model: "", scene: "", updatedAt: "" };
+    return { model: "", scene: "", updatedAt: "", placed: [] };
   }
   if (model && (await isPropModelPath(root, model))) {
     const fallback = firstCharacterFile(await readModelDirs(root));
     if (fallback && fallback !== model) return writeView(root, { model: fallback, scene });
-    return { model: "", scene, updatedAt };
+    return { model: "", scene, updatedAt, placed };
   }
   if (scene && !(await isSceneName(root, scene))) {
     scene = "";
   }
-  return { model, scene, updatedAt };
+  return { model, scene, updatedAt, placed };
+}
+
+/** view.json 里的摆放物字段：只收白名单键，位置必须是 [x,z] 数对 */
+function sanitizePlacedItems(raw) {
+  if (!Array.isArray(raw)) return [];
+  const out = [];
+  for (const item of raw.slice(0, 500)) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) continue;
+    const pos = Array.isArray(item.position) && item.position.length === 2
+      ? [Number(item.position[0]) || 0, Number(item.position[1]) || 0]
+      : null;
+    if (!pos) continue;
+    const row = {
+      name: String(item.name ?? "").slice(0, 80),
+      source: ["weapon", "prop", "project", "part", "eng"].includes(item.source) ? item.source : "part",
+      position: pos,
+      rotY: Number(item.rotY) || 0,
+    };
+    if (item.key != null) row.key = String(item.key).slice(0, 200);
+    if (item.projectPath) row.projectPath = String(item.projectPath).slice(0, 400);
+    if (Number.isFinite(item.posY)) row.posY = Math.max(0, Math.min(160, Number(item.posY)));
+    if (item.ramp && typeof item.ramp === "object" && !Array.isArray(item.ramp)) row.ramp = item.ramp;
+    out.push(row);
+  }
+  return out;
 }
 
 async function isPropModelPath(root, rel) {
@@ -503,7 +530,8 @@ async function writeView(root, body = {}) {
     throw new Error("场景不存在");
   }
 
-  const out = { model: nextModel, scene: nextScene, updatedAt: new Date().toISOString() };
+  const placed = body.placed !== undefined ? sanitizePlacedItems(body.placed) : (current.placed ?? []);
+  const out = { model: nextModel, scene: nextScene, updatedAt: new Date().toISOString(), placed };
   await fs.writeFile(path.join(root, VIEW_FILE), JSON.stringify(out));
   return out;
 }

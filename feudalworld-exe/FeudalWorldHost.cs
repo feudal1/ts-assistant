@@ -575,6 +575,8 @@ internal static class FeudalWorldHost
             var doc = ReadViewDoc();
             if (put.ContainsKey("model")) doc["model"] = put["model"] as string ?? "";
             if (put.ContainsKey("scene")) doc["scene"] = put["scene"] as string ?? "";
+            if (put.TryGetValue("placed", out var pl) && pl is System.Collections.IList)
+                doc["placed"] = pl;
             doc["updatedAt"] = DateTime.UtcNow.ToString("o");
             var root = EndfieldRoot();
             var file = root != null
@@ -583,12 +585,7 @@ internal static class FeudalWorldHost
             try
             {
                 Directory.CreateDirectory(Path.GetDirectoryName(file));
-                File.WriteAllText(file, Json.Serialize(new Dictionary<string, object>
-                {
-                    ["model"] = doc.TryGetValue("model", out var m) ? m : "",
-                    ["scene"] = doc.TryGetValue("scene", out var s) ? s : "",
-                    ["updatedAt"] = doc["updatedAt"],
-                }), Encoding.UTF8);
+                File.WriteAllText(file, Json.Serialize(doc), Encoding.UTF8);
             }
             catch { }
             return JsonResp(200, doc);
@@ -597,10 +594,11 @@ internal static class FeudalWorldHost
         var model = cur.TryGetValue("model", out var mm) ? mm as string ?? "" : "";
         var scene = cur.TryGetValue("scene", out var ss) ? ss as string ?? "" : "";
         var updatedAt = cur.TryGetValue("updatedAt", out var uu) ? uu as string ?? "" : "";
+        var placed = cur.TryGetValue("placed", out var plc) && plc is System.Collections.IList ? plc : null;
         // 与服务端一致：模型文件不在本地就回落内置旅人，场景目录不在就回落河湾小镇
         if (model != "" && model != BuiltinModel && !ModelFileExists(model)) model = "";
         if (scene != "" && scene != VillageScene && !SceneDirExists(scene)) scene = "";
-        return JsonResp(200, new { model, scene, updatedAt });
+        return JsonResp(200, new { model, scene, updatedAt, placed });
     }
 
     // ---- 清单 ----
