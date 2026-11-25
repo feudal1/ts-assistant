@@ -1859,11 +1859,11 @@ export default function EndfieldPage() {
   const fetchView = useCallback(async () => {
     try {
       const res = await fetch("/api/endfield/view");
-      if (!res.ok) return { model: "", scene: "", placed: [] };
+      if (!res.ok) return null; // 失败必须返回 null：把「读不到」和「真的空」混为一谈会以空档覆盖存档
       const data = (await res.json()) as { model?: string; scene?: string; placed?: unknown };
       return { model: data.model ?? "", scene: data.scene ?? "", placed: Array.isArray(data.placed) ? data.placed : [] };
     } catch {
-      return { model: "", scene: "", placed: [] };
+      return null;
     }
   }, []);
 
@@ -1899,7 +1899,17 @@ export default function EndfieldPage() {
   const lostPlacedRowsRef = useRef<unknown[]>([]);
 
   /** 开页恢复上次摆放：几何按 source 重取；取不到的行留在 lostPlacedRowsRef 随下次写回保留，不丢档 */
+  const restoreBusyRef = useRef(false); // 开页恢复与轮询重试水合不并发
   const restorePlaced = useCallback(async (rows: unknown[]) => {
+    if (restoreBusyRef.current) return;
+    restoreBusyRef.current = true;
+    try {
+      await restorePlacedInner(rows);
+    } finally {
+      restoreBusyRef.current = false;
+    }
+  }, []);
+  const restorePlacedInner = async (rows: unknown[]) => {
     // 并行恢复：几十件逐个 await 会拉出十几秒的白屏加载；同 key 经 dedupe 合并（装配体 N 件只拉一次工程）
     const pending = new Map<string, Promise<unknown>>();
     const dedupe = <T,>(key: string, fn: () => Promise<T>): Promise<T> => {
@@ -2010,7 +2020,7 @@ export default function EndfieldPage() {
       kind: "idle",
       message: `已恢复 ${list.length} 件摆放物${lost.length ? `，${lost.length} 件恢复失败（数据仍在）` : ""}`,
     });
-  }, []);
+  };
 
   /** 摆放变化即存（view.json 里的 placed 字段，800ms 去抖；keepalive 保证关页前最后一笔也发出去） */
   const placedHydratedRef = useRef(false);
@@ -2107,21 +2117,22 @@ export default function EndfieldPage() {
         setStatus({ kind: "error", message: "模型库接口不可用（chat-proxy 8787）" });
         return;
       }
-      const firstPmx = shared.model || (lists.models[0]?.pmxFiles[0] ?? "");
+      const firstPmx = shared?.model || (lists.models[0]?.pmxFiles[0] ?? "");
       const preferredMotion = chooseMotionForModel(firstPmx, lists.motions);
       if (firstPmx) {
         setSelectedPmx(firstPmx);
         await loadLibraryPmx(firstPmx, preferredMotion?.file ?? "", preferredMotion?.mtimeMs);
       }
       const preferred =
-        sceneList.find((s) => s.name === shared.scene) ||
+        sceneList.find((s) => s.name === shared?.scene) ||
         sceneList[0];
       if (preferred) {
         const at = sceneList.findIndex((s) => s.name === preferred.name);
         setSceneIndex(at >= 0 ? at : 0);
         await applyScene(preferred);
       }
-      void restorePlaced(shared.placed ?? []);
+      // 只有真读到 view 才恢复——读档失败保持未水合（保存副作用不触发），等轮询重试
+      if (shared) void restorePlaced(shared.placed ?? []);
     })();
   }, [applyScene, fetchLists, fetchSceneList, fetchView, loadLibraryPmx, restorePlaced]);
 
@@ -2131,13 +2142,15 @@ export default function EndfieldPage() {
       async () => {
         const [lists, shared, sceneList] = await Promise.all([fetchLists(), fetchView(), fetchSceneList()]);
         if (!mountedRef.current) return;
-        if (shared.model && shared.model !== loadedModelPathRef.current) {
+        // 开页时接口抖动没读到存档：这里每 4s 重试水合，接口回来摆放自然恢复（此前会拿空档覆盖存档）
+        if (!placedHydratedRef.current && shared) void restorePlaced(shared.placed ?? []);
+        if (shared?.model && shared.model !== loadedModelPathRef.current) {
           setSelectedPmx(shared.model);
           const preferredMotion = chooseMotionForModel(shared.model, lists?.motions ?? motionsRef.current);
           await loadLibraryPmx(shared.model, preferredMotion?.file ?? "", preferredMotion?.mtimeMs);
           return;
         }
-        if (shared.scene && shared.scene !== sceneName) {
+        if (shared?.scene && shared.scene !== sceneName) {
           const entry = sceneList.find((s) => s.name === shared.scene);
           if (entry) {
             const at = sceneList.findIndex((s) => s.name === entry.name);

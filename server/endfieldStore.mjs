@@ -556,7 +556,13 @@ async function writeView(root, body = {}) {
 
   const placed = body.placed !== undefined ? sanitizePlacedItems(body.placed) : (current.placed ?? []);
   const out = { model: nextModel, scene: nextScene, updatedAt: new Date().toISOString(), placed };
-  await fs.writeFile(path.join(root, VIEW_FILE), JSON.stringify(out));
+  // 覆盖前留一版滚动备份——placed 曾因为「读档失败→空档水合→自动写回」被清空过
+  const viewPath = path.join(root, VIEW_FILE);
+  const prev = await fs.readFile(viewPath).catch(() => null);
+  if (prev?.length && !prev.equals(Buffer.from(JSON.stringify(out)))) {
+    await fs.writeFile(path.join(root, "view.bak.json"), prev).catch(() => {});
+  }
+  await fs.writeFile(viewPath, JSON.stringify(out));
   return out;
 }
 
