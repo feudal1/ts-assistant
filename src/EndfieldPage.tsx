@@ -2365,6 +2365,7 @@ export default function EndfieldPage() {
     heldOffset: [0, 0] as [number, number],
     heldRot: 0,
     selIds: [] as string[],
+    selId: null as string | null,
     cmdIndex: 0,
   });
   invStateRef.current = {
@@ -2394,6 +2395,7 @@ export default function EndfieldPage() {
     heldOffset: [heldOffset[0], heldOffset[1]],
     heldRot,
     selIds: selectedIds,
+    selId: selectedItemId,
     cmdIndex,
   };
   const modelChoicesRef = useRef(modelChoices);
@@ -3095,6 +3097,11 @@ export default function EndfieldPage() {
       }
 
       if (st.mode === "normal") {
+        // 选中(itemchip)时 B/Esc 取消选中——选中态 WASD/摇杆是挪物品不是走人，不给出口就像被冻住
+        if ((edge("b") || escNow) && st.selId && !st.held) {
+          setSelectedItemId(null);
+          return;
+        }
         if (st.held) {
           // B/Esc 取消放置：场上拿的放回原位，物品栏拿的直接收回
           if (edge("b") || escNow) {
@@ -4375,6 +4382,7 @@ export default function EndfieldPage() {
         {selectedPlaced ? (
           <div className="endfield-itemchip">
             <span title={selectedPlaced.name}>选中：{selectedPlaced.name}</span>
+            <span className="endfield-itemchip-hint">WASD/摇杆挪位置 · B/Esc 取消选中</span>
             {selectedPlaced.key === "eng-platform" || selectedPlaced.key === "eng-glass-platform" ? (
               <button
                 type="button"
