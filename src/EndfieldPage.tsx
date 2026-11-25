@@ -13,7 +13,7 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
-import { MMDAnimationHelper } from "three-stdlib";
+import { GLTFLoader, mergeBufferGeometries, MMDAnimationHelper } from "three-stdlib";
 import * as THREE from "three";
 import { CharacterController, type MmdHelperLike } from "./endfield/CharacterController";
 import { AiCompanion, CompanionPanel, type CompanionCommand } from "./endfield/AiCompanion";
@@ -307,7 +307,7 @@ declare global {
 }
 
 type ItemOrigin = {
-  source?: "weapon" | "prop" | "project" | "part" | "eng";
+  source?: "weapon" | "prop" | "project" | "part" | "eng" | "lazy";
   key?: string;
   projectPath?: string;
   /** 工程物品自带的可行走斜面（物品局部定义，落地后换算成世界坡面） */
@@ -385,9 +385,46 @@ const INV_CATEGORIES = [
   { id: "parts", label: "零件和武器" },
   { id: "eng", label: "工程物品" },
   { id: "recent", label: "feudal3d最近项目" },
+  { id: "lazy", label: "懒石3D" },
 ] as const;
 
 type InvCategory = (typeof INV_CATEGORIES)[number]["id"];
+
+const LAZY3D_ORIGIN = "http://127.0.0.1:8897";
+const lazyGltfLoader = new GLTFLoader();
+
+/** 懒石 GLB(ArrayBuffer) → 合并 BufferGeometry：只留 position+normal 好跨 primitive 合并 */
+function parseLazyGlb(buf: ArrayBuffer): Promise<THREE.BufferGeometry> {
+  return new Promise((resolve, reject) => {
+    lazyGltfLoader.parse(buf, "", (gltf) => {
+      const geoms: THREE.BufferGeometry[] = [];
+      gltf.scene.updateMatrixWorld(true);
+      gltf.scene.traverse((o) => {
+        const mesh = o as THREE.Mesh;
+        if (!(mesh as { isMesh?: boolean }).isMesh) return;
+        const g = mesh.geometry.clone().applyMatrix4(mesh.matrixWorld);
+        const slim = new THREE.BufferGeometry();
+        slim.setAttribute("position", g.getAttribute("position"));
+        if (g.getAttribute("normal")) slim.setAttribute("normal", g.getAttribute("normal"));
+        if (g.getIndex()) slim.setIndex(g.getIndex());
+        geoms.push(slim);
+      });
+      if (!geoms.length) return reject(new Error("glb 里没有网格"));
+      const merged = geoms.length === 1 ? geoms[0] : mergeBufferGeometries(geoms, false);
+      if (!merged) return reject(new Error("几何合并失败"));
+      if (!merged.getAttribute("normal")) merged.computeVertexNormals();
+      resolve(merged);
+    }, (e) => reject(e instanceof Error ? e : new Error(String(e))));
+  });
+}
+
+/** 恢复用：只读服务端 GLB 缓存（提取过一次才有），没有就抛错让该行进 lost 待恢复 */
+async function loadLazyGlbGeometry(key: string): Promise<THREE.BufferGeometry> {
+  const pid = key.replace(/^lz-/, "");
+  const r = await fetch(`${getChatProxyDefaultOrigin()}/api/endfield/lazy-glb?id=${encodeURIComponent(pid)}`);
+  if (!r.ok) throw new Error("懒石模型尚未提取过");
+  return parseLazyGlb(await r.arrayBuffer());
+}
 
 function recentProjectThumb(path: string, thumbDataUrl?: string): string {
   if (thumbDataUrl) return thumbDataUrl;
@@ -1675,6 +1712,8 @@ export default function EndfieldPage() {
   const [viewSettings, setViewSettings] = useState({ tpDist: 50, tpHeight: 50, fpFov: 75 });
   const [restPose, setRestPose] = useState<Record<string, [number, number, number, number]> | null>(null);
   const [f3dItems, setF3dItems] = useState<Feudal3dItem[]>([]);
+  const [lazyItems, setLazyItems] = useState<Feudal3dItem[]>([]);
+  const [lazyPage, setLazyPage] = useState(1);
   const [recentItems, setRecentItems] = useState<Feudal3dItem[]>([]);
   const [invCategory, setInvCategory] = useState<InvCategory>("parts");
   const [thumbRev, setThumbRev] = useState(0);
@@ -1695,6 +1734,8 @@ export default function EndfieldPage() {
   const [sceneIndex, setSceneIndex] = useState(0);
   const [selectedItemId, setSelectedItemId] = useState<string | null>(null);
   const [draggingId, setDraggingId] = useState<string | null>(null);
+  const [liftCallId, setLiftCallId] = useState<string | null>(null);
+  const liftRecallFlag = useRef(false);
   const [nearItemId, setNearItemId] = useState<string | null>(null);
   /** 框选多选中的物品 id 集（LT 命令栏的 拿起所选/删除所选/取消选择 用它） */
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
@@ -1990,7 +2031,9 @@ export default function EndfieldPage() {
                     : key === "eng-glass-platform"
                       ? Promise.resolve(glassPlatformGeometry(Number(row.boardW) || PLATFORM_W, Number(row.boardL) || PLATFORM_L))
                       : engItemGeometry(key)))
-            : await dedupe(`i:${key}`, () => loadFeudal3dItemGeometry(key));
+            : source === "lazy"
+              ? await dedupe(`lz:${key}`, () => loadLazyGlbGeometry(key))
+              : await dedupe(`i:${key}`, () => loadFeudal3dItemGeometry(key));
           const map = source === "weapon" ? await dedupe(`wm:${key}`, () => loadWeaponMap(key)) : source === "prop" ? await dedupe(`pm:${key}`, () => loadPropMap(key)) : null;
           if (source === "project") {
             // 旧档整体装配：恢复时直接拆成独立子件物品（隐藏件跳过）
@@ -2412,7 +2455,7 @@ export default function EndfieldPage() {
   pickMotionRef.current = pickMotion;
   const pickSceneRef = useRef(pickScene);
   pickSceneRef.current = pickScene;
-  const shownItems = invCategory === "recent" ? recentItems : invCategory === "eng" ? engItemList() : f3dItems;
+  const shownItems = invCategory === "recent" ? recentItems : invCategory === "eng" ? engItemList() : invCategory === "lazy" ? lazyItems : f3dItems;
   /** 已放置工程物品的可行走坡面（世界坐标），交给角色控制器当地面走 */
   const itemRamps: WorldRamp[] = placedItems.flatMap((item) =>
     item.ramp
@@ -2428,6 +2471,44 @@ export default function EndfieldPage() {
   menuPagesRef.current = menuPages;
 
   /** 从物品栏把一件物品拿在手上（旧的先放回脚边） */
+    const lazyFrameRef = useRef<HTMLIFrameElement | null>(null);
+
+  /** 懒石3D 取几何：先查服务端 GLB 缓存；没有就挂隐藏 iframe 抓查看器 WebGL 缓冲导出（约1分钟），导完写缓存 */
+  const grabLazyGeometry = useCallback(async (pid: string, name: string) => {
+    const api = getChatProxyDefaultOrigin();
+    const cached = await fetch(`${api}/api/endfield/lazy-glb?id=${encodeURIComponent(pid)}`).catch(() => null);
+    if (cached?.ok) return parseLazyGlb(await cached.arrayBuffer());
+    setStatus({ kind: "loading", message: `提取懒石模型「${name}」（约1分钟）…` });
+    const detail = await fetch(`${api}/api/lazy3d-detail?id=${encodeURIComponent(pid)}`).then((r) => r.json());
+    const view3d = String(detail?.view3d || "");
+    if (!view3d) throw new Error("该项目没有 3D 预览");
+    const glb = await new Promise<ArrayBuffer>((resolve, reject) => {
+      const cleanup = () => {
+        window.clearTimeout(timer);
+        window.removeEventListener("message", onMsg);
+        lazyFrameRef.current?.remove();
+        lazyFrameRef.current = null;
+      };
+      const timer = window.setTimeout(() => { cleanup(); reject(new Error("懒石提取超时（4分钟）")); }, 240000);
+      const onMsg = (e: MessageEvent) => {
+        const d = e.data as { type?: string; glb?: ArrayBuffer; error?: string } | undefined;
+        if (!d || d.type !== "lzcap") return;
+        if (d.glb) { cleanup(); resolve(d.glb); }
+        else if (d.error) { cleanup(); reject(new Error(d.error)); }
+      };
+      window.addEventListener("message", onMsg);
+      const f = document.createElement("iframe");
+      // 不能甩到视口外：Chrome 对屏外 iframe 会停渲染，查看器永远不 draw；缩到角落近隐形即可
+      f.style.cssText = "position:fixed;right:0;bottom:0;width:64px;height:48px;border:0;opacity:0.03;pointer-events:none;";
+      f.src = `${view3d}#lzcap`;
+      document.body.appendChild(f);
+      lazyFrameRef.current = f;
+    });
+    // 缓存留档：下次直接读，摆放恢复也靠它
+    void fetch(`${api}/api/endfield/lazy-glb?id=${encodeURIComponent(pid)}`, { method: "POST", body: glb.slice(0) }).catch(() => {});
+    return parseLazyGlb(glb);
+  }, []);
+
   const takeItemInHand = useCallback(async (item: Feudal3dItem) => {
     setStatus({ kind: "loading", message: `正在取出 ${item.name}…` });
     try {
@@ -2442,7 +2523,9 @@ export default function EndfieldPage() {
                 ? item.key === "eng-elevator"
                   ? await liftGeometry(ELEVATOR_SHAFT)
                   : await engItemGeometry(item.key)
-                : await loadFeudal3dItemGeometry(item.key);
+                : item.source === "lazy"
+                  ? await grabLazyGeometry(item.key.replace(/^lz-/, ""), item.name)
+                  : await loadFeudal3dItemGeometry(item.key);
       const subParts = item.source === "project" ? (await loadFeudal3dProjectModel(item.key)).subParts : undefined;
       const map =
         item.source === "weapon" ? await loadWeaponMap(item.key) : item.source === "prop" ? await loadPropMap(item.key) : null;
@@ -2481,9 +2564,19 @@ export default function EndfieldPage() {
         message: err instanceof Error ? err.message : "物品加载失败",
       });
     }
-  }, []);
+  }, [grabLazyGeometry]);
   const takeRef = useRef(takeItemInHand);
   takeRef.current = takeItemInHand;
+
+  /** 物品栏选中分发：懒石翻页行先拦截，其他照旧上手 */
+  const pickInvItem = useCallback((item: Feudal3dItem) => {
+    if (item.key === "lznav-next") { setLazyPage((p) => p + 1); setMenuIndex(0); return; }
+    if (item.key === "lznav-prev") { setLazyPage((p) => Math.max(1, p - 1)); setMenuIndex(0); return; }
+    setItemMode("normal");
+    void takeItemInHand(item);
+  }, [takeItemInHand]);
+  const pickInvRef = useRef(pickInvItem);
+  pickInvRef.current = pickInvItem;
 
   const pickupPlaced = useCallback((item: PlacedItem) => {
     setPlacedItems((list) => list.filter((row) => row.id !== item.id));
@@ -2919,6 +3012,7 @@ export default function EndfieldPage() {
     let lastSelDir = ""; // 普通模式下十字键/方向键直选物品的上一次方向
     let lastLiftId = ""; // 脚下踩着的电梯 id（上梯提示只报一次）
     let liftMoving: { id: string; y: number } | null = null; // 电梯行驶中只挪网格：待松手提交 posY
+    let liftAuto: { id: string; target: number } | null = null; // 「降到我位置」自动滑行目标
     let lastViewDir = ""; // 视角面板摇杆导航的上一次方向
     let viewRepeat = 0; // 视角面板滑杆按住连调的计时
     let lastHD = 0; // 手持物品调高度的上一次方向
@@ -3166,19 +3260,26 @@ export default function EndfieldPage() {
           const lift = liftUnder(mesh.position, st.placed, placedMeshMap.current);
           const pull = lift ? null : pullLiftNear(mesh.position, st.placed, placedMeshMap.current);
           const activeLift = lift ?? pull;
+          setLiftCallId(pull ? pull.id : null);
           if (activeLift) {
             if (lastLiftId !== activeLift.id) {
               lastLiftId = activeLift.id;
-              setStatus({ kind: "idle", message: lift ? "电梯：十字键 ↑/↓ 升/降一层（一格井段）" : "电梯：十字键 ↓ 拉绳降下" });
+              setStatus({ kind: "idle", message: lift ? "电梯：十字键 ↑/↓ 升/降一层（一格井段）" : "电梯：十字键 ↓ 拉绳 · A/按钮 降到我位置" });
             }
+            // 「降到我位置」：点按钮或按 A/回车 → 轿厢自动滑到台面齐我脚的高度
+            if (pull && (edge("a") || enterNow || liftRecallFlag.current)) {
+              liftAuto = { id: pull.id, target: Math.max(0, mesh.position.y - 1.6) };
+            }
+            liftRecallFlag.current = false;
             const ld = (pad.du ? 1 : 0) - (pad.dd ? 1 : 0)
               + ((keysHeld.has("PageUp") || keysHeld.has("ArrowUp") ? 1 : 0) - (keysHeld.has("PageDown") || keysHeld.has("ArrowDown") ? 1 : 0));
             const ldir = pull ? Math.min(ld, 0) : ld; // 拉绳只能往下
-            if (liftMoving && (ld === 0 || liftMoving.id !== activeLift.id)) { // 松手或换目标时，把待提交的 posY 落进 state
+            if (liftMoving && liftMoving.id !== liftAuto?.id && (ld === 0 || liftMoving.id !== activeLift.id)) { // 松手或换目标时，把待提交的 posY 落进 state
               const mv = liftMoving; liftMoving = null;
               setPlacedItems((list) => list.map((i) => (i.id === mv.id ? { ...i, posY: mv.y } : i)));
             }
             if (ldir !== 0) {
+              if (liftAuto?.id === activeLift.id) liftAuto = null; // 同一台被手动接管才取消召回
               const g = placedMeshMap.current.get(activeLift.id);
               const cur = g ? g.position.y : (activeLift.posY ?? 0); // 以实时网格为准（state 提交有一帧滞后）
               const levels = [0];
@@ -3211,7 +3312,7 @@ export default function EndfieldPage() {
             }
           } else {
             lastLiftId = "";
-            if (liftMoving) { // 半途走下电梯也把已挪的 posY 提交
+            if (liftMoving && liftMoving.id !== liftAuto?.id) { // 半途走下电梯也把已挪的 posY 提交（召回滑行的那台除外）
               const mv = liftMoving; liftMoving = null;
               setPlacedItems((list) => list.map((i) => (i.id === mv.id ? { ...i, posY: mv.y } : i)));
             }
@@ -3238,6 +3339,34 @@ export default function EndfieldPage() {
               }
             }
           }
+          }
+          // 「降到我位置」自动滑行：独立于脚边状态，人走开也照样降到位；目标被拿起/删除才停
+          if (liftAuto) {
+            const target = st.placed.find((i) => i.id === liftAuto!.id);
+            const g = target && placedMeshMap.current.get(target.id);
+            if (!target || !g) {
+              liftAuto = null;
+            } else {
+              const cur = g.position.y;
+              const dir = liftAuto.target > cur + 0.01 ? 1 : liftAuto.target < cur - 0.01 ? -1 : 0;
+              if (!dir) liftAuto = null;
+              else {
+                const step = Math.min(24 * rawDt, 2.2) * dir;
+                const next = dir > 0 ? Math.min(cur + step, liftAuto.target) : Math.max(cur + step, liftAuto.target);
+                if (Math.abs(next - cur) > 0.001) {
+                  g.position.y = next; // 行驶中只挪网格：本帧射线就托得住人
+                  let ramp: WorldRamp | null = null, rd = 8;
+                  for (const r of itemRampsRef.current) {
+                    if (Math.hypot(r.cx - target.position[0], r.cz - target.position[1]) > 1) continue;
+                    const d = Math.abs(r.baseY - cur);
+                    if (d < rd) { rd = d; ramp = r; }
+                  }
+                  if (ramp) ramp.baseY = next;
+                  liftMoving = { id: target.id, y: next };
+                  if (Math.abs(next - liftAuto.target) <= 0.01) liftAuto = null;
+                }
+              }
+            }
           }
           if (edge("y") || fNow) {
             const near = nearbyPickupItems(st.placed, mesh.position);
@@ -3510,10 +3639,7 @@ export default function EndfieldPage() {
         lastDir = dir;
         if (edge("a") || enterNow) {
           const item = pageItems[st.index];
-          if (item) {
-            setItemMode("normal");
-            void takeRef.current(item);
-          }
+          if (item) pickInvRef.current(item);
         }
         if (edge("b") || escNow) setItemMode("wheel");
         return;
@@ -3570,6 +3696,36 @@ export default function EndfieldPage() {
       cancelled = true;
     };
   }, [itemMode]);
+
+  // 懒石3D 列表：进懒石页才拉，nav 行挂在列表尾（上一页/下一页）
+  useEffect(() => {
+    if (itemMode !== "inventory" || invCategory !== "lazy") return;
+    let cancelled = false;
+    void fetch(`${getChatProxyDefaultOrigin()}/api/lazy3d-list?page=${lazyPage}`)
+      .then((r) => r.json())
+      .then((d) => {
+        if (cancelled) return;
+        const list = Array.isArray(d?.items) ? (d.items as { id: string; title: string; thumb?: string }[]) : [];
+        const items = list.map((it) => ({
+          id: `lz-${it.id}`,
+          key: `lz-${it.id}`,
+          name: String(it.title || `项目${it.id}`),
+          hasMesh: true,
+          source: "lazy" as const,
+          thumb: String(it.thumb || "").replace("https://html.lazystones.com", LAZY3D_ORIGIN),
+        }));
+        const nav: Feudal3dItem[] = [];
+        if (lazyPage > 1) nav.push({ id: "lznav-prev", key: "lznav-prev", name: "‹ 上一页", hasMesh: true, source: "lazy" as const });
+        nav.push({ id: "lznav-next", key: "lznav-next", name: "下一页 ›", hasMesh: true, source: "lazy" as const });
+        setLazyItems([...items, ...nav]);
+      })
+      .catch(() => {
+        if (!cancelled) setLazyItems([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [itemMode, invCategory, lazyPage]);
 
   useEffect(() => {
     void refreshF3dItems();
@@ -4286,10 +4442,9 @@ export default function EndfieldPage() {
                     className={menuFocus === "grid" && i === menuIndex ? "endfield-inv-cell endfield-inv-cell--active" : "endfield-inv-cell"}
                     title={item.source === "project" ? item.key : item.name}
                     onClick={() => {
-                      setItemMode("normal");
                       const critter = critters.find((entry) => entry.id === item.id);
-                      if (critter) pickupCritter(critter.id);
-                      else void takeItemInHand(item);
+                      if (critter) { setItemMode("normal"); pickupCritter(critter.id); }
+                      else pickInvItem(item);
                     }}
                   >
                     <InventoryThumb item={item} rev={thumbRev} />
@@ -4405,6 +4560,15 @@ export default function EndfieldPage() {
             </button>
             <button type="button" className="endfield-itemchip-go" onClick={showSelectionInFeudal3d}>
               在 Feudal3D 中显示
+            </button>
+          </div>
+        ) : null}
+        {liftCallId ? (
+          <div className="endfield-itemchip endfield-itemchip--lift">
+            <span>电梯</span>
+            <span className="endfield-itemchip-hint">A/回车同样触发</span>
+            <button type="button" onClick={() => { liftRecallFlag.current = true; }}>
+              降到我位置
             </button>
           </div>
         ) : null}

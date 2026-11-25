@@ -171,6 +171,20 @@
   background: #c2410c;
 }
 
+.endfield-itemchip--lift {
+  left: auto;
+  right: 12px;
+}
+
+.endfield-itemchip--lift button {
+  border-color: #1d4ed8;
+  background: #2563eb;
+}
+
+.endfield-itemchip--lift button:hover {
+  background: #1d4ed8;
+}
+
 /* RT 圆形菜单 */
 .endfield-wheel {
   position: absolute;
