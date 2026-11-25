@@ -3032,7 +3032,7 @@ export default function EndfieldPage() {
           if (lift) {
             if (lastLiftId !== lift.id) {
               lastLiftId = lift.id;
-              setStatus({ kind: "idle", message: "电梯：十字键 ↑/↓ 升降到相邻层" });
+              setStatus({ kind: "idle", message: "电梯：十字键 ↑/↓ 升/降一层（一格井段）" });
             }
             const ld = (pad.du ? 1 : 0) - (pad.dd ? 1 : 0)
               + ((keysHeld.has("PageUp") || keysHeld.has("ArrowUp") ? 1 : 0) - (keysHeld.has("PageDown") || keysHeld.has("ArrowDown") ? 1 : 0));
@@ -3048,10 +3048,11 @@ export default function EndfieldPage() {
                 if (e.key !== "eng-elevator" || e.id === lift.id) continue; // 自己的 stale posY 不算层位
                 if (Math.hypot(e.position[0] - lift.position[0], e.position[1] - lift.position[1]) < 12) levels.push(e.posY ?? 0);
               }
-              // 目标 = 该方向最近的层位；按住持续滑（过层不停，一路到端头）
+              // 目标 = 该方向最近停靠位：相邻电梯层位，或当前 ±一格井段（单台也能上/下一层；上限 160 与 posY 存档一致）
+              const h = lift.liftH ?? ELEVATOR_SHAFT;
               const bound = ld > 0
-                ? Math.min(...levels.filter((l) => l > cur + 0.01))
-                : Math.max(...levels.filter((l) => l < cur - 0.01));
+                ? Math.min(...levels.filter((l) => l > cur + 0.01).concat([Math.min(160, cur + h)]))
+                : Math.max(...levels.filter((l) => l < cur - 0.01).concat([Math.max(0, cur - h)]));
               if (Number.isFinite(bound)) {
                 // 电梯走真实时间；单帧最多 2.2——再大就跳出人物脚部射线窗（3），人会被甩下轿厢
                 const step = Math.min(24 * rawDt, 2.2) * ld;

@@ -39,7 +39,7 @@ async function putView(view) {
 }
 
 const backup = await getView();
-await putView({ ...backup, placed: [...(backup.placed ?? []), liftRow(0), liftRow(24), { ...liftRow(0), position: [240, 240], liftH: 48 }] });
+await putView({ ...backup, placed: [...(backup.placed ?? []), liftRow(0), liftRow(24), { ...liftRow(0), position: [240, 240], liftH: 48 }, { ...liftRow(0), position: [280, 200] }] });
 
 const browser = await chromium.launch({ channel: "msedge", headless: true });
 const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
@@ -112,6 +112,29 @@ try {
     return +(box.max.y - box.min.y).toFixed(1);
   });
   ok(tall !== null && tall > 44, `liftH=48 拉高电梯恢复：包围盒高 ${tall}（预期≈49.5）`);
+
+  // 单台电梯（280,200 孤立一台）：PgUp 也要能上一层（+24），再 PgDn 回落地面
+  await page.waitForFunction(
+    () => {
+      const it = (window.__endfieldPlaced ?? []).find((i) => i.key === "eng-elevator" && Math.hypot(i.position[0] - 280, i.position[1] - 200) < 5);
+      return it && window.__endfieldMeshMap?.get(it.id);
+    },
+    null, { timeout: 15000 },
+  );
+  await page.evaluate(() => window.__endfieldMesh.position.set(280, 3, 200));
+  const ys0 = await settleY(page, 4000);
+  ok(ys0 > 0.8 && ys0 < 3, `站上单台轿厢 y=${ys0.toFixed(2)}`);
+  await page.keyboard.down("PageUp");
+  await page.waitForFunction(() => window.__endfieldMesh.position.y > 20, null, { timeout: 30000 }).catch(() => {});
+  await page.keyboard.up("PageUp");
+  await page.waitForTimeout(600);
+  const solo = await page.evaluate(
+    () => (window.__endfieldPlaced ?? []).filter((i) => i.key === "eng-elevator" && Math.hypot(i.position[0] - 280, i.position[1] - 200) < 5).map((i) => Math.round(i.posY ?? 0)),
+  );
+  const ys1x = await page.evaluate(() => window.__endfieldMesh.position.y);
+  ok(solo.length === 1 && solo[0] >= 20, `单台电梯上一层：posY=${JSON.stringify(solo)}（预期≈24）`);
+  ok(ys1x > 20, `人跟到一层高：y=${ys1x.toFixed(2)}`);
+  await shot(page, "solo-up");
 
   console.log("DONE");
 } finally {
