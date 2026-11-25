@@ -112,6 +112,57 @@ function platformGeometry(): Built {
   };
 }
 
+/** 电梯井段一格的高度（也是叠放吸附的层高）：轿厢立柱顶到这。 */
+export const ELEVATOR_SHAFT = 24;
+
+/** 电梯轿厢：16×16 平台板 + 四角立柱到井段顶 + 顶部框梁。
+ * 底面坐 y=0、台面 y≈1.5；往同列电梯顶上叠 = 井道加层。 */
+function elevatorGeometry(): Built {
+  const w = 16;
+  const l = 16;
+  const deck = 1.5;
+  const post = 0.9;
+  const h = ELEVATOR_SHAFT;
+  const parts: THREE.BufferGeometry[] = [];
+  const slab = new THREE.BoxGeometry(w, deck, l);
+  slab.translate(0, deck / 2, 0);
+  parts.push(slab);
+  const px = w / 2 - post / 2;
+  const pz = l / 2 - post / 2;
+  for (const sx of [-1, 1]) {
+    for (const sz of [-1, 1]) {
+      const p = new THREE.BoxGeometry(post, h, post);
+      p.translate(sx * px, h / 2, sz * pz);
+      parts.push(p);
+    }
+  }
+  // 顶部框梁（x 向 + z 向各两根）
+  const bx = new THREE.BoxGeometry(w, post, post);
+  bx.translate(0, h - post / 2, pz);
+  parts.push(bx);
+  const bx2 = bx.clone();
+  bx2.translate(0, 0, -2 * pz);
+  parts.push(bx2);
+  const bz = new THREE.BoxGeometry(post, post, l - 2 * post);
+  bz.translate(px, h - post / 2, 0);
+  parts.push(bz);
+  const bz2 = bz.clone();
+  bz2.translate(-2 * px, 0, 0);
+  parts.push(bz2);
+  // 侧面半高围栏（背侧一面，防止后退掉下去）
+  const rail = new THREE.BoxGeometry(w - 2 * post, 1.2, post);
+  rail.translate(0, deck + 4.5, -pz);
+  parts.push(rail);
+  const geometry = mergeGeometries(parts, false);
+  parts.forEach((g) => g.dispose());
+  if (!geometry) throw new Error("电梯几何合并失败");
+  seatOnGround(geometry);
+  return {
+    geometry,
+    ramp: { yaw: 0, halfLen: l / 2 - post, halfWid: w / 2 - post, h0: deck, h1: deck },
+  };
+}
+
 /** XZ 归零居中、底面坐到 y=0，与 feudal3d 物品同一套落地约定。 */
 function seatOnGround(geometry: THREE.BufferGeometry) {
   geometry.computeBoundingBox();
@@ -133,6 +184,7 @@ export function engItemList(): Feudal3dItem[] {
     ["eng-ladder", "木梯", ladderGeometry()],
     ["eng-ramp", "斜坡板", rampBoardGeometry()],
     ["eng-platform", "木平台", platformGeometry()],
+    ["eng-elevator", "电梯", elevatorGeometry()],
   ];
   list = defs.map(([id, name, built]) => {
     geoms.set(id, built.geometry);

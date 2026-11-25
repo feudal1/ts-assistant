@@ -21,7 +21,7 @@ import { GameTrees } from "./endfield/GameTrees";
 import { VillageMinimap } from "./feudalworld/VillageMinimap";
 import { VillageResidents } from "./feudalworld/VillageResidents";
 import { fetchEndfieldWeapons, fetchFeudal3dItems, invalidateFeudal3dGeometry, itemThumbnailUrl, loadFeudal3dItemGeometry, loadFeudal3dProjectGeometry, loadFeudal3dProjectModel, loadPropGeometry, loadPropMap, loadWeaponGeometry, loadWeaponMap, type Feudal3dItem, type Feudal3dSubPart } from "./endfield/feudal3dItems";
-import { engItemGeometry, engItemList } from "./endfield/engItems";
+import { ELEVATOR_SHAFT, engItemGeometry, engItemList } from "./endfield/engItems";
 import type { WorldRamp } from "./endfield/itemRamps";
 import { getChatProxyDefaultOrigin } from "./chatProxyUrl";
 import { loadFeudal3dProjectPicks } from "./feudal3dProjectFile";
@@ -493,8 +493,47 @@ function partToPlacedItem(part: Feudal3dSubPart, partIndex: number, anchorPos: [
   };
 }
 
+/** 电梯叠放吸附：落点 XZ 贴近已有电梯井 → 对齐井道中心，高度吸到最近层位（地面或某电梯顶/所在层） */
+function elevatorSnap(held: HeldItem, anchor: { position: [number, number]; rotY: number }, posY: number, stamp: number, existing: PlacedItem[]): PlacedItem[] | null {
+  if (held.key !== "eng-elevator" || held.members?.length) return null;
+  const [ax, az] = anchor.position;
+  let cx = 0, cz = 0, near = Infinity;
+  const levels: number[] = [0];
+  for (const e of existing) {
+    if (e.key !== "eng-elevator") continue;
+    const d = Math.hypot(e.position[0] - ax, e.position[1] - az);
+    if (d > 10) continue;
+    const ey = e.posY ?? 0;
+    levels.push(ey, ey + ELEVATOR_SHAFT);
+    if (d < near) { near = d; cx = e.position[0]; cz = e.position[1]; }
+  }
+  if (near === Infinity) return null;
+  let best = posY, bd = 10;
+  for (const l of levels) { const d = Math.abs(l - posY); if (d < bd) { bd = d; best = l; } }
+  const { members: _m, ...rest } = held;
+  return [{ id: `placed-${stamp}`, ...rest, position: [cx, cz], rotY: anchor.rotY, posY: best }];
+}
+
+/** 人物脚下踩着的电梯（XZ 进轿厢范围、台面贴脚）——同列多台够着时选台面最贴脚的那台；
+ * meshes 给实时网格高度（乘坐中网格先于 state 挪，台面以网格为准） */
+function liftUnder(feet: { x: number; y: number; z: number }, placed: PlacedItem[], meshes?: Map<string, THREE.Object3D>): PlacedItem | null {
+  let best: PlacedItem | null = null, bd = 6;
+  for (const it of placed) {
+    if (it.key !== "eng-elevator") continue;
+    const dx = feet.x - it.position[0], dz = feet.z - it.position[1];
+    const s = Math.sin(it.rotY), c = Math.cos(it.rotY);
+    const u = dx * c + dz * s, v = -dx * s + dz * c;
+    if (Math.abs(u) > 8.5 || Math.abs(v) > 8.5) continue;
+    const d = Math.abs(feet.y - ((meshes?.get(it.id)?.position.y ?? it.posY ?? 0) + 1.6));
+    if (d < bd) { bd = d; best = it; }
+  }
+  return best;
+}
+
 /** 手持物落下成摆放物：组合件（框选多拿）→ 逐件还原；装配体 → 逐子件拆成独立物品；其余单件 */
-function dropHeldItems(held: HeldItem, anchor: { position: [number, number]; rotY: number }, posY: number, stamp: number): PlacedItem[] {
+function dropHeldItems(held: HeldItem, anchor: { position: [number, number]; rotY: number }, posY: number, stamp: number, existing: PlacedItem[]): PlacedItem[] {
+  const snapped = elevatorSnap(held, anchor, posY, stamp, existing);
+  if (snapped) return snapped;
   const totalYaw = anchor.rotY;
   const [ax, az] = anchor.position;
   if (held.members?.length) {
@@ -1103,6 +1142,7 @@ function EndfieldScene({
     (window as unknown as Record<string, unknown>).__endfieldHelper = helper;
     (window as unknown as Record<string, unknown>).__endfieldStage = stage;
     (window as unknown as Record<string, unknown>).__endfieldPlaced = placedItems;
+    (window as unknown as Record<string, unknown>).__endfieldMeshMap = itemMeshes;
   }, [model, helper, stage, placedItems]);
   return (
     <>
@@ -2283,6 +2323,8 @@ export default function EndfieldPage() {
       ? [{ ...item.ramp, cx: item.position[0], cz: item.position[1], baseY: item.posY ?? 0, yaw: item.rotY + item.ramp.yaw }]
       : [],
   );
+  const itemRampsRef = useRef<WorldRamp[]>([]);
+  itemRampsRef.current = itemRamps; // 电梯行驶中直接改 baseY，坡面支撑跟着网格走（posY 提交滞后）
   const menuPages = Math.max(1, Math.ceil(shownItems.length / INV_PER_PAGE));
   const f3dItemsRef = useRef<Feudal3dItem[]>([]);
   f3dItemsRef.current = shownItems;
@@ -2311,7 +2353,7 @@ export default function EndfieldPage() {
       const mesh = modelRef.current;
       if (old && mesh) {
         const anchor = dropPose(mesh, invStateRef.current.heldOffset, invStateRef.current.heldRot);
-        setPlacedItems((list) => [...list, ...dropHeldItems(old, anchor, invStateRef.current.heldPosY, Date.now())]);
+        setPlacedItems((list) => [...list, ...dropHeldItems(old, anchor, invStateRef.current.heldPosY, Date.now(), list)]);
       }
       // 斜坡类默认基准高 = 脚下支撑面 − 坡底：站在平台边取梯子/平台，落地自动齐平
       const footY = mesh?.position.y ?? 0;
@@ -2554,7 +2596,7 @@ export default function EndfieldPage() {
     if (st.held && mesh) {
       const anchor = dropPose(mesh, st.heldOffset, st.heldRot);
       const held = st.held;
-      setPlacedItems((list) => [...list, ...dropHeldItems(held, anchor, st.heldPosY, Date.now())]);
+      setPlacedItems((list) => [...list, ...dropHeldItems(held, anchor, st.heldPosY, Date.now(), list)]);
     }
     const cx = items.reduce((s, it) => s + it.position[0], 0) / items.length;
     const cz = items.reduce((s, it) => s + it.position[1], 0) / items.length;
@@ -2703,7 +2745,9 @@ export default function EndfieldPage() {
 
   useEffect(() => {
     // 键盘兜底：F 拿起/放下、Enter 确认、Esc 取消/关菜单、I 开物品栏、V 切第一人称
+    const keysHeld = new Set<string>(); // 按住电平（电梯升降等持续输入用；repeat 重复 add 无害）
     const onKeyDown = (e: KeyboardEvent) => {
+      keysHeld.add(e.code);
       if ((e.target as HTMLElement | null)?.matches("input, textarea, select, [contenteditable=true]")) return;
       if (e.repeat) return;
       if (e.code === "KeyF") fEdgeRef.current = true;
@@ -2725,12 +2769,18 @@ export default function EndfieldPage() {
         if (m === "normal" || m === "cmd") cmdRowsRef.current().find((r) => r.id === "del")?.run();
       }
     };
+    const onKeyUp = (e: KeyboardEvent) => {
+      keysHeld.delete(e.code);
+    };
     window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("keyup", onKeyUp);
 
     let raf = 0;
     let last = performance.now();
     let lastDir = ""; // 菜单摇杆导航的上一次方向（边沿触发）
     let lastSelDir = ""; // 普通模式下十字键/方向键直选物品的上一次方向
+    let lastLiftId = ""; // 脚下踩着的电梯 id（上梯提示只报一次）
+    let liftMoving: { id: string; y: number } | null = null; // 电梯行驶中只挪网格：待松手提交 posY
     let lastViewDir = ""; // 视角面板摇杆导航的上一次方向
     let viewRepeat = 0; // 视角面板滑杆按住连调的计时
     let lastHD = 0; // 手持物品调高度的上一次方向
@@ -2740,7 +2790,8 @@ export default function EndfieldPage() {
     const prev = { menu: false, rs: false, a: false, b: false, y: false, lt: false, lb: false, rb: false };
     const loop = () => {
       raf = requestAnimationFrame(loop);
-      const dt = Math.min((performance.now() - last) / 1000, 0.05);
+      const rawDt = (performance.now() - last) / 1000;
+      const dt = Math.min(rawDt, 0.05);
       last = performance.now();
       const pad = sampleEndfieldPad();
       const edge = (key: "menu" | "rs" | "a" | "b" | "y" | "lt" | "lb" | "rb") => {
@@ -2922,7 +2973,7 @@ export default function EndfieldPage() {
             const held = st.held;
             if (mesh) {
               const anchor = dropPose(mesh, st.heldOffset, st.heldRot);
-              setPlacedItems((list) => [...list, ...dropHeldItems(held, anchor, st.heldPosY, Date.now())]);
+              setPlacedItems((list) => [...list, ...dropHeldItems(held, anchor, st.heldPosY, Date.now(), list)]);
               setHeldItem(null);
               setHeldOffset([0, 0]);
               setHeldRot(0);
@@ -2955,8 +3006,57 @@ export default function EndfieldPage() {
             }
           }
         } else if (mesh) {
-          // 十字键/方向键：不用先按 Y——直接按屏幕方向选就近物品进操作/选择
-          const selDir = (pad.du ? "U" : pad.dd ? "D" : pad.dl ? "L" : pad.dr ? "R" : "") || arrowDir || "";
+          // 站在电梯上：十字键上下 / PgUpPgDn / 方向键上下 = 沿电梯井升降（优先于选物）
+          const lift = liftUnder(mesh.position, st.placed, placedMeshMap.current);
+          if (lift) {
+            if (lastLiftId !== lift.id) {
+              lastLiftId = lift.id;
+              setStatus({ kind: "idle", message: "电梯：十字键 ↑/↓ 升降到相邻层" });
+            }
+            const ld = (pad.du ? 1 : 0) - (pad.dd ? 1 : 0)
+              + ((keysHeld.has("PageUp") || keysHeld.has("ArrowUp") ? 1 : 0) - (keysHeld.has("PageDown") || keysHeld.has("ArrowDown") ? 1 : 0));
+            if (liftMoving && (ld === 0 || liftMoving.id !== lift.id)) { // 松手或脚下换台时，把待提交的 posY 落进 state
+              const mv = liftMoving; liftMoving = null;
+              setPlacedItems((list) => list.map((i) => (i.id === mv.id ? { ...i, posY: mv.y } : i)));
+            }
+            if (ld !== 0) {
+              const g = placedMeshMap.current.get(lift.id);
+              const cur = g ? g.position.y : (lift.posY ?? 0); // 以实时网格为准（state 提交有一帧滞后）
+              const levels = [0];
+              for (const e of st.placed) {
+                if (e.key !== "eng-elevator" || e.id === lift.id) continue; // 自己的 stale posY 不算层位
+                if (Math.hypot(e.position[0] - lift.position[0], e.position[1] - lift.position[1]) < 12) levels.push(e.posY ?? 0);
+              }
+              // 目标 = 该方向最近的层位；按住持续滑（过层不停，一路到端头）
+              const bound = ld > 0
+                ? Math.min(...levels.filter((l) => l > cur + 0.01))
+                : Math.max(...levels.filter((l) => l < cur - 0.01));
+              if (Number.isFinite(bound)) {
+                // 电梯走真实时间；单帧最多 2.2——再大就跳出人物脚部射线窗（3），人会被甩下轿厢
+                const step = Math.min(24 * rawDt, 2.2) * ld;
+                const next = ld > 0 ? Math.min(cur + step, bound) : Math.max(cur + step, bound);
+                if (Math.abs(next - cur) > 0.001 && g) {
+                  g.position.y = next; // 行驶中只挪网格：本帧射线就托得住人，也不被滞后 posY 拽回
+                  // 同 XZ 列里找本台的坡面（按 baseY 贴近 cur 的那条），跟着网格走，不留幻影地板
+                  let ramp: WorldRamp | null = null, rd = 8;
+                  for (const r of itemRampsRef.current) {
+                    if (Math.hypot(r.cx - lift.position[0], r.cz - lift.position[1]) > 1) continue;
+                    const d = Math.abs(r.baseY - cur);
+                    if (d < rd) { rd = d; ramp = r; }
+                  }
+                  if (ramp) ramp.baseY = next;
+                  liftMoving = { id: lift.id, y: next };
+                }
+              }
+            }
+          } else {
+            lastLiftId = "";
+            if (liftMoving) { // 半途走下电梯也把已挪的 posY 提交
+              const mv = liftMoving; liftMoving = null;
+              setPlacedItems((list) => list.map((i) => (i.id === mv.id ? { ...i, posY: mv.y } : i)));
+            }
+            // 十字键/方向键：不用先按 Y——直接按屏幕方向选就近物品进操作/选择
+            const selDir = (pad.du ? "U" : pad.dd ? "D" : pad.dl ? "L" : pad.dr ? "R" : "") || arrowDir || "";
           if (selDir !== lastSelDir) {
             lastSelDir = selDir;
             if (selDir) {
@@ -2977,6 +3077,7 @@ export default function EndfieldPage() {
                 setItemMode("object");
               }
             }
+          }
           }
           if (edge("y") || fNow) {
             const near = nearbyPickupItems(st.placed, mesh.position);
@@ -3234,6 +3335,7 @@ export default function EndfieldPage() {
     return () => {
       cancelAnimationFrame(raf);
       window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("keyup", onKeyUp);
     };
   }, []);
 
