@@ -496,7 +496,8 @@ function nearbyPickupItems(items: PlacedItem[], pos: THREE.Vector3): PlacedItem[
       origin: Math.hypot(item.position[0] - pos.x, item.position[1] - pos.z),
       surface: itemSurfaceDistance(item, pos.x, pos.z),
     }))
-    .filter((row) => row.origin < PICKUP_RADIUS || row.surface < PICKUP_TOUCH)
+    // 电梯的可交互半径和拉绳一致（16）：井道高塔原点容易超过 7，但人站旁边当然算「就近」
+    .filter((row) => row.origin < (row.item.key === "eng-elevator" ? 16 : PICKUP_RADIUS) || row.surface < PICKUP_TOUCH)
     .sort((a, b) => Math.min(a.surface, a.origin) - Math.min(b.surface, b.origin))
     .slice(0, 8)
     .map((row) => row.item);
@@ -2073,7 +2074,14 @@ export default function EndfieldPage() {
         }
       }),
     );
-    const list = results.flatMap((r) => r.items ?? []);
+    // 防重：历史事故可能在存档留下完全相同的行，同 source+key+位置+高度+朝向的只留一份
+    const seen = new Set<string>();
+    const list = results.flatMap((r) => r.items ?? []).filter((it) => {
+      const sig = [it.source, it.key, it.name, it.position[0].toFixed(2), it.position[1].toFixed(2), (it.posY ?? 0).toFixed(2), (it.rotY ?? 0).toFixed(2), it.partIndex ?? -1].join("|");
+      if (seen.has(sig)) return false;
+      seen.add(sig);
+      return true;
+    });
     const lost = results.flatMap((r) => ("lost" in r ? [r.lost] : []));
     lostPlacedRowsRef.current = lost;
     // 恢复到此才算完成——此前的 placedItems 变化不允许写回（会用残缺状态盖掉存档）
@@ -3306,6 +3314,39 @@ export default function EndfieldPage() {
                   }
                   if (ramp) ramp.baseY = next;
                   liftMoving = { id: activeLift.id, y: next };
+                }
+              }
+            }
+            // 电梯上下文里 Y/F 直接开这台电梯的操作菜单（拉绳/乘坐态不再吞掉选物入口）
+            if (edge("y") || fNow) {
+              setObjectItemIds([activeLift.id]);
+              setObjectTargetId(activeLift.id);
+              setObjectPart(0);
+              setObjectIndex(0);
+              setObjectStage("actions");
+              setItemMode("object");
+            }
+            // 拉绳态只占用 ↓、乘坐态只占用 ↑↓，其余方向照常直选附近物品
+            const liftSelDir = (pad.du ? "U" : pad.dd ? "D" : pad.dl ? "L" : pad.dr ? "R" : "") || arrowDir || "";
+            const blocked = pull ? "D" : "UD";
+            if (liftSelDir !== lastSelDir) {
+              lastSelDir = liftSelDir;
+              if (liftSelDir && !blocked.includes(liftSelDir)) {
+                const near = nearbyPickupItems(st.placed, mesh.position);
+                if (near.length === 1) {
+                  setObjectItemIds([near[0].id]);
+                  setObjectTargetId(near[0].id);
+                  setObjectPart(0);
+                  setObjectIndex(0);
+                  setObjectStage("actions");
+                  setItemMode("object");
+                } else if (near.length > 1) {
+                  setObjectItemIds(near.map((it) => it.id));
+                  setObjectTargetId(near[0].id);
+                  setObjectIndex(screenDirPick(near, liftSelDir));
+                  setObjectPart(0);
+                  setObjectStage("items");
+                  setItemMode("object");
                 }
               }
             }
