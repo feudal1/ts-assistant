@@ -12,6 +12,7 @@ import {
 } from "./chatProxyUrl";
 import type {
   TaskbarBattery,
+  TaskbarMemory,
   TaskbarOpenWindow,
   TaskbarPinnedShortcut,
   TaskbarTrayIcon,
@@ -1223,6 +1224,7 @@ function TaskbarChrome() {
   const [trayIcons, setTrayIcons] = useState<TaskbarTrayIcon[]>([]);
   const [nativeStrip, setNativeStrip] = useState(false);
   const [battery, setBattery] = useState<TaskbarBattery | null>(null);
+  const [memory, setMemory] = useState<TaskbarMemory | null>(null);
   const { volume, changeVolume, toggleMute } = useTaskbarVolume();
   const windowsRef = useRef<HTMLDivElement | null>(null);
   const windowOrderRef = useRef<string[]>([]);
@@ -1372,6 +1374,27 @@ function TaskbarChrome() {
     };
     load();
     const timer = window.setInterval(load, 30_000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, []);
+
+  // 内存占用：C# 宿主本地直读不走 helper，5s 一刷；宿主没这 API 时徽章不渲染
+  useEffect(() => {
+    let cancelled = false;
+    const load = () => {
+      void getElectronApi()
+        ?.getTaskbarMemory?.()
+        .then((row) => {
+          if (!cancelled) setMemory(row ?? null);
+        })
+        .catch(() => {
+          if (!cancelled) setMemory(null);
+        });
+    };
+    load();
+    const timer = window.setInterval(load, 5_000);
     return () => {
       cancelled = true;
       window.clearInterval(timer);
@@ -1696,6 +1719,25 @@ function TaskbarChrome() {
             <VolumeIcon muted={volume.muted} percent={volume.percent} />
           </button>
         </div>
+      ) : null}
+      {memory ? (
+        <span
+          className={`desktop-taskbar-mem${memory.percent >= 85 ? " desktop-taskbar-mem-high" : ""}`}
+          title={`内存占用 ${memory.percent}%（${memory.usedGb} / ${memory.totalGb} GB）`}
+        >
+          <svg viewBox="0 0 22 12" width="22" height="12" aria-hidden focusable="false">
+            <rect x="0.6" y="0.6" width="20.8" height="10.8" rx="1.4" fill="none" stroke="currentColor" strokeWidth="1.2" />
+            <rect
+              x="2"
+              y="2"
+              width={Math.max(1.2, (16.8 * memory.percent) / 100)}
+              height="8"
+              rx="0.6"
+              fill="currentColor"
+            />
+          </svg>
+          <span>{memory.percent}%</span>
+        </span>
       ) : null}
       {battery ? (
         <span

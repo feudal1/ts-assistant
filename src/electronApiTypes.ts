@@ -719,6 +719,13 @@ export type TaskbarVolume = {
   muted: boolean;
 };
 
+/** 物理内存占用。percent 为 0–100 */
+export type TaskbarMemory = {
+  percent: number;
+  usedGb: number;
+  totalGb: number;
+};
+
 
 /** 预加载脚本通过 contextBridge 暴露给渲染进程的 API */
 export interface ElectronApi {
@@ -1136,6 +1143,8 @@ export interface ElectronApi {
   clickTrayIcon: (id: string) => Promise<ShellRunResult>;
   /** 本机电量。没有电池时为 null */
   getTaskbarBattery: () => Promise<TaskbarBattery | null>;
+  /** 本机物理内存占用（仅 C# 宿主实现；读不到为 null） */
+  getTaskbarMemory?: () => Promise<TaskbarMemory | null>;
   /** 系统主音量。读不到设备时为 null */
   getTaskbarVolume: () => Promise<TaskbarVolume | null>;
   /** 设置系统主音量（0–100）。大于 0 时会取消静音 */

@@ -891,6 +891,20 @@ html.desktop-taskbar-root #root {
   color: #15803d;
 }
 
+.desktop-taskbar-mem {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: 8px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.desktop-taskbar-mem-high {
+  color: #c2410c;
+}
+
 .desktop-taskbar-tray {
   display: flex;
   align-items: center;
