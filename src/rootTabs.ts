@@ -321,6 +321,13 @@ export const ROOT_NAV_ITEMS: readonly RootNavItem[] = [
             icon: "bilibili.ico",
           },
           {
+            id: "deepseek",
+            label: "DeepSeek",
+            url: "https://chat.deepseek.com/",
+            title: "DeepSeek 官网对话（chat.deepseek.com）",
+            icon: "deepseek.ico",
+          },
+          {
             id: "lazystones-mech",
             label: "懒石模型",
             url: "https://www.lazystones.com/project?category_type=mechanical_equipment",
@@ -393,6 +400,13 @@ export const ROOT_NAV_ITEMS: readonly RootNavItem[] = [
             url: "https://zh.kcwiki.cn/wiki/首页",
             title: "舰娘百科（舰队Collection 中文 wiki，zh.kcwiki.cn）",
             icon: "kcwiki.ico",
+          },
+          {
+            id: "sd-gallery",
+            label: "SD图库",
+            url: "http://127.0.0.1:8123/gallery/",
+            title: "Stable Diffusion 出图图库（E:\\tmp 静态服务 :8123；webui 未跑时先用 python -m http.server 8123 于 E:\\tmp 启动）",
+            icon: "sd-gallery.svg",
           },
         ],
       },
