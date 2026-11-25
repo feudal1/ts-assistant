@@ -1362,7 +1362,7 @@ function ObjectWindow({
             </button>
           ))}
         </div>
-        <div className="endfield-inventory-hint">{repeatRows ? "按住 A/回车/鼠标连调 · B/Esc 返回" : "摇杆上下选择 · A/回车确认 · B/Esc 返回"}</div>
+        <div className="endfield-inventory-hint">{repeatRows ? "↑↓ 调长 · ←→ 调宽 · 按住连调 · A/点 完成 · B/Esc 返回" : "摇杆上下选择 · A/回车确认 · B/Esc 返回"}</div>
       </div>
     </div>
   );
@@ -2922,6 +2922,8 @@ export default function EndfieldPage() {
     let lastHD = 0; // 手持物品调高度的上一次方向
     let hdRepeat = 0; // 调高度按住连调计时
     let sizeHoldT = 0; // 长宽菜单按住连发计时
+    let sizeDirT = 0; // 长宽菜单方向键连调计时
+    let lastSizeDir = ""; // 长宽菜单上一次方向（边沿判定用，键盘/手柄统一走电平）
     let lastRotDir = 0; // 手持物品旋转的上一次方向
     let rotRepeat = 0; // 旋转按住连转计时
     const prev = { menu: false, rs: false, a: false, b: false, y: false, lt: false, lb: false, rb: false };
@@ -3321,7 +3323,26 @@ export default function EndfieldPage() {
           return;
         }
         const dir = stickDir() || arrowDir || "";
-        if (dir && dir !== lastDir) {
+        if (st.objectStage === "size") {
+          // 改长宽：方向键直接调——↑↓ 长、←→ 宽（行序：加长/缩短/加宽/减宽/完成），按住连调。
+          // 方向用电平：手柄十字键/摇杆 + 键盘 keysHeld（arrowDir 只是边沿，撑不起连发）
+          const dirH = stickDir()
+            || (keysHeld.has("ArrowUp") ? "U" : keysHeld.has("ArrowDown") ? "D" : keysHeld.has("ArrowLeft") ? "L" : keysHeld.has("ArrowRight") ? "R" : "");
+          const act = dirH === "U" ? 0 : dirH === "D" ? 1 : dirH === "R" ? 2 : dirH === "L" ? 3 : -1;
+          if (act >= 0 && dirH !== lastSizeDir) {
+            rows[act]?.run();
+            sizeDirT = 0.38;
+          } else if (act >= 0) {
+            sizeDirT -= dt;
+            if (sizeDirT <= 0) {
+              rows[act]?.run();
+              sizeDirT = 0.11;
+            }
+          } else {
+            sizeDirT = 0;
+          }
+          lastSizeDir = dirH;
+        } else if (dir && dir !== lastDir) {
           if (st.objectStage === "items") {
             // 环境浮标：上下左右按屏幕空间顺序跳到那个方向的最近项
             const next = itemsSpatialIndex(dir);
