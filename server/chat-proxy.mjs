@@ -6778,6 +6778,40 @@ const server = createServer(async (req, res) => {
   }
 
   // 「文件浏览器」页：8788 未响应时后台拉起 python-tools/bin/dufs.exe（junction 根 = 盘符目录），就绪后由页面 iframe 打开。
+  // 懒石3D → FeudalWorld：列表/详情透传（detail.view3d 重写到本地 8897 代理，页面 iframe 抓取用）
+  if (lazy3dWebPath === "/api/lazy3d-list" && req.method === "GET") {
+    try {
+      await ensureLazy3dWeb();
+      const q = new URL(req.url, "http://localhost").searchParams;
+      const u = new URL("http://127.0.0.1:8897/api/list");
+      for (const k of ["cat", "search", "page"]) {
+        const v = q.get(k);
+        if (v) u.searchParams.set(k, v);
+      }
+      const r = await fetch(u);
+      json(res, r.status, await r.json());
+    } catch (err) {
+      json(res, 502, { error: err instanceof Error ? err.message : String(err) });
+    }
+    return;
+  }
+  if (lazy3dWebPath === "/api/lazy3d-detail" && req.method === "GET") {
+    try {
+      await ensureLazy3dWeb();
+      const id = new URL(req.url, "http://localhost").searchParams.get("id") || "";
+      const r = await fetch(`http://127.0.0.1:8897/api/detail?id=${encodeURIComponent(id)}`);
+      const d = await r.json();
+      if (d && typeof d.view3d === "string") {
+        // html.lazystones.com → 本地 8897 全路径代理（serve.py 已透传 /lazy/、/template2/）
+        d.view3d = d.view3d.replace(/^https?:\/\/html\.lazystones\.com/, "http://127.0.0.1:8897");
+      }
+      json(res, r.status, d);
+    } catch (err) {
+      json(res, 502, { error: err instanceof Error ? err.message : String(err) });
+    }
+    return;
+  }
+
   const fileBrowserPath = String(req.url || "").split(/[?#]/)[0];
   if (fileBrowserPath === "/api/file-browser" && (req.method === "POST" || req.method === "GET")) {
     try {
@@ -7686,7 +7720,8 @@ const server = createServer(async (req, res) => {
     try {
       const up = new URL(target);
       const headers = { "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)", accept: "*/*" };
-      if (/bili|upos|hdslb/i.test(up.hostname)) headers.referer = "https://www.bilibili.com";
+      // Referer 只给 B站媒体 CDN；api.bilibili.com 带了反而触发风控错误页（实测）
+      if (/upos|hdslb|bilivideo|acgvideo/i.test(up.hostname)) headers.referer = "https://www.bilibili.com";
       if (req.headers.range) headers.range = String(req.headers.range);
       const r = await fetch(target, { headers, redirect: "follow" });
       const ct = r.headers.get("content-type") ?? "";
