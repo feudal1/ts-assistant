@@ -125,7 +125,11 @@ try {
   const ys0 = await settleY(page, 4000);
   ok(ys0 > 0.8 && ys0 < 3, `站上单台轿厢 y=${ys0.toFixed(2)}`);
   await page.keyboard.down("PageUp");
-  await page.waitForFunction(() => window.__endfieldMesh.position.y > 20, null, { timeout: 30000 }).catch(() => {});
+  await page.waitForFunction(() => {
+    const it = (window.__endfieldPlaced ?? []).find((i) => i.key === "eng-elevator" && Math.hypot(i.position[0] - 280, i.position[1] - 200) < 5);
+    const m = it && window.__endfieldMeshMap?.get(it.id);
+    return m && m.position.y >= 22; // 等轿厢到位再松键（人 y 比台面先达标，提前松会停在半层）
+  }, null, { timeout: 30000 }).catch(() => {});
   await page.keyboard.up("PageUp");
   await page.waitForTimeout(600);
   const solo = await page.evaluate(
@@ -135,6 +139,30 @@ try {
   ok(solo.length === 1 && solo[0] >= 20, `单台电梯上一层：posY=${JSON.stringify(solo)}（预期≈24）`);
   ok(ys1x > 20, `人跟到一层高：y=${ys1x.toFixed(2)}`);
   await shot(page, "solo-up");
+
+  // 拉绳：人下来站到井道旁，PgDn 把悬空的单台轿厢拉回地面
+  const ropeVis = await page.evaluate(() => {
+    const it = (window.__endfieldPlaced ?? []).find((i) => i.key === "eng-elevator" && Math.hypot(i.position[0] - 280, i.position[1] - 200) < 5);
+    const m = it && window.__endfieldMeshMap?.get(it.id);
+    let vis = null;
+    m?.traverse((o) => { if (o.geometry?.type === "CylinderGeometry") vis = o.visible; });
+    return vis;
+  });
+  ok(ropeVis === true, `悬空电梯拉绳可见：${ropeVis}`);
+  await page.evaluate(() => window.__endfieldMesh.position.set(294, 1, 200)); // 井道旁 14 内
+  await page.waitForTimeout(700);
+  await page.keyboard.down("PageDown");
+  await page.waitForFunction(() => {
+    const it = (window.__endfieldPlaced ?? []).find((i) => i.key === "eng-elevator" && Math.hypot(i.position[0] - 280, i.position[1] - 200) < 5);
+    const m = it && window.__endfieldMeshMap?.get(it.id);
+    return m && m.position.y < 2;
+  }, null, { timeout: 30000 }).catch(() => {});
+  await page.keyboard.up("PageDown");
+  await page.waitForTimeout(600);
+  const pulled = await page.evaluate(
+    () => (window.__endfieldPlaced ?? []).filter((i) => i.key === "eng-elevator" && Math.hypot(i.position[0] - 280, i.position[1] - 200) < 5).map((i) => Math.round(i.posY ?? 0)),
+  );
+  ok(pulled.length === 1 && pulled[0] < 3, `拉绳降下：posY=${JSON.stringify(pulled)}（预期≈0）`);
 
   console.log("DONE");
 } finally {
