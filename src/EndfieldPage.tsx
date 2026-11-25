@@ -1735,7 +1735,7 @@ export default function EndfieldPage() {
   const [selectedItemId, setSelectedItemId] = useState<string | null>(null);
   const [draggingId, setDraggingId] = useState<string | null>(null);
   const [liftCallId, setLiftCallId] = useState<string | null>(null);
-  const liftRecallFlag = useRef(false);
+  const liftRecallFlag = useRef<string | null>(null); // 召回目标电梯 id（按钮/菜单触发，轮询消费）
   const [nearItemId, setNearItemId] = useState<string | null>(null);
   /** 框选多选中的物品 id 集（LT 命令栏的 拿起所选/删除所选/取消选择 用它） */
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
@@ -2696,6 +2696,9 @@ export default function EndfieldPage() {
         ...(target.key === "eng-platform" || target.key === "eng-glass-platform"
           ? [{ id: "size", label: `修改长宽（${target.boardL ?? PLATFORM_L}×${target.boardW ?? PLATFORM_W}）`, run: () => { setObjectStage("size"); setObjectIndex(0); } }]
           : []),
+        ...(target.key === "eng-elevator"
+          ? [{ id: "recall", label: "降到我位置", run: () => { liftRecallFlag.current = target.id; setItemMode("normal"); } }]
+          : []),
       ];
     }
     if (st.objectStage === "size") {
@@ -3266,11 +3269,10 @@ export default function EndfieldPage() {
               lastLiftId = activeLift.id;
               setStatus({ kind: "idle", message: lift ? "电梯：十字键 ↑/↓ 升/降一层（一格井段）" : "电梯：十字键 ↓ 拉绳 · A/按钮 降到我位置" });
             }
-            // 「降到我位置」：点按钮或按 A/回车 → 轿厢自动滑到台面齐我脚的高度
-            if (pull && (edge("a") || enterNow || liftRecallFlag.current)) {
+            // 「降到我位置」：菜单/按钮/A/回车 → 轿厢自动滑到台面齐我脚的高度
+            if (pull && (edge("a") || enterNow)) {
               liftAuto = { id: pull.id, target: Math.max(0, mesh.position.y - 1.6) };
             }
-            liftRecallFlag.current = false;
             const ld = (pad.du ? 1 : 0) - (pad.dd ? 1 : 0)
               + ((keysHeld.has("PageUp") || keysHeld.has("ArrowUp") ? 1 : 0) - (keysHeld.has("PageDown") || keysHeld.has("ArrowDown") ? 1 : 0));
             const ldir = pull ? Math.min(ld, 0) : ld; // 拉绳只能往下
@@ -3339,6 +3341,15 @@ export default function EndfieldPage() {
               }
             }
           }
+          }
+          // 「降到我位置」：菜单/浮动条点按钮 → 置 flag，这里消费成自动滑行目标（不需要人在井道边）
+          if (liftRecallFlag.current) {
+            const rid = liftRecallFlag.current;
+            liftRecallFlag.current = null;
+            if (st.placed.some((i) => i.id === rid && i.key === "eng-elevator")) {
+              liftAuto = { id: rid, target: Math.max(0, mesh.position.y - 1.6) };
+              setStatus({ kind: "idle", message: "电梯正在降到你位置" });
+            }
           }
           // 「降到我位置」自动滑行：独立于脚边状态，人走开也照样降到位；目标被拿起/删除才停
           if (liftAuto) {
@@ -4538,6 +4549,17 @@ export default function EndfieldPage() {
           <div className="endfield-itemchip">
             <span title={selectedPlaced.name}>选中：{selectedPlaced.name}</span>
             <span className="endfield-itemchip-hint">WASD/摇杆挪位置 · B/Esc 取消选中</span>
+            {selectedPlaced.key === "eng-elevator" ? (
+              <button
+                type="button"
+                onClick={() => {
+                  liftRecallFlag.current = selectedPlaced.id;
+                  setSelectedItemId(null);
+                }}
+              >
+                降到我位置
+              </button>
+            ) : null}
             {selectedPlaced.key === "eng-platform" || selectedPlaced.key === "eng-glass-platform" ? (
               <button
                 type="button"
@@ -4567,7 +4589,7 @@ export default function EndfieldPage() {
           <div className="endfield-itemchip endfield-itemchip--lift">
             <span>电梯</span>
             <span className="endfield-itemchip-hint">A/回车同样触发</span>
-            <button type="button" onClick={() => { liftRecallFlag.current = true; }}>
+            <button type="button" onClick={() => { liftRecallFlag.current = liftCallId; }}>
               降到我位置
             </button>
           </div>
