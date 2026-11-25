@@ -3267,12 +3267,9 @@ export default function EndfieldPage() {
           if (activeLift) {
             if (lastLiftId !== activeLift.id) {
               lastLiftId = activeLift.id;
-              setStatus({ kind: "idle", message: lift ? "电梯：十字键 ↑/↓ 升/降一层（一格井段）" : "电梯：十字键 ↓ 拉绳 · A/按钮 降到我位置" });
+              setStatus({ kind: "idle", message: lift ? "电梯：十字键 ↑/↓ 升/降一层（一格井段）" : "电梯：十字键 ↓ 拉绳 · 右下按钮降到我位置" });
             }
-            // 「降到我位置」：菜单/按钮/A/回车 → 轿厢自动滑到台面齐我脚的高度
-            if (pull && (edge("a") || enterNow)) {
-              liftAuto = { id: pull.id, target: Math.max(0, mesh.position.y - 1.6) };
-            }
+
             const ld = (pad.du ? 1 : 0) - (pad.dd ? 1 : 0)
               + ((keysHeld.has("PageUp") || keysHeld.has("ArrowUp") ? 1 : 0) - (keysHeld.has("PageDown") || keysHeld.has("ArrowDown") ? 1 : 0));
             const ldir = pull ? Math.min(ld, 0) : ld; // 拉绳只能往下
@@ -4588,7 +4585,6 @@ export default function EndfieldPage() {
         {liftCallId ? (
           <div className="endfield-itemchip endfield-itemchip--lift">
             <span>电梯</span>
-            <span className="endfield-itemchip-hint">A/回车同样触发</span>
             <button type="button" onClick={() => { liftRecallFlag.current = liftCallId; }}>
               降到我位置
             </button>
