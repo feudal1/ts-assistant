@@ -1023,7 +1023,7 @@ function PickupPromptWatcher({
         const it = s.labelItems[i];
         if (!chip || !it) continue;
         const box = itemLocalBox(it);
-        const anchorY = (it.posY ?? 0) + Math.min(box.max.y, 26) + 1.2;
+        const anchorY = Math.min((it.posY ?? 0) + Math.min(box.max.y, 26), (object?.position.y ?? 0) + 24) + 1.2;
         const p = s.v.set(it.position[0], anchorY, it.position[1]).project(camera);
         if (p.z > 1) {
           chip.style.opacity = "0";
@@ -1067,9 +1067,9 @@ function PickupPromptWatcher({
       el.style.opacity = "0";
       return;
     }
-    // 提示锚点 = 物品顶面（含 posY/geomOffset/子件），超高件按 ~26 限高，免得提示飘出屏幕
+    // 提示锚点 = 物品顶面（含 posY/geomOffset/子件），限高 = 脚底+24——悬空电梯这类高空物别飘出屏幕
     const topY = itemLocalBox(near).max.y;
-    const anchorY = (near.posY ?? 0) + Math.min(topY, 26) + 1.2;
+    const anchorY = Math.min((near.posY ?? 0) + Math.min(topY, 26), (object?.position.y ?? 0) + 24) + 1.2;
     const v = s.v.set(near.position[0], anchorY, near.position[1]).project(camera);
     if (v.z > 1) {
       // 物品在相机背面：藏提示，别挂在屏幕边缘
@@ -1417,10 +1417,10 @@ function dirScore(dx: number, dy: number, dir: string): number {
   return primary < 0 ? -1 : primary + perp * 1.6;
 }
 
-/** 物品名字浮标的世界锚点（顶面+posY，限高 26）投到屏幕；背面返回 null */
-function itemAnchorScreen(it: PlacedItem, proj: (x: number, y: number, z: number) => { x: number; y: number; behind: boolean }) {
+/** 物品名字浮标的世界锚点（顶面+posY，限高 26，且不超过脚底+24——悬空电梯这类高空物让提示留在视野内）投到屏幕；背面返回 null */
+function itemAnchorScreen(it: PlacedItem, proj: (x: number, y: number, z: number) => { x: number; y: number; behind: boolean }, feetY = 0) {
   const box = itemLocalBox(it);
-  const p = proj(it.position[0], (it.posY ?? 0) + Math.min(box.max.y, 26) + 2, it.position[1]);
+  const p = proj(it.position[0], Math.min((it.posY ?? 0) + Math.min(box.max.y, 26), feetY + 24) + 2, it.position[1]);
   return p.behind ? null : p;
 }
 
@@ -1512,6 +1512,7 @@ function NearbyItemChips({
   project,
   onPick,
   onHover,
+  feetY = 0,
 }: {
   items: PlacedItem[];
   index: number;
@@ -1519,6 +1520,7 @@ function NearbyItemChips({
   project: { current: ((x: number, y: number, z: number) => { x: number; y: number; behind: boolean }) | null };
   onPick: (i: number) => void;
   onHover: (i: number) => void;
+  feetY?: number;
 }) {
   const root = useRef<HTMLDivElement>(null);
   const leadRef = useRef<SVGSVGElement | null>(null);
@@ -1537,7 +1539,7 @@ function NearbyItemChips({
         for (const chip of chips) {
           const i = Number(chip.dataset.chip);
           const it = itemsRef.current[i];
-          const p = it ? itemAnchorScreen(it, proj) : null;
+          const p = it ? itemAnchorScreen(it, proj, feetY) : null;
           if (!p || p.x < -80 || p.x > el.clientWidth + 80 || p.y < -60 || p.y > el.clientHeight + 60) {
             chip.style.display = "none";
           } else {
@@ -3093,7 +3095,7 @@ export default function EndfieldPage() {
         let bestScore = Infinity;
         items.forEach((it, i) => {
           const proj = projectRef.current;
-          const p = proj ? itemAnchorScreen(it, proj) : null;
+          const p = proj ? itemAnchorScreen(it, proj, mesh?.position.y ?? 0) : null;
           if (!p) return;
           const score = dirScore(p.x - cx, p.y - cy, dir);
           if (score >= 0 && score < bestScore) { bestScore = score; best = i; }
@@ -3106,14 +3108,14 @@ export default function EndfieldPage() {
         const ids = st.objectItemIds;
         if (!proj || !ids.length) return st.objectIndex;
         const curItem = st.placed.find((row) => row.id === ids[st.objectIndex]);
-        const cp = curItem ? itemAnchorScreen(curItem, proj) : null;
+        const cp = curItem ? itemAnchorScreen(curItem, proj, mesh?.position.y ?? 0) : null;
         if (!cp) return st.objectIndex;
         let best = -1;
         let bestScore = Infinity;
         ids.forEach((id, i) => {
           if (i === st.objectIndex) return;
           const it = st.placed.find((row) => row.id === id);
-          const p = it ? itemAnchorScreen(it, proj) : null;
+          const p = it ? itemAnchorScreen(it, proj, mesh?.position.y ?? 0) : null;
           if (!p) return;
           const score = dirScore(p.x - cp.x, p.y - cp.y, dir);
           if (score >= 0 && score < bestScore) { bestScore = score; best = i; }
@@ -4053,6 +4055,7 @@ export default function EndfieldPage() {
               project={projectRef}
               onHover={setObjectIndex}
               onPick={(i) => objectMenuRows()[i]?.run()}
+              feetY={modelRef.current?.position.y ?? 0}
             />
           ) : (
             <ObjectWindow
