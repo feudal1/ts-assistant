@@ -1303,6 +1303,7 @@ function ObjectWindow({
   index,
   onHover,
   onBack,
+  repeatRows,
 }: {
   title: string;
   subtitle?: string;
@@ -1310,7 +1311,16 @@ function ObjectWindow({
   index: number;
   onHover: (index: number) => void;
   onBack: () => void;
+  /** 行按住连发（改长宽这类调节项）：按下即跑一次，380ms 后每 110ms 连跑 */
+  repeatRows?: boolean;
 }) {
+  const holdRef = useRef<{ t: number | null; iv: number | null }>({ t: null, iv: null });
+  const stopHold = useCallback(() => {
+    if (holdRef.current.t !== null) clearTimeout(holdRef.current.t);
+    if (holdRef.current.iv !== null) clearInterval(holdRef.current.iv);
+    holdRef.current = { t: null, iv: null };
+  }, []);
+  useEffect(() => stopHold, [stopHold]);
   if (!rows.length) return null;
   return (
     <div className="endfield-inventory">
@@ -1331,13 +1341,28 @@ function ObjectWindow({
               type="button"
               className={i === index ? "endfield-char-row endfield-char-row--active" : "endfield-char-row"}
               onMouseEnter={() => onHover(i)}
-              onClick={row.run}
+              onPointerDown={
+                repeatRows
+                  ? (e) => {
+                      e.preventDefault();
+                      row.run();
+                      stopHold();
+                      holdRef.current.t = window.setTimeout(() => {
+                        holdRef.current.iv = window.setInterval(row.run, 110);
+                      }, 380);
+                    }
+                  : undefined
+              }
+              onPointerUp={repeatRows ? stopHold : undefined}
+              onPointerLeave={repeatRows ? stopHold : undefined}
+              onPointerCancel={repeatRows ? stopHold : undefined}
+              onClick={repeatRows ? undefined : row.run}
             >
               {row.label}
             </button>
           ))}
         </div>
-        <div className="endfield-inventory-hint">摇杆上下选择 · A/回车确认 · B/Esc 返回</div>
+        <div className="endfield-inventory-hint">{repeatRows ? "按住 A/回车/鼠标连调 · B/Esc 返回" : "摇杆上下选择 · A/回车确认 · B/Esc 返回"}</div>
       </div>
     </div>
   );
@@ -2896,6 +2921,7 @@ export default function EndfieldPage() {
     let viewRepeat = 0; // 视角面板滑杆按住连调的计时
     let lastHD = 0; // 手持物品调高度的上一次方向
     let hdRepeat = 0; // 调高度按住连调计时
+    let sizeHoldT = 0; // 长宽菜单按住连发计时
     let lastRotDir = 0; // 手持物品旋转的上一次方向
     let rotRepeat = 0; // 旋转按住连转计时
     const prev = { menu: false, rs: false, a: false, b: false, y: false, lt: false, lb: false, rb: false };
@@ -3307,6 +3333,15 @@ export default function EndfieldPage() {
         lastDir = dir;
         if (edge("a") || enterNow || fNow) {
           rows[Math.min(st.objectIndex, rows.length - 1)]?.run();
+          sizeHoldT = 0.38; // 按住 0.38s 后进入连发
+        } else if (st.objectStage === "size" && (pad.a || keysHeld.has("Enter") || keysHeld.has("KeyF"))) {
+          sizeHoldT -= dt;
+          if (sizeHoldT <= 0) {
+            rows[Math.min(st.objectIndex, rows.length - 1)]?.run();
+            sizeHoldT = 0.11;
+          }
+        } else {
+          sizeHoldT = 0;
         }
         if (edge("b") || escNow) objectBackRef.current();
         return;
@@ -3798,6 +3833,7 @@ export default function EndfieldPage() {
               index={objectIndex}
               onHover={setObjectIndex}
               onBack={objectBack}
+              repeatRows={objectStage === "size"}
             />
           )
         ) : null}

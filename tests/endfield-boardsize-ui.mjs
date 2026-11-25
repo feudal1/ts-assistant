@@ -86,6 +86,16 @@ ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(
     const it = (window.__endfieldPlaced ?? []).find((i) => i.key === "eng-platform");
     return it && it.boardL === 28;
   }, null, { timeout: 5000 });
+
+  // 长按连调：按住 Enter 应持续加长（不止 +4）
+  await page.keyboard.down("Enter");
+  await page.waitForTimeout(900);
+  await page.keyboard.up("Enter");
+  await page.waitForTimeout(200);
+  const held = await page.evaluate(() => (window.__endfieldPlaced ?? []).find((i) => i.key === "eng-platform")?.boardL);
+  console.log("boardL after Enter hold:", held);
+  assert.ok((held ?? 0) >= 36, `按住 Enter 应连调多格，boardL=${held}（预期≥36）`);
+
   await page.locator(".endfield-char-row", { hasText: "完成" }).first().click();
   await page.keyboard.press("Escape");
 
@@ -97,7 +107,7 @@ ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(
   await page.waitForTimeout(1200); // 800ms 去抖
   const row = (view.placed ?? []).find((i) => i.key === "eng-platform");
   console.log("saved row boardW/boardL:", row?.boardW, row?.boardL);
-  assert.equal(row.boardW, 64); assert.equal(row.boardL, 28);
+  assert.equal(row.boardW, 64); assert.equal(row.boardL, held);
 
   assert.deepEqual(errors, []);
   console.log("OK: 木平台修改长宽 全部通过");
