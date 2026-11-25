@@ -21,7 +21,7 @@ import { GameTrees } from "./endfield/GameTrees";
 import { VillageMinimap } from "./feudalworld/VillageMinimap";
 import { VillageResidents } from "./feudalworld/VillageResidents";
 import { fetchEndfieldWeapons, fetchFeudal3dItems, invalidateFeudal3dGeometry, itemThumbnailUrl, loadFeudal3dItemGeometry, loadFeudal3dProjectGeometry, loadFeudal3dProjectModel, loadPropGeometry, loadPropMap, loadWeaponGeometry, loadWeaponMap, type Feudal3dItem, type Feudal3dSubPart } from "./endfield/feudal3dItems";
-import { ELEVATOR_SHAFT, engItemGeometry, engItemList } from "./endfield/engItems";
+import { ELEVATOR_SHAFT, engItemGeometry, engItemList, liftGeometry } from "./endfield/engItems";
 import type { WorldRamp } from "./endfield/itemRamps";
 import { getChatProxyDefaultOrigin } from "./chatProxyUrl";
 import { loadFeudal3dProjectPicks } from "./feudal3dProjectFile";
@@ -312,6 +312,8 @@ type ItemOrigin = {
   projectPath?: string;
   /** 工程物品自带的可行走斜面（物品局部定义，落地后换算成世界坡面） */
   ramp?: Feudal3dItem["ramp"];
+  /** 电梯井段高（eng-elevator 专用；缺省 ELEVATOR_SHAFT），手持 LB/RB 拉高 */
+  liftH?: number;
 };
 
 /** 装配体子件的显隐状态（partVis 里按序号存） */
@@ -504,7 +506,7 @@ function elevatorSnap(held: HeldItem, anchor: { position: [number, number]; rotY
     const d = Math.hypot(e.position[0] - ax, e.position[1] - az);
     if (d > 10) continue;
     const ey = e.posY ?? 0;
-    levels.push(ey, ey + ELEVATOR_SHAFT);
+    levels.push(ey, ey + (e.liftH ?? ELEVATOR_SHAFT));
     if (d < near) { near = d; cx = e.position[0]; cz = e.position[1]; }
   }
   if (near === Infinity) return null;
@@ -1841,6 +1843,7 @@ export default function EndfieldPage() {
       ...(item.key != null ? { key: item.key } : {}),
       ...(item.projectPath ? { projectPath: item.projectPath } : {}),
       ...(item.ramp ? { ramp: item.ramp } : {}),
+      ...(item.liftH ? { liftH: item.liftH } : {}),
       position: item.position,
       rotY: item.rotY,
       ...(item.posY ? { posY: item.posY } : {}),
@@ -1901,7 +1904,8 @@ export default function EndfieldPage() {
             source === "weapon" ? await dedupe(`w:${key}`, () => loadWeaponGeometry(key))
             : source === "prop" ? await dedupe(`p:${key}`, () => loadPropGeometry(key))
             : source === "project" ? await dedupe(`pg:${key}`, () => loadFeudal3dProjectGeometry(key))
-            : source === "eng" ? await dedupe(`e:${key}`, () => engItemGeometry(key))
+            : source === "eng" ? await dedupe(`e:${key}:${Number.isFinite(row.liftH) ? row.liftH : 0}`,
+                () => (key === "eng-elevator" ? Promise.resolve(liftGeometry(Number(row.liftH) || ELEVATOR_SHAFT)) : engItemGeometry(key)))
             : await dedupe(`i:${key}`, () => loadFeudal3dItemGeometry(key));
           const map = source === "weapon" ? await dedupe(`wm:${key}`, () => loadWeaponMap(key)) : source === "prop" ? await dedupe(`pm:${key}`, () => loadPropMap(key)) : null;
           if (source === "project") {
@@ -1926,6 +1930,7 @@ export default function EndfieldPage() {
               key,
               projectPath: row.projectPath,
               ramp: row.ramp,
+              liftH: Number.isFinite(row.liftH) ? Number(row.liftH) : undefined,
               geometry,
               map,
               partVis: row.partVis && typeof row.partVis === "object" ? row.partVis : undefined,
@@ -2343,7 +2348,9 @@ export default function EndfieldPage() {
             : item.source === "project"
               ? await loadFeudal3dProjectGeometry(item.key)
               : item.source === "eng"
-                ? await engItemGeometry(item.key)
+                ? item.key === "eng-elevator"
+                  ? await liftGeometry(ELEVATOR_SHAFT)
+                  : await engItemGeometry(item.key)
                 : await loadFeudal3dItemGeometry(item.key);
       const subParts = item.source === "project" ? (await loadFeudal3dProjectModel(item.key)).subParts : undefined;
       const map =
@@ -2369,9 +2376,11 @@ export default function EndfieldPage() {
         key: item.key,
         projectPath: item.projectPath,
         ramp: item.ramp,
+        liftH: item.key === "eng-elevator" ? ELEVATOR_SHAFT : undefined,
         subParts: subParts?.length ? subParts : undefined,
       });
-      setStatus({ kind: "ready", fileName: item.name, message: `手持：${item.name}（Y/F 放下 · 移动=挪落点 · 十字键上下调高度 ${posY} · LB/RB 旋转）` });
+      const liftHint = item.key === "eng-elevator" ? ` · LB/RB 拉高井段 ${ELEVATOR_SHAFT}` : " · LB/RB 旋转";
+      setStatus({ kind: "ready", fileName: item.name, message: `手持：${item.name}（Y/F 放下 · 移动=挪落点 · 十字键上下调高度 ${posY}${liftHint}）` });
     } catch (err) {
       if (!mountedRef.current) return;
       setStatus({
@@ -2393,6 +2402,7 @@ export default function EndfieldPage() {
       key: item.key,
       projectPath: item.projectPath,
       ramp: item.ramp,
+      liftH: item.liftH,
       subParts: item.subParts,
       partVis: item.partVis,
       partIndex: item.partIndex,
@@ -2406,7 +2416,8 @@ export default function EndfieldPage() {
     setHeldRot(item.rotY - (modelRef.current?.rotation.y ?? 0));
     setObjectTargetId(null);
     setItemMode("normal");
-    setStatus({ kind: "ready", fileName: item.name, message: `手持：${item.name}（Y/F 放下 · 移动=挪落点 · 十字键上下调高度 ${item.posY ?? 0} · LB/RB 旋转）` });
+    const liftHint = item.key === "eng-elevator" ? ` · LB/RB 拉高井段 ${item.liftH ?? ELEVATOR_SHAFT}` : " · LB/RB 旋转";
+    setStatus({ kind: "ready", fileName: item.name, message: `手持：${item.name}（Y/F 放下 · 移动=挪落点 · 十字键上下调高度 ${item.posY ?? 0}${liftHint}）` });
   }, []);
 
   /** partKey/partName：装配体里单个子件的编辑——装配页聚焦该零件 */
@@ -3002,7 +3013,17 @@ export default function EndfieldPage() {
             else rotRepeat = 0;
             lastRotDir = rotDir;
             if (rotDelta !== 0) {
-              setHeldRot((r) => r + rotDelta);
+              if (st.held.key === "eng-elevator") {
+                // 电梯对称不用转——LB/RB 改成拉高/压低井段（一格 45° 刻度 = 4 单位，8~96）
+                const ticks = rotDelta / (Math.PI / 4);
+                const next = Math.max(8, Math.min(96, Math.round(((st.held.liftH ?? ELEVATOR_SHAFT) + ticks * 4) / 2) * 2));
+                if (next !== st.held.liftH) {
+                  setHeldItem({ ...st.held, liftH: next, geometry: liftGeometry(next) });
+                  setStatus({ kind: "ready", fileName: st.held.name, message: `手持：${st.held.name} · 井段高 ${next}` });
+                }
+              } else {
+                setHeldRot((r) => r + rotDelta);
+              }
             }
           }
         } else if (mesh) {

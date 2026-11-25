@@ -112,17 +112,16 @@ function platformGeometry(): Built {
   };
 }
 
-/** 电梯井段一格的高度（也是叠放吸附的层高）：轿厢立柱顶到这。 */
+/** 电梯井段的默认高度（也是叠放吸附的层高）：轿厢立柱顶到这。手持时 LB/RB 可拉高/压低。 */
 export const ELEVATOR_SHAFT = 24;
 
 /** 电梯轿厢：16×16 平台板 + 四角立柱到井段顶 + 顶部框梁。
- * 底面坐 y=0、台面 y≈1.5；往同列电梯顶上叠 = 井道加层。 */
-function elevatorGeometry(): Built {
+ * 底面坐 y=0、台面 y≈1.5；h = 井段高（可自定义拉高）；往同列电梯顶上叠 = 井道加层。 */
+function elevatorGeometryAt(h: number): Built {
   const w = 16;
   const l = 16;
   const deck = 1.5;
   const post = 0.9;
-  const h = ELEVATOR_SHAFT;
   const parts: THREE.BufferGeometry[] = [];
   const slab = new THREE.BoxGeometry(w, deck, l);
   slab.translate(0, deck / 2, 0);
@@ -184,7 +183,7 @@ export function engItemList(): Feudal3dItem[] {
     ["eng-ladder", "木梯", ladderGeometry()],
     ["eng-ramp", "斜坡板", rampBoardGeometry()],
     ["eng-platform", "木平台", platformGeometry()],
-    ["eng-elevator", "电梯", elevatorGeometry()],
+    ["eng-elevator", "电梯", elevatorGeometryAt(ELEVATOR_SHAFT)],
   ];
   list = defs.map(([id, name, built]) => {
     geoms.set(id, built.geometry);
@@ -207,4 +206,16 @@ export function engItemGeometry(key: string): Promise<THREE.BufferGeometry> {
   const geometry = geoms.get(key);
   if (!geometry) return Promise.reject(new Error(`未知工程物品 ${key}`));
   return Promise.resolve(geometry);
+}
+
+/** 电梯按井段高单独建几何（手持拉高/已摆放不同高度的各自实例），按高度缓存共享。 */
+const liftGeoms = new Map<number, THREE.BufferGeometry>();
+export function liftGeometry(h: number): THREE.BufferGeometry {
+  const key = Math.round(h);
+  let geometry = liftGeoms.get(key);
+  if (!geometry) {
+    geometry = elevatorGeometryAt(key).geometry;
+    liftGeoms.set(key, geometry);
+  }
+  return geometry;
 }
