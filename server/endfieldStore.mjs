@@ -498,6 +498,8 @@ function sanitizePlacedItems(raw) {
     if (item.projectPath) row.projectPath = String(item.projectPath).slice(0, 400);
     if (Number.isFinite(item.posY)) row.posY = Math.max(0, Math.min(160, Number(item.posY)));
     if (Number.isFinite(item.liftH)) row.liftH = Math.max(8, Math.min(96, Number(item.liftH)));
+    if (Number.isFinite(item.boardW)) row.boardW = Math.max(8, Math.min(200, Number(item.boardW)));
+    if (Number.isFinite(item.boardL)) row.boardL = Math.max(8, Math.min(200, Number(item.boardL)));
     if (Number.isInteger(item.partIndex) && item.partIndex >= 0 && item.partIndex < 500) row.partIndex = item.partIndex;
     if (item.ramp && typeof item.ramp === "object" && !Array.isArray(item.ramp)) row.ramp = item.ramp;
     if (item.pickup === "chicken" || item.pickup === "duck") row.pickup = item.pickup;

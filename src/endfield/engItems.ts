@@ -78,12 +78,14 @@ function rampBoardGeometry(): Built {
   };
 }
 
-/** 木平台：40×40 架空地板，面板厚 2、板下龙骨高 2，台面在 y=4。
+/** 木平台默认长宽（菜单「修改长宽」可改成 8~200 的任意脚印）。 */
+export const PLATFORM_W = 40;
+export const PLATFORM_L = 40;
+
+/** 木平台：w×l 架空地板，面板厚 2、板下龙骨高 2，台面在 y=4。
  * 可悬空摆放（posY 控高），台面是一整块可行走平面（h0=h1），
  * 梯子接平台、平台接平台就能往上搭楼层。 */
-function platformGeometry(): Built {
-  const w = 40;
-  const l = 40;
+function platformGeometryAt(w: number, l: number): Built {
   const deck = 2;
   const joist = 2;
   const parts: THREE.BufferGeometry[] = [];
@@ -182,7 +184,7 @@ export function engItemList(): Feudal3dItem[] {
   const defs: Array<[string, string, Built]> = [
     ["eng-ladder", "木梯", ladderGeometry()],
     ["eng-ramp", "斜坡板", rampBoardGeometry()],
-    ["eng-platform", "木平台", platformGeometry()],
+    ["eng-platform", "木平台", platformGeometryAt(PLATFORM_W, PLATFORM_L)],
     ["eng-elevator", "电梯", elevatorGeometryAt(ELEVATOR_SHAFT)],
   ];
   list = defs.map(([id, name, built]) => {
@@ -206,6 +208,23 @@ export function engItemGeometry(key: string): Promise<THREE.BufferGeometry> {
   const geometry = geoms.get(key);
   if (!geometry) return Promise.reject(new Error(`未知工程物品 ${key}`));
   return Promise.resolve(geometry);
+}
+
+/** 木平台按长宽单独建几何（已摆放不同尺寸的各自实例），按尺寸缓存共享。 */
+const platformGeoms = new Map<string, THREE.BufferGeometry>();
+export function platformGeometry(w: number, l: number): THREE.BufferGeometry {
+  const key = `${Math.round(w)}x${Math.round(l)}`;
+  let geometry = platformGeoms.get(key);
+  if (!geometry) {
+    geometry = platformGeometryAt(Math.round(w), Math.round(l)).geometry;
+    platformGeoms.set(key, geometry);
+  }
+  return geometry;
+}
+
+/** 木平台坡面（整块台面可行走）：「修改长宽」后坡面脚印跟着改。 */
+export function platformRamp(w: number, l: number): ItemRamp {
+  return { yaw: 0, halfLen: l / 2, halfWid: w / 2, h0: 4, h1: 4 };
 }
 
 /** 电梯按井段高单独建几何（手持拉高/已摆放不同高度的各自实例），按高度缓存共享。 */

@@ -21,7 +21,7 @@ import { GameTrees } from "./endfield/GameTrees";
 import { VillageMinimap } from "./feudalworld/VillageMinimap";
 import { VillageResidents } from "./feudalworld/VillageResidents";
 import { fetchEndfieldWeapons, fetchFeudal3dItems, invalidateFeudal3dGeometry, itemThumbnailUrl, loadFeudal3dItemGeometry, loadFeudal3dProjectGeometry, loadFeudal3dProjectModel, loadPropGeometry, loadPropMap, loadWeaponGeometry, loadWeaponMap, type Feudal3dItem, type Feudal3dSubPart } from "./endfield/feudal3dItems";
-import { ELEVATOR_SHAFT, engItemGeometry, engItemList, liftGeometry } from "./endfield/engItems";
+import { ELEVATOR_SHAFT, PLATFORM_L, PLATFORM_W, engItemGeometry, engItemList, liftGeometry, platformGeometry, platformRamp } from "./endfield/engItems";
 import type { WorldRamp } from "./endfield/itemRamps";
 import { getChatProxyDefaultOrigin } from "./chatProxyUrl";
 import { loadFeudal3dProjectPicks } from "./feudal3dProjectFile";
@@ -314,6 +314,9 @@ type ItemOrigin = {
   ramp?: Feudal3dItem["ramp"];
   /** 电梯井段高（eng-elevator 专用；缺省 ELEVATOR_SHAFT），手持 LB/RB 拉高 */
   liftH?: number;
+  /** 木平台脚印（eng-platform 专用；缺省 PLATFORM_W/PLATFORM_L），对象菜单「修改长宽」调 */
+  boardW?: number;
+  boardL?: number;
 };
 
 /** 装配体子件的显隐状态（partVis 里按序号存） */
@@ -550,6 +553,9 @@ function dropHeldItems(held: HeldItem, anchor: { position: [number, number]; rot
         key: m.key,
         projectPath: m.projectPath,
         ramp: m.ramp,
+        liftH: m.liftH,
+        boardW: m.boardW,
+        boardL: m.boardL,
         partIndex: m.partIndex,
         partKey: m.partKey,
         geomOffset: m.geomOffset,
@@ -1592,7 +1598,7 @@ export default function EndfieldPage() {
   const [objectTargetId, setObjectTargetId] = useState<string | null>(null);
   const [objectIndex, setObjectIndex] = useState(0);
   /** 对象菜单层级：items=就近物品列表 → actions=物品操作 → parts=装配体子件列表 → part=单个子件操作 */
-  const [objectStage, setObjectStage] = useState<"items" | "actions" | "parts" | "part">("actions");
+  const [objectStage, setObjectStage] = useState<"items" | "actions" | "parts" | "part" | "size">("actions");
   /** 打开菜单时的就近物品快照（多件时先选一件） */
   const [objectItemIds, setObjectItemIds] = useState<string[]>([]);
   /** 当前选中的子件序号（装配体） */
@@ -1844,6 +1850,8 @@ export default function EndfieldPage() {
       ...(item.projectPath ? { projectPath: item.projectPath } : {}),
       ...(item.ramp ? { ramp: item.ramp } : {}),
       ...(item.liftH ? { liftH: item.liftH } : {}),
+      ...(item.boardW ? { boardW: item.boardW } : {}),
+      ...(item.boardL ? { boardL: item.boardL } : {}),
       position: item.position,
       rotY: item.rotY,
       ...(item.posY ? { posY: item.posY } : {}),
@@ -1904,8 +1912,12 @@ export default function EndfieldPage() {
             source === "weapon" ? await dedupe(`w:${key}`, () => loadWeaponGeometry(key))
             : source === "prop" ? await dedupe(`p:${key}`, () => loadPropGeometry(key))
             : source === "project" ? await dedupe(`pg:${key}`, () => loadFeudal3dProjectGeometry(key))
-            : source === "eng" ? await dedupe(`e:${key}:${Number.isFinite(row.liftH) ? row.liftH : 0}`,
-                () => (key === "eng-elevator" ? Promise.resolve(liftGeometry(Number(row.liftH) || ELEVATOR_SHAFT)) : engItemGeometry(key)))
+            : source === "eng" ? await dedupe(`e:${key}:${Number.isFinite(row.liftH) ? row.liftH : 0}:${Number.isFinite(row.boardW) ? row.boardW : 0}x${Number.isFinite(row.boardL) ? row.boardL : 0}`,
+                () => (key === "eng-elevator"
+                  ? Promise.resolve(liftGeometry(Number(row.liftH) || ELEVATOR_SHAFT))
+                  : key === "eng-platform"
+                    ? Promise.resolve(platformGeometry(Number(row.boardW) || PLATFORM_W, Number(row.boardL) || PLATFORM_L))
+                    : engItemGeometry(key)))
             : await dedupe(`i:${key}`, () => loadFeudal3dItemGeometry(key));
           const map = source === "weapon" ? await dedupe(`wm:${key}`, () => loadWeaponMap(key)) : source === "prop" ? await dedupe(`pm:${key}`, () => loadPropMap(key)) : null;
           if (source === "project") {
@@ -1931,6 +1943,8 @@ export default function EndfieldPage() {
               projectPath: row.projectPath,
               ramp: row.ramp,
               liftH: Number.isFinite(row.liftH) ? Number(row.liftH) : undefined,
+              boardW: Number.isFinite(row.boardW) ? Number(row.boardW) : undefined,
+              boardL: Number.isFinite(row.boardL) ? Number(row.boardL) : undefined,
               geometry,
               map,
               partVis: row.partVis && typeof row.partVis === "object" ? row.partVis : undefined,
@@ -2256,7 +2270,7 @@ export default function EndfieldPage() {
     focus: "grid" as "grid" | "cats",
     objectId: null as string | null,
     objectIndex: 0,
-    objectStage: "actions" as "items" | "actions" | "parts" | "part",
+    objectStage: "actions" as "items" | "actions" | "parts" | "part" | "size",
     objectItemIds: [] as string[],
     objectPart: 0,
     wheel: 0,
@@ -2377,6 +2391,8 @@ export default function EndfieldPage() {
         projectPath: item.projectPath,
         ramp: item.ramp,
         liftH: item.key === "eng-elevator" ? ELEVATOR_SHAFT : undefined,
+        boardW: item.key === "eng-platform" ? PLATFORM_W : undefined,
+        boardL: item.key === "eng-platform" ? PLATFORM_L : undefined,
         subParts: subParts?.length ? subParts : undefined,
       });
       const liftHint = item.key === "eng-elevator" ? ` · LB/RB 拉高井段 ${ELEVATOR_SHAFT}` : " · LB/RB 旋转";
@@ -2403,6 +2419,8 @@ export default function EndfieldPage() {
       projectPath: item.projectPath,
       ramp: item.ramp,
       liftH: item.liftH,
+      boardW: item.boardW,
+      boardL: item.boardL,
       subParts: item.subParts,
       partVis: item.partVis,
       partIndex: item.partIndex,
@@ -2505,6 +2523,31 @@ export default function EndfieldPage() {
         ...(target.subParts?.length
           ? [{ id: "parts", label: `零件（${target.subParts.length}）`, run: () => { setObjectStage("parts"); setObjectIndex(0); } }]
           : []),
+        ...(target.key === "eng-platform"
+          ? [{ id: "size", label: `修改长宽（${target.boardL ?? PLATFORM_L}×${target.boardW ?? PLATFORM_W}）`, run: () => { setObjectStage("size"); setObjectIndex(0); } }]
+          : []),
+      ];
+    }
+    if (st.objectStage === "size") {
+      // 木平台改脚印：几何+坡面跟着长宽重建，台面上的人和物不受影响
+      const resize = (dl: number, dw: number) => {
+        setPlacedItems((list) =>
+          list.map((it) => {
+            if (it.id !== target.id) return it;
+            const l = Math.max(8, Math.min(200, Math.round((it.boardL ?? PLATFORM_L) + dl)));
+            const w = Math.max(8, Math.min(200, Math.round((it.boardW ?? PLATFORM_W) + dw)));
+            return { ...it, boardL: l, boardW: w, geometry: platformGeometry(w, l), ramp: platformRamp(w, l) };
+          }),
+        );
+      };
+      const l = target.boardL ?? PLATFORM_L;
+      const w = target.boardW ?? PLATFORM_W;
+      return [
+        { id: "l+", label: `加长 +4（长 ${l}）`, run: () => resize(4, 0) },
+        { id: "l-", label: `缩短 −4（长 ${l}）`, run: () => resize(-4, 0) },
+        { id: "w+", label: `加宽 +4（宽 ${w}）`, run: () => resize(0, 4) },
+        { id: "w-", label: `减宽 −4（宽 ${w}）`, run: () => resize(0, -4) },
+        { id: "size-done", label: "完成", run: () => { setObjectStage("actions"); setObjectIndex(0); } },
       ];
     }
     if (st.objectStage === "parts") {
@@ -2584,6 +2627,9 @@ export default function EndfieldPage() {
     if (st.objectStage === "part") {
       setObjectStage("parts");
       setObjectIndex(st.objectPart);
+    } else if (st.objectStage === "size") {
+      setObjectStage("actions");
+      setObjectIndex(0);
     } else if (st.objectStage === "parts") {
       setObjectStage("actions");
       setObjectIndex(0);
@@ -2619,6 +2665,9 @@ export default function EndfieldPage() {
       key: it.key,
       projectPath: it.projectPath,
       ramp: it.ramp,
+      liftH: it.liftH,
+      boardW: it.boardW,
+      boardL: it.boardL,
       partIndex: it.partIndex,
       partKey: it.partKey,
       geomOffset: it.geomOffset,
