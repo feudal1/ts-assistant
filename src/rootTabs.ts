@@ -322,9 +322,9 @@ export const ROOT_NAV_ITEMS: readonly RootNavItem[] = [
           },
           {
             id: "lazystones-mech",
-            label: "懒石图纸",
-            url: "https://www.lazystones.com/project?category_type=mechanical_equipment&drawing_type=free",
-            title: "懒石网 · 机械设备免费图纸/模型下载",
+            label: "懒石模型",
+            url: "https://www.lazystones.com/project?category_type=mechanical_equipment",
+            title: "机械设备_模型下载 – 懒石网",
             icon: "lazystones.ico",
           },
           {
