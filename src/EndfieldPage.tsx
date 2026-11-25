@@ -21,7 +21,7 @@ import { GameTrees } from "./endfield/GameTrees";
 import { VillageMinimap } from "./feudalworld/VillageMinimap";
 import { VillageResidents } from "./feudalworld/VillageResidents";
 import { fetchEndfieldWeapons, fetchFeudal3dItems, invalidateFeudal3dGeometry, itemThumbnailUrl, loadFeudal3dItemGeometry, loadFeudal3dProjectGeometry, loadFeudal3dProjectModel, loadPropGeometry, loadPropMap, loadWeaponGeometry, loadWeaponMap, type Feudal3dItem, type Feudal3dSubPart } from "./endfield/feudal3dItems";
-import { ELEVATOR_SHAFT, PLATFORM_L, PLATFORM_W, engItemGeometry, engItemList, liftGeometry, platformGeometry, platformRamp } from "./endfield/engItems";
+import { ELEVATOR_SHAFT, PLATFORM_L, PLATFORM_W, engItemGeometry, engItemList, glassPlatformGeometry, liftGeometry, platformGeometry, platformRamp } from "./endfield/engItems";
 import type { WorldRamp } from "./endfield/itemRamps";
 import { getChatProxyDefaultOrigin } from "./chatProxyUrl";
 import { loadFeudal3dProjectPicks } from "./feudal3dProjectFile";
@@ -710,9 +710,10 @@ function PlacedItemMesh({
       </group>
     );
   }
-  // 无自带贴图的件统一上建筑纹理（灰底噪点 × 顶点色/固有色）
+  // 无自带贴图的件统一上建筑纹理（灰底噪点 × 顶点色/固有色）；玻璃件裸材质不上纹理
+  const glass = item.key === "eng-glass-platform";
   if (!item.map) ensureBoxUv(item.geometry);
-  const ownTex = item.map ?? getBuildingTexture();
+  const ownTex = item.map ?? (glass ? null : getBuildingTexture());
   return (
     <group ref={ref} position={pos} rotation-y={item.rotY} onPointerDown={onDownHandler}>
       <mesh geometry={item.geometry} position={item.geomOffset ?? [0, 0, 0]}>
@@ -720,8 +721,11 @@ function PlacedItemMesh({
           map={ownTex}
           vertexColors={vertexColors}
           color={item.map || vertexColors ? "#ffffff" : selected ? "#ffcf7a" : near ? "#a7e6b6" : "#b7c3cf"}
-          metalness={item.map ? 0.05 : 0.1}
-          roughness={item.map ? 0.62 : 0.85}
+          metalness={glass ? 0.55 : item.map ? 0.05 : 0.1}
+          roughness={glass ? 0.12 : item.map ? 0.62 : 0.85}
+          transparent={glass}
+          opacity={glass ? 0.34 : 1}
+          depthWrite={!glass}
           emissive={emissive}
         />
       </mesh>
@@ -1917,7 +1921,9 @@ export default function EndfieldPage() {
                   ? Promise.resolve(liftGeometry(Number(row.liftH) || ELEVATOR_SHAFT))
                   : key === "eng-platform"
                     ? Promise.resolve(platformGeometry(Number(row.boardW) || PLATFORM_W, Number(row.boardL) || PLATFORM_L))
-                    : engItemGeometry(key)))
+                    : key === "eng-glass-platform"
+                      ? Promise.resolve(glassPlatformGeometry(Number(row.boardW) || PLATFORM_W, Number(row.boardL) || PLATFORM_L))
+                      : engItemGeometry(key)))
             : await dedupe(`i:${key}`, () => loadFeudal3dItemGeometry(key));
           const map = source === "weapon" ? await dedupe(`wm:${key}`, () => loadWeaponMap(key)) : source === "prop" ? await dedupe(`pm:${key}`, () => loadPropMap(key)) : null;
           if (source === "project") {
@@ -2391,8 +2397,8 @@ export default function EndfieldPage() {
         projectPath: item.projectPath,
         ramp: item.ramp,
         liftH: item.key === "eng-elevator" ? ELEVATOR_SHAFT : undefined,
-        boardW: item.key === "eng-platform" ? PLATFORM_W : undefined,
-        boardL: item.key === "eng-platform" ? PLATFORM_L : undefined,
+        boardW: item.key === "eng-platform" || item.key === "eng-glass-platform" ? PLATFORM_W : undefined,
+        boardL: item.key === "eng-platform" || item.key === "eng-glass-platform" ? PLATFORM_L : undefined,
         subParts: subParts?.length ? subParts : undefined,
       });
       const liftHint = item.key === "eng-elevator" ? ` · LB/RB 拉高井段 ${ELEVATOR_SHAFT}` : " · LB/RB 旋转";
@@ -2523,20 +2529,21 @@ export default function EndfieldPage() {
         ...(target.subParts?.length
           ? [{ id: "parts", label: `零件（${target.subParts.length}）`, run: () => { setObjectStage("parts"); setObjectIndex(0); } }]
           : []),
-        ...(target.key === "eng-platform"
+        ...(target.key === "eng-platform" || target.key === "eng-glass-platform"
           ? [{ id: "size", label: `修改长宽（${target.boardL ?? PLATFORM_L}×${target.boardW ?? PLATFORM_W}）`, run: () => { setObjectStage("size"); setObjectIndex(0); } }]
           : []),
       ];
     }
     if (st.objectStage === "size") {
-      // 木平台改脚印：几何+坡面跟着长宽重建，台面上的人和物不受影响
+      // 平台改脚印：几何+坡面跟着长宽重建，台面上的人和物不受影响
+      const rebuild = target.key === "eng-glass-platform" ? glassPlatformGeometry : platformGeometry;
       const resize = (dl: number, dw: number) => {
         setPlacedItems((list) =>
           list.map((it) => {
             if (it.id !== target.id) return it;
             const l = Math.max(8, Math.min(200, Math.round((it.boardL ?? PLATFORM_L) + dl)));
             const w = Math.max(8, Math.min(200, Math.round((it.boardW ?? PLATFORM_W) + dw)));
-            return { ...it, boardL: l, boardW: w, geometry: platformGeometry(w, l), ramp: platformRamp(w, l) };
+            return { ...it, boardL: l, boardW: w, geometry: rebuild(w, l), ramp: platformRamp(w, l) };
           }),
         );
       };

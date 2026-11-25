@@ -114,6 +114,62 @@ function platformGeometryAt(w: number, l: number): Built {
   };
 }
 
+/** 给几何刷一层均匀顶点色（玻璃平台：玻璃淡青、金属框钢灰，靠顶点色区分）。 */
+function tintGeometry(g: THREE.BufferGeometry, hex: string) {
+  const c = new THREE.Color(hex);
+  const n = g.attributes.position.count;
+  const arr = new Float32Array(n * 3);
+  for (let i = 0; i < n; i++) {
+    arr[i * 3] = c.r;
+    arr[i * 3 + 1] = c.g;
+    arr[i * 3 + 2] = c.b;
+  }
+  g.setAttribute("color", new THREE.BufferAttribute(arr, 3));
+}
+
+/** 玻璃平台：w×l 玻璃面板（淡青顶点色）+ 金属底框（钢灰），台面同木平台在 y=4。
+ * 渲染端按 key 上半透明材质（高透明但看得见），同样支持「修改长宽」。 */
+function glassPlatformGeometryAt(w: number, l: number): Built {
+  const deck = 1.6;
+  const joist = 2.4;
+  const parts: THREE.BufferGeometry[] = [];
+  const slab = new THREE.BoxGeometry(w - 1.4, deck, l - 1.4);
+  slab.translate(0, joist + deck / 2, 0);
+  tintGeometry(slab, "#c2ecf6");
+  parts.push(slab);
+  const rim = (g: THREE.BufferGeometry, x: number, z: number) => {
+    g.translate(x, joist / 2, z);
+    tintGeometry(g, "#7e8b96");
+    parts.push(g);
+  };
+  for (const s of [-1, 1]) {
+    rim(new THREE.BoxGeometry(w, joist, 1.4), 0, s * (l / 2 - 0.7));
+    rim(new THREE.BoxGeometry(1.4, joist, l - 2.8), s * (w / 2 - 0.7), 0);
+  }
+  rim(new THREE.BoxGeometry(1.2, joist, l - 2.8), 0, 0);
+  // 框上边一圈压条（框住玻璃边缘，不然边缘没厚度）
+  const lipT = 0.5;
+  for (const s of [-1, 1]) {
+    const lipX = new THREE.BoxGeometry(w, lipT, 1.4);
+    lipX.translate(0, joist + lipT / 2, s * (l / 2 - 0.7));
+    tintGeometry(lipX, "#7e8b96");
+    parts.push(lipX);
+    const lipZ = new THREE.BoxGeometry(1.4, lipT, l - 2.8);
+    lipZ.translate(s * (w / 2 - 0.7), joist + lipT / 2, 0);
+    tintGeometry(lipZ, "#7e8b96");
+    parts.push(lipZ);
+  }
+  const geometry = mergeGeometries(parts, false);
+  parts.forEach((g) => g.dispose());
+  if (!geometry) throw new Error("玻璃平台几何合并失败");
+  seatOnGround(geometry);
+  const top = joist + deck;
+  return {
+    geometry,
+    ramp: { yaw: 0, halfLen: l / 2, halfWid: w / 2, h0: top, h1: top },
+  };
+}
+
 /** 电梯井段的默认高度（也是叠放吸附的层高）：轿厢立柱顶到这。手持时 LB/RB 可拉高/压低。 */
 export const ELEVATOR_SHAFT = 24;
 
@@ -185,6 +241,7 @@ export function engItemList(): Feudal3dItem[] {
     ["eng-ladder", "木梯", ladderGeometry()],
     ["eng-ramp", "斜坡板", rampBoardGeometry()],
     ["eng-platform", "木平台", platformGeometryAt(PLATFORM_W, PLATFORM_L)],
+    ["eng-glass-platform", "玻璃平台", glassPlatformGeometryAt(PLATFORM_W, PLATFORM_L)],
     ["eng-elevator", "电梯", elevatorGeometryAt(ELEVATOR_SHAFT)],
   ];
   list = defs.map(([id, name, built]) => {
@@ -225,6 +282,18 @@ export function platformGeometry(w: number, l: number): THREE.BufferGeometry {
 /** 木平台坡面（整块台面可行走）：「修改长宽」后坡面脚印跟着改。 */
 export function platformRamp(w: number, l: number): ItemRamp {
   return { yaw: 0, halfLen: l / 2, halfWid: w / 2, h0: 4, h1: 4 };
+}
+
+/** 玻璃平台按长宽单独建几何，按尺寸缓存共享。 */
+const glassGeoms = new Map<string, THREE.BufferGeometry>();
+export function glassPlatformGeometry(w: number, l: number): THREE.BufferGeometry {
+  const key = `${Math.round(w)}x${Math.round(l)}`;
+  let geometry = glassGeoms.get(key);
+  if (!geometry) {
+    geometry = glassPlatformGeometryAt(Math.round(w), Math.round(l)).geometry;
+    glassGeoms.set(key, geometry);
+  }
+  return geometry;
 }
 
 /** 电梯按井段高单独建几何（手持拉高/已摆放不同高度的各自实例），按高度缓存共享。 */
