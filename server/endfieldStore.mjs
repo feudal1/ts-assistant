@@ -490,7 +490,7 @@ function sanitizePlacedItems(raw) {
     if (!pos) continue;
     const row = {
       name: String(item.name ?? "").slice(0, 80),
-      source: ["weapon", "prop", "project", "part", "eng"].includes(item.source) ? item.source : "part",
+      source: ["weapon", "prop", "project", "part", "eng", "lazy"].includes(item.source) ? item.source : "part",
       position: pos,
       rotY: Number(item.rotY) || 0,
     };
@@ -529,7 +529,8 @@ async function isPropModelPath(root, rel) {
 }
 
 async function isSceneName(root, name) {
-  if (name === "河湾小镇（轻量）") return true;
+  // 内置场景白名单：与前端 villageWorld.ts VILLAGE_SCENE / stairGym.ts GYM_SCENE 同源
+  if (name === "河湾小镇（轻量）" || name === "四足爬梯试验场") return true;
   const clean = String(name || "").replace(/\\/g, "/").split("/").filter(Boolean)[0] || "";
   if (!clean || clean.includes("..")) return false;
   return isDirectory(path.join(root, "scenes", clean));
@@ -693,6 +694,48 @@ export async function handleEndfield(req, res) {
   }
 
   const root = await resolveEndfieldRoot();
+
+  // 懒石3D 提取 GLB 缓存：FeudalWorld 物品栏「懒石3D」页 iframe 抓取查看器导出后存这里，恢复时直接读
+  if (pathname === "/api/endfield/lazy-glb") {
+    const params = new URL(req.url, "http://localhost").searchParams;
+    const id = String(params.get("id") || "").trim();
+    if (!/^\d{3,12}$/.test(id)) {
+      sendJson(res, 400, { message: "bad id" });
+      return true;
+    }
+    const dir = path.join(root, "lazy_glb");
+    const file = path.join(dir, `${id}.glb`);
+    if (method === "GET") {
+      const buf = await fs.readFile(file).catch(() => null);
+      if (!buf) {
+        sendJson(res, 404, { message: "no lazy glb cache" });
+        return true;
+      }
+      res.writeHead(200, {
+        "Content-Type": "model/gltf-binary",
+        "Content-Length": buf.length,
+        "Access-Control-Allow-Origin": "*",
+        "Cache-Control": "no-cache",
+      });
+      res.end(buf);
+      return true;
+    }
+    if (method === "POST") {
+      try {
+        const data = await readBinaryBody(req, 320 * 1024 * 1024);
+        if (data.length < 20 || data.readUInt32LE(0) !== 0x46546c67) {
+          sendJson(res, 400, { message: "not a glb" });
+          return true;
+        }
+        await fs.mkdir(dir, { recursive: true });
+        await fs.writeFile(file, data);
+        sendJson(res, 200, { ok: true, bytes: data.length });
+      } catch (error) {
+        sendJson(res, 400, { message: error instanceof Error ? error.message : String(error) });
+      }
+      return true;
+    }
+  }
 
   if (pathname === "/api/endfield/view" && method === "GET") {
     sendJson(res, 200, await readView(root));

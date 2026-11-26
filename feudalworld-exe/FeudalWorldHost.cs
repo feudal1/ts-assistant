@@ -39,6 +39,7 @@ internal static class FeudalWorldHost
     // .invalid 是 RFC 2606 保留 TLD，保证永不解析；新源同时甩掉旧 SW 残留。
     private const string PageOrigin = "https://feudalworld.invalid";
     private const string VillageScene = "河湾小镇（轻量）";
+    private const string GymScene = "四足爬梯试验场"; // 内置场景：与服务端 isSceneName 白名单同源
     private const string BuiltinModel = "builtin:riverbend-traveler";
 
     private static readonly int ApiPort =
@@ -627,7 +628,7 @@ internal static class FeudalWorldHost
         var placed = cur.TryGetValue("placed", out var plc) && plc is System.Collections.IList ? plc : null;
         // 与服务端一致：模型文件不在本地就回落内置旅人，场景目录不在就回落河湾小镇
         if (model != "" && model != BuiltinModel && !ModelFileExists(model)) model = "";
-        if (scene != "" && scene != VillageScene && !SceneDirExists(scene)) scene = "";
+        if (scene != "" && scene != VillageScene && scene != GymScene && !SceneDirExists(scene)) scene = "";
         return JsonResp(200, new { model, scene, updatedAt, placed });
     }
 
