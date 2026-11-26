@@ -53,7 +53,7 @@ export function buildHexapod(components: ComponentRow[], definition: RobotDefini
   model.rotation.x = -Math.PI / 2;
   model.scale.setScalar(ROBOT_WORLD_SCALE / 1000);
   const apply = (angles: number[]) => {
-    if (angles.length !== 18 || !angles.every(Number.isFinite)) throw new Error("六足关节状态必须是18个有限弧度值");
+    if (angles.length !== joints.length * 3 || !angles.every(Number.isFinite)) throw new Error("关节角度数量与仿真定义不符");
     joints.forEach((leg, i) => { leg.yaw.rotation.z = leg.homeYaw + angles[i*3]; leg.hip.rotation.y = angles[i*3+1]; leg.knee.rotation.y = angles[i*3+2]; });
   };
   return { model, joints, legs: joints.map(leg => leg.yaw), apply, definition };

@@ -1,0 +1,75 @@
+/** Run against npm run dev + API: node tests/feudalworld-quad-gym-ui.mjs [screenshot.png]
+ * Stair gym scene: real quadruped CAD driven by MuJoCo through 12 direct servo targets. */
+import assert from "node:assert/strict";
+import { chromium } from "playwright";
+
+const origin = process.env.FEUDALWORLD_TEST_ORIGIN || "http://127.0.0.1:5173";
+const shot = process.argv[2];
+const browser = await chromium.launch({ headless: true, channel: "msedge" });
+try {
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const errors = [];
+  await page.addInitScript(() => {
+    window.__testButtons = Array.from({ length: 17 }, () => ({ pressed: false, value: 0 }));
+    navigator.getGamepads = () => [{ connected: true, axes: [0, 0, 0, 0], buttons: window.__testButtons }];
+  });
+  page.on("pageerror", (error) => { if (!errors.length) console.error(error.stack); errors.push(error.message); });
+  // Isolate the test's selection from the user's shared character/scene.
+  let view = { model: "builtin:riverbend-traveler", scene: "四足爬梯试验场" };
+  await page.route("**/api/endfield/view", (route) => {
+    if (route.request().method() === "PUT") view = { ...view, ...route.request().postDataJSON() };
+    return route.fulfill({ json: view });
+  });
+  await page.route("**/@vite/client", (route) => route.fulfill({ contentType: "text/javascript", body: "export const createHotContext = () => ({accept(){},prune(){},dispose(){},invalidate(){},on(){},send(){},data:{}}); export const injectQuery = (url) => url; export const updateStyle = () => {}; export const removeStyle = () => {};" }));
+  await page.route("**/__feudalworld_quad_test__", (route) => route.fulfill({ contentType: "text/html", body: `
+    <style>html,body,#root{height:100%;margin:0}#root{display:flex}</style><div id="root"></div>
+    <script type="module">
+      import RefreshRuntime from '/@react-refresh';
+      RefreshRuntime.injectIntoGlobalHook(window);
+      window.$RefreshReg$ = () => {}; window.$RefreshSig$ = () => (type) => type;
+      window.__vite_plugin_react_preamble_installed__ = true;
+      const [{default:React},{default:ReactDOM},{default:Page}] = await Promise.all([
+        import('/node_modules/.vite/deps/react.js'), import('/node_modules/.vite/deps/react-dom_client.js'),
+        import('/src/EndfieldPage.tsx')]);
+      ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(Page));
+    </script>` }));
+  await page.goto(`${origin}/__feudalworld_quad_test__`);
+
+  // Gym scene + MuJoCo quadruped become ready.
+  await page.waitForFunction(() => window.__feudalQuad?.userData.physics, null, { timeout: 90000 });
+  console.log("Quadruped physics ready");
+  const state = await page.evaluate(() => window.__feudalQuad.userData.physics);
+  assert.equal(state.joints.length, 12);
+  assert.equal(state.fallen, false);
+  assert.ok(state.position[2] > 0.15 && state.position[2] < 0.25, `torso height ${state.position[2]}`);
+
+  // Panel shows 12 servo sliders grouped by leg.
+  const sliders = page.locator('input[type="range"]');
+  assert.equal(await sliders.count(), 12);
+  const statusText = await page.evaluate(() => window.__feudalQuadControl.status);
+  assert.match(statusText, /四足/);
+
+  // Servo target crouch: all hips -0.5 rad — body must sink, not fall.
+  await page.evaluate(() => {
+    const t = new Array(12).fill(0);
+    for (let leg = 0; leg < 4; leg++) { t[leg * 3 + 1] = -0.5; t[leg * 3 + 2] = 0.6; }
+    window.__feudalQuadControl.targets = t;
+  });
+  await page.waitForFunction(() => window.__feudalQuad.userData.physics.position[2] < 0.17, null, { timeout: 15000 });
+  const crouch = await page.evaluate(() => window.__feudalQuad.userData.physics);
+  assert.equal(crouch.fallen, false);
+  console.log(`crouch ok: torso z ${crouch.position[2].toFixed(3)}m`);
+
+  // Stand back up and verify contact forces on all four feet.
+  await page.evaluate(() => { window.__feudalQuadControl.targets = new Array(12).fill(0); });
+  await page.waitForFunction(() => window.__feudalQuad.userData.physics.position[2] > 0.19, null, { timeout: 15000 });
+  const standing = await page.evaluate(() => window.__feudalQuad.userData.physics);
+  assert.ok(standing.contactForces.every((f) => f > 2), `feet contact ${standing.contactForces}`);
+  console.log(`standing ok: contacts ${standing.contactForces.map((f) => f.toFixed(1)).join(",")}N`);
+
+  assert.deepEqual(errors, []);
+  if (shot) await page.screenshot({ path: shot });
+  console.log("feudalworld-quad-gym-ui OK");
+} finally {
+  await browser.close();
+}

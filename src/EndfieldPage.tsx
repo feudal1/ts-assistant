@@ -48,6 +48,8 @@ import { openFeudal3dWithMesh, type Feudal3dEditRequest } from "./endfield/showI
 import { readFeudal3dProjectText } from "./feudal3dProjectFile";
 import "./endfield.css";
 import { createVillagePlayer, createVillageWorld, VILLAGE_SCENE } from "./feudalworld/villageWorld";
+import { createStairGymWorld, GYM_SCENE } from "./feudalworld/stairGym";
+import { QuadPanel, QuadRobot } from "./feudalworld/QuadRobot";
 import { VillageHorse } from "./feudalworld/VillageHorse";
 import { VillageCar } from "./feudalworld/VillageCar";
 import { VillageClassroom } from "./feudalworld/VillageClassroom";
@@ -128,7 +130,7 @@ type MotionEntry = { name: string; file: string; mtimeMs?: number };
 type SceneEntry = {
   name: string;
   files: string[];
-  kind?: "obj" | "pmx" | "glb" | "builtin";
+  kind?: "obj" | "pmx" | "glb" | "builtin" | "stairGym";
   hasVegetation?: boolean;
   /** scene.json 可选：GLB 场景整体缩放（默认 12.5 = 米→场景单位） */
   scale?: number;
@@ -1262,6 +1264,7 @@ function EndfieldScene({
       {model && stage?.userData.feudalworldBuiltin ? <VillageCar player={model} stage={stage} /> : null}
       {stage?.userData.feudalworldBuiltin ? <VillageClassroom stage={stage} /> : null}
       {model && stage?.userData.feudalworldBuiltin && companionEnabled && !companionSleeping ? <AiCompanion player={model} stage={stage} command={companionCommand} onStatus={onCompanionStatus} /> : null}
+      {stage?.userData.feudalworldStairGym ? <QuadRobot player={model} stage={stage} onStatus={onCompanionStatus} /> : null}
       {model && showSkeleton ? <CharacterSkeleton object={model} /> : null}
       {model ? (
         <CharacterController
@@ -2135,17 +2138,21 @@ export default function EndfieldPage() {
   }, []);
 
   const fetchSceneList = useCallback(async () => {
-    const builtin: SceneEntry = { name: VILLAGE_SCENE, files: [], kind: "builtin" };
+    const builtin: SceneEntry[] = [
+      { name: VILLAGE_SCENE, files: [], kind: "builtin" },
+      { name: GYM_SCENE, files: [], kind: "stairGym" },
+    ];
     try {
       const res = await fetch("/api/endfield/scenes");
       if (!res.ok) throw new Error("Scene library unavailable");
       const data = (await res.json()) as { scenes?: SceneEntry[] };
-      const list = [builtin, ...(data.scenes ?? []).filter((scene) => scene.name !== VILLAGE_SCENE)];
+      const names = new Set(builtin.map((scene) => scene.name));
+      const list = [...builtin, ...(data.scenes ?? []).filter((scene) => !names.has(scene.name))];
       setScenes(list);
       return list;
     } catch {
-      setScenes([builtin]);
-      return [builtin];
+      setScenes(builtin);
+      return builtin;
     }
   }, []);
 
@@ -2158,7 +2165,7 @@ export default function EndfieldPage() {
       const glbUrl = urls.find((u) => /\.glb(?:$|\?)/i.test(u) || /\.gltf(?:$|\?)/i.test(u));
       const pmxUrl = urls.find((u) => /\.(pmx|pmd)(?:$|\?)/i.test(u));
       const objUrls = urls.filter((u) => /\.obj(?:$|\?)/i.test(u));
-      const group = entry.kind === "builtin" ? createVillageWorld().group : glbUrl
+      const group = entry.kind === "builtin" ? createVillageWorld().group : entry.kind === "stairGym" ? createStairGymWorld().group : glbUrl
         ? await loadSceneFromGlbUrl(glbUrl, entry.scale ?? 12.5)
         : pmxUrl
           ? await loadSceneFromPmxUrl(pmxUrl)
@@ -3937,8 +3944,8 @@ export default function EndfieldPage() {
         onDragLeave={onDragLeave}
       >
         <Canvas
-          shadows={Boolean(stage?.userData.feudalworldBuiltin)}
-          flat={!Boolean(stage?.userData.feudalworldBuiltin)}
+          shadows={Boolean(stage?.userData.feudalworldBuiltin || stage?.userData.feudalworldStairGym)}
+          flat={!Boolean(stage?.userData.feudalworldBuiltin || stage?.userData.feudalworldStairGym)}
           camera={{ position: [6, 5, 8], fov: 55, near: 0.5, far: SCENE_FAR }}
           dpr={[1, 1.5]}
           gl={{ antialias: true, alpha: false }}
@@ -4037,6 +4044,7 @@ export default function EndfieldPage() {
         {stage?.userData.feudalworldBuiltin ? (
           <VillageMinimap stage={stage} player={model} />
         ) : null}
+        {stage?.userData.feudalworldStairGym ? <QuadPanel /> : null}
         <div className="endfield-nearlabels" ref={nearLabelsRef} />
         <div className="endfield-pickup-prompt" ref={promptElRef}>
           <span className="endfield-pickup-key">Y</span>

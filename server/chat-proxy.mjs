@@ -29,6 +29,8 @@ try {
 import { handleEndfield } from "./endfieldStore.mjs";
 import { handleHexapodSimulation } from "./feudalworldHexapodSimulation.mjs";
 import { handleHexapod } from "./feudalworldHexapod.mjs";
+import { handleQuadSimulation } from "./feudalworldQuadSimulation.mjs";
+import { handleQuad } from "./feudalworldQuad.mjs";
 import { handleCompanion } from "./feudalworldCompanion.mjs";
 import { handleTeacher } from "./feudalworldTeacher.mjs";
 import { ensureDshWeb } from "./dshWeb.mjs";
@@ -6009,6 +6011,8 @@ const server = createServer(async (req, res) => {
   if (await handleFeudalExact(req, res)) return;
   if (await handleHexapodSimulation(req, res)) return;
   if (await handleHexapod(req, res)) return;
+  if (await handleQuadSimulation(req, res)) return;
+  if (await handleQuad(req, res)) return;
   if (await handleCompanion(req, res)) return;
   if (await handleTeacher(req, res)) return;
   if (await handleEndfield(req, res)) return;

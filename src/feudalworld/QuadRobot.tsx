@@ -1,0 +1,124 @@
+import { useFrame } from "@react-three/fiber";
+import { useEffect, useMemo, useState, type CSSProperties } from "react";
+import * as THREE from "three";
+import { buildHexapod } from "./hexapod";
+import { QuadPhysics } from "./quadPhysics";
+import { JOINT_COUNT, JOINT_LABELS, onQuadChange, quadControl, quadNotify, setQuadStatus, setQuadTargets } from "./quadControl";
+import { WORLD_SCALE } from "./villageWorld";
+
+/** Servo-direct quadruped in the stair gym: real CAD body driven by MuJoCo through 12 radian targets. */
+export function QuadRobot({ player, stage, onStatus }: {
+  player: THREE.Object3D | null; stage: THREE.Object3D | null;
+  onStatus: (text: string) => void;
+}) {
+  const body = useMemo(() => {
+    const root = new THREE.Group();
+    root.name = "四足机器人（舵机直控）";
+    root.position.set(0, 0, -2.0 * WORLD_SCALE);
+    return { root, physics: undefined as QuadPhysics | undefined };
+  }, []);
+  useEffect(() => {
+    let alive = true;
+    const controller = new AbortController();
+    fetch("/api/endfield/quad", { signal: controller.signal }).then(async response => {
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.message || "模型加载失败");
+      if (!alive) return;
+      const loaded = buildHexapod(data.components, data.definition);
+      body.root.add(loaded.model);
+      quadControl.legNames = data.definition.legs.map((leg: { name: string }) => leg.name);
+      quadControl.limits = data.definition.actuators.limitsRad;
+      setQuadTargets(new Array(JOINT_COUNT).fill(0));
+      body.physics = new QuadPhysics(body.root, loaded, stage?.userData.feudalworldCollision, () => quadControl.targets,
+        text => { setQuadStatus(text); onStatus(text); });
+      quadControl.requestReset = () => {
+        setQuadTargets(new Array(JOINT_COUNT).fill(0));
+        body.physics?.reset();
+      };
+      quadControl.teleport = () => {
+        if (!player) return;
+        const p = body.root.position;
+        player.position.set(p.x + 3, p.y, p.z + 3);
+      };
+    }).catch(error => { if (alive) { const msg = `四足模型加载失败：${String(error.message ?? error)}`; setQuadStatus(msg); onStatus(msg); } });
+    return () => { alive = false; controller.abort(); body.physics?.dispose(); };
+  }, [body, stage, player, onStatus]);
+  useEffect(() => () => {
+    body.root.traverse(object => {
+      if (object instanceof THREE.Mesh) { object.geometry.dispose(); (object.material as THREE.Material).dispose(); }
+    });
+    quadControl.ready = false; quadControl.fallen = false;
+    quadControl.requestReset = () => {}; quadControl.teleport = () => {};
+    setQuadStatus("四足仿真未启动");
+  }, [body]);
+  useFrame((_, delta) => {
+    body.physics?.update(delta);
+    const state = body.physics?.state;
+    const ready = Boolean(state) && !body.root.userData.physicsError;
+    const fallen = Boolean(state?.fallen);
+    if (ready !== quadControl.ready || fallen !== quadControl.fallen) {
+      quadControl.ready = ready; quadControl.fallen = fallen; quadNotify();
+    }
+    (window as unknown as Record<string, unknown>).__feudalQuad = body.root;
+    (window as unknown as Record<string, unknown>).__feudalQuadControl = quadControl;
+  });
+  return <primitive object={body.root} dispose={null} />;
+}
+
+const DEG = 180 / Math.PI;
+
+export function QuadPanel() {
+  const [, setTick] = useState(0);
+  const [open, setOpen] = useState(true);
+  useEffect(() => onQuadChange(() => setTick(t => t + 1)), []);
+  const targets = quadControl.targets;
+  const setJoint = (index: number, rad: number) => {
+    const next = targets.slice();
+    next[index] = rad;
+    setQuadTargets(next);
+  };
+  const pose = (hip: number, knee: number) => {
+    const next = new Array(JOINT_COUNT).fill(0);
+    for (let leg = 0; leg < 4; leg++) { next[leg * 3 + 1] = hip; next[leg * 3 + 2] = knee; }
+    setQuadTargets(next);
+  };
+  const row: CSSProperties = { display: "flex", alignItems: "center", gap: 6, margin: "2px 0" };
+  const slider = { flex: 1, accentColor: "#7fb4ff" } as const;
+  const btn: CSSProperties = { padding: "4px 10px", borderRadius: 6, border: "1px solid #3a4a5c", background: "#1d2836", color: "#cfe0f0", cursor: "pointer", fontSize: 12 };
+  return <div style={{
+    position: "absolute", right: 10, bottom: 10, zIndex: 40, width: 300, maxHeight: "62vh", overflowY: "auto",
+    background: "#121923ee", border: "1px solid #31415a", borderRadius: 10, padding: "10px 12px",
+    color: "#d7e3ec", fontSize: 12, fontFamily: "system-ui",
+  }}>
+    <header style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}>
+      <strong>四足舵机直控</strong>
+      <button style={btn} onClick={() => setOpen(o => !o)}>{open ? "收起" : "展开"}</button>
+    </header>
+    <p style={{ margin: "0 0 8px", color: quadControl.fallen ? "#ff9d8a" : "#9db8c8" }}>{quadControl.status}</p>
+    {open && <>
+      <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 8 }}>
+        <button style={btn} onClick={() => pose(0, 0)}>站姿</button>
+        <button style={btn} onClick={() => pose(-0.5, 0.65)}>伏低</button>
+        <button style={btn} onClick={() => pose(0.35, -0.45)}>高抬腿</button>
+        <button style={btn} onClick={() => quadControl.teleport()}>走到四足旁</button>
+        <button style={{ ...btn, borderColor: "#7a4a3c" }} onClick={() => quadControl.requestReset()}>复位仿真</button>
+      </div>
+      {quadControl.legNames.map((leg, li) => (
+        <fieldset key={leg} style={{ border: "1px solid #263446", borderRadius: 6, margin: "0 0 8px", padding: "4px 8px 6px" }}>
+          <legend style={{ padding: "0 4px", color: "#8fb4d8" }}>{leg}腿</legend>
+          {JOINT_LABELS.map((label, ji) => {
+            const i = li * 3 + ji;
+            const [lo, hi] = quadControl.limits[ji] ?? [-1, 1];
+            return <div style={row} key={label}>
+              <span style={{ width: 30 }}>{label}</span>
+              <input type="range" min={lo} max={hi} step={0.02} value={targets[i] ?? 0} style={slider}
+                onChange={e => setJoint(i, Number(e.target.value))} />
+              <span style={{ width: 44, textAlign: "right", fontVariantNumeric: "tabular-nums" }}>{Math.round((targets[i] ?? 0) * DEG)}°</span>
+            </div>;
+          })}
+        </fieldset>
+      ))}
+      <p style={{ margin: 0, color: "#7289a0" }}>目标角直送 MuJoCo（限速+延迟+力矩包线），舵机到不了的角度会顶在限位上。绿色/黄色/红色三条楼梯对应 100/150/200mm 级高。</p>
+    </>}
+  </div>;
+}
