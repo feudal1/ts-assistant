@@ -12,6 +12,8 @@
 // 事件线程抓齐请求要素 → 线程池算 Resp → BeginInvoke 回 UI 线程交回。
 // 环境变量：FW_API_PORT 改代理端口；FW_NO_MYDATA=1 只用 data/ 快照；
 //           FW_BUNDLED=1 强制吃打包 game/ 快照（不看 ../dist-web）；
+//           FW_NO_RELOAD=1 关掉热重载（默认监视游戏页目录的 index.html，
+//           dist-web 一重打就防抖 ~2.5s 自动 Reload WebView2）；
 //           FW_TRACE=1 写 host-trace.log；FW_DEBUG_PORT=9223 开 CDP 调试口。
 // 编译由 scripts/build-feudalworld-exe.mjs 驱动（Roslyn csc + NuGet WebView2 程序集）。
 using System;
@@ -48,6 +50,8 @@ internal static class FeudalWorldHost
         string.Equals(Environment.GetEnvironmentVariable("FW_NO_MYDATA"), "1", StringComparison.Ordinal);
     private static readonly bool ForceBundled =
         string.Equals(Environment.GetEnvironmentVariable("FW_BUNDLED"), "1", StringComparison.Ordinal);
+    private static readonly bool NoReload =
+        string.Equals(Environment.GetEnvironmentVariable("FW_NO_RELOAD"), "1", StringComparison.Ordinal);
     private static readonly string GameDir = ResolveGameDir();
 
     /** 游戏页根目录：同目录 ../dist-web 存在且不比打包快照旧就用它（仓库里跑 =
@@ -77,6 +81,9 @@ internal static class FeudalWorldHost
         string.Equals(Environment.GetEnvironmentVariable("FW_TRACE"), "1", StringComparison.Ordinal);
     private static Form _ui;                    // 回 UI 线程用
     private static CoreWebView2Environment _env; // 抓一次存这，后台线程不能碰 core.Environment
+    private static WebView2 _webView;           // 热重载用
+    private static FileSystemWatcher _gameWatcher;
+    private static System.Threading.Timer _reloadTimer;
 
     private static void Log(string msg)
     {
@@ -117,7 +124,9 @@ internal static class FeudalWorldHost
         _ui = form;
         var webView = new WebView2 { Dock = DockStyle.Fill };
         form.Controls.Add(webView);
+        _webView = webView;
         Log("main start");
+        if (!NoReload) StartGameWatcher();
 
         var creationProps = new CoreWebView2CreationProperties
         {
@@ -171,6 +180,58 @@ internal static class FeudalWorldHost
         };
         Application.Run(form);
         return 0;
+    }
+
+    // ================= 热重载：dist-web 一重打就刷新页面 =================
+
+    /** vite 每次构建都重写 index.html（assets 引用带内容哈希），盯这一个文件就够。
+     *  构建写文件是一阵一阵的：每次变更重置 2.5s 防抖计时，最后一次写入后才刷一次。 */
+    private static void StartGameWatcher()
+    {
+        try
+        {
+            _gameWatcher = new FileSystemWatcher(GameDir, "index.html")
+            {
+                NotifyFilter = NotifyFilters.LastWrite | NotifyFilters.FileName | NotifyFilters.Size,
+                EnableRaisingEvents = true,
+            };
+            FileSystemEventHandler onChange = (s, e) => ScheduleReload();
+            _gameWatcher.Changed += onChange;
+            _gameWatcher.Created += onChange;
+            _gameWatcher.Renamed += (s, e) => ScheduleReload();
+            Log("watching " + GameDir);
+        }
+        catch (Exception ex) { Log("watch err: " + ex.Message); }
+    }
+
+    private static void ScheduleReload()
+    {
+        try
+        {
+            if (_reloadTimer == null)
+                _reloadTimer = new System.Threading.Timer(ReloadPage, null, Timeout.Infinite, Timeout.Infinite);
+            _reloadTimer.Change(TimeSpan.FromMilliseconds(2500), Timeout.InfiniteTimeSpan);
+        }
+        catch { }
+    }
+
+    private static void ReloadPage(object state)
+    {
+        try
+        {
+            _ui.BeginInvoke((Action)(() =>
+            {
+                try
+                {
+                    var core = _webView?.CoreWebView2;
+                    if (core == null) return;
+                    Log("game files changed, reload");
+                    core.Reload();
+                }
+                catch (Exception ex) { Log("reload err: " + ex.Message); }
+            }));
+        }
+        catch { }
     }
 
     // ================= 请求分发（UI 线程边界） =================
