@@ -134,6 +134,18 @@ try {
   await page.evaluate(() => { window.__testButtons[12].pressed = false; });
   console.log("d-pad R cycles joint, d-pad U resets to all legs/joints");
 
+  // 全腿状态下单关节 = 单个电机：十字右选偏航，只动左前腿的偏航，其余腿保持
+  await page.evaluate(() => { window.__testButtons[15].pressed = true; });
+  await page.waitForFunction(() => window.__feudalQuadControl.selJoint === 0, null, { timeout: 5000 });
+  await page.evaluate(() => { window.__testButtons[15].pressed = false; });
+  const before = await page.evaluate(() => window.__feudalQuadControl.targets.slice());
+  await page.evaluate(() => { window.__testAxes[1] = -1; });
+  await page.waitForFunction(() => Math.abs(window.__feudalQuadControl.targets[0]) > 0.2, null, { timeout: 5000 });
+  await page.evaluate(() => { window.__testAxes[1] = 0; });
+  const after = await page.evaluate(() => window.__feudalQuadControl.targets.slice());
+  assert.equal(after[3], before[3]); assert.equal(after[6], before[6]); assert.equal(after[9], before[9]);
+  console.log("single motor: only LF yaw moves, other legs hold");
+
   // B 退出自机：页面手柄恢复
   await page.evaluate(() => { window.__testButtons[1].pressed = true; });
   await page.waitForFunction(() => window.__feudalQuadControl.selfMode === false, null, { timeout: 5000 });

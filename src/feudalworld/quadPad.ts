@@ -2,7 +2,8 @@
  * 12 电机分配 = 腿×关节两级选择：LB/RB 循环选腿（全腿→左前→右前→左后→右后），
  * 十字左/右循环选关节（全关节→偏航→髋→膝），十字上回全腿+全关节。
  * 全关节时左摇杆X=偏航、左摇杆Y=髋、右摇杆Y=膝（一轴一电机）；
- * 选中单关节时只有左摇杆Y驱动那一路电机——摇一次只动一个电机，精调落足用。
+ * 选中单关节=锁单个电机：只有左摇杆Y驱动「选中腿×选中关节」那一路
+ * （全腿时按左前腿算，LB/RB 此时只在 4 条腿里循环）——摇一次只动一个电机。
  * LT 按住微调（35% 速率）；A 站姿 / X 伏低 / Y 高抬腿 / B 退出自机。
  * 只在 quadControl.selfMode 时生效，页面层手柄输入同时被静默（EndfieldPage）。
  */
@@ -36,10 +37,11 @@ function pose(hip: number, knee: number) {
 }
 
 function cycleLeg(dir: 1 | -1) {
-  // selLeg: -1..3，前移/后移一格
+  // selLeg: -1..3；单关节模式下没有「全腿」，只在 0..3 里循环
+  const lo = quadControl.selJoint >= 0 ? 0 : -1;
   let idx = quadControl.selLeg + dir;
-  if (idx > 3) idx = -1;
-  if (idx < -1) idx = 3;
+  if (idx > 3) idx = lo;
+  if (idx < lo) idx = 3;
   setQuadSelLeg(idx);
 }
 
@@ -78,7 +80,10 @@ export function stepQuadPad(dt: number) {
   const rx = shape(pad.axes[2] ?? 0);
   const ry = shape(pad.axes[3] ?? 0);
   const fine = ((pad.buttons[6]?.pressed ?? false) || (pad.buttons[6]?.value ?? 0) > TRIGGER) ? FINE : 1;
-  const legs = quadControl.selLeg < 0 ? [0, 1, 2, 3] : [quadControl.selLeg];
+  // 单关节模式 = 单个电机：有效腿取选中腿（全腿时按左前腿算），只驱动那一路
+  const legs = quadControl.selJoint >= 0
+    ? [Math.max(0, quadControl.selLeg)]
+    : quadControl.selLeg < 0 ? [0, 1, 2, 3] : [quadControl.selLeg];
   const t = quadControl.targets;
   const lim = quadControl.limits;
   let dirty = false;

@@ -145,16 +145,17 @@ export function QuadPanel() {
           onClick={() => setQuadSelfMode(!quadControl.selfMode)}>{quadControl.selfMode ? "退出自机" : "四足自机"}</button>
         <button style={{ ...btn, borderColor: "#7a4a3c" }} onClick={() => quadControl.requestReset()}>复位仿真</button>
       </div>
-      {quadControl.selfMode && (
-        <p style={{ margin: "0 0 8px", color: "#9dc7f0", lineHeight: 1.5 }}>
-          手柄直控 · 当前：<strong>{quadControl.selLeg < 0 ? "全腿" : `${quadControl.legNames[quadControl.selLeg]}腿`}
+      {quadControl.selfMode && (() => {
+        const effLeg = quadControl.selJoint >= 0 && quadControl.selLeg < 0 ? 0 : quadControl.selLeg;
+        return <p style={{ margin: "0 0 8px", color: "#9dc7f0", lineHeight: 1.5 }}>
+          手柄直控 · 当前：<strong>{effLeg < 0 ? "全腿" : `${quadControl.legNames[effLeg]}腿`}
           {quadControl.selJoint >= 0 ? `·${JOINT_LABELS[quadControl.selJoint]}` : "·全关节"}</strong>
           （LB/RB 换腿，十字左右换关节，十字上=全腿全关节）<br />
           {quadControl.selJoint >= 0
-            ? "左摇杆Y=选中电机 · LT 微调 · A站姿 X伏低 Y高抬腿 B退出"
+            ? "左摇杆Y=这一个电机 · LT 微调 · A站姿 X伏低 Y高抬腿 B退出"
             : "左摇杆=偏航+髋 · 右摇杆=膝 · LT 微调 · A站姿 X伏低 Y高抬腿 B退出"}
-        </p>
-      )}
+        </p>;
+      })()}
       {quadControl.legNames.map((leg, li) => (
         <fieldset key={leg} style={{
           border: `1px solid ${quadControl.selfMode && quadControl.selLeg === li ? "#7fb4ff" : "#263446"}`,
@@ -165,7 +166,7 @@ export function QuadPanel() {
             const i = li * 3 + ji;
             const [lo, hi] = quadControl.limits[ji] ?? [-1, 1];
             const sel = quadControl.selfMode && quadControl.selJoint === ji
-              && (quadControl.selLeg < 0 || quadControl.selLeg === li);
+              && (quadControl.selLeg < 0 ? 0 : quadControl.selLeg) === li;
             return <div style={{ ...row, borderRadius: 4, background: sel ? "#2a426055" : "transparent" }} key={label}>
               <span style={{ width: 30, color: sel ? "#9dc7f0" : undefined }}>{label}</span>
               <input type="range" min={lo} max={hi} step={0.02} value={targets[i] ?? 0} style={slider}
