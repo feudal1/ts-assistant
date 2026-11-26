@@ -26,6 +26,8 @@ export const quadControl = {
   selfRoot: null as THREE.Object3D | null,
   /** 手柄当前驱动的腿：-1=全腿，0..3 = legs 顺序 */
   selLeg: -1,
+  /** 手柄当前驱动的关节：-1=全关节（摇杆三轴分管偏航/髋/膝），0..2=单关节（只左摇杆Y驱动那一路电机） */
+  selJoint: -1,
 };
 
 export function setQuadSelfMode(on: boolean) {
@@ -37,6 +39,11 @@ export function setQuadSelfMode(on: boolean) {
 export function setQuadSelLeg(leg: number) {
   if (quadControl.selLeg === leg) return;
   quadControl.selLeg = leg;
+  quadNotify();
+}
+export function setQuadSelJoint(joint: number) {
+  if (quadControl.selJoint === joint) return;
+  quadControl.selJoint = joint;
   quadNotify();
 }
 

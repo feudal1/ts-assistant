@@ -114,6 +114,25 @@ try {
   const driven = await page.evaluate(() => window.__feudalQuadControl.targets[1]);
   console.log(`stick drives hip target: ${driven.toFixed(2)} rad`);
 
+  // 十字右选关节：全关节(-1) → 0 偏航；单关节模式下左摇杆Y只动那一路电机
+  await page.evaluate(() => { window.__testButtons[15].pressed = true; });
+  await page.waitForFunction(() => window.__feudalQuadControl.selJoint === 0, null, { timeout: 5000 });
+  await page.evaluate(() => { window.__testButtons[15].pressed = false; });
+  console.log("d-pad R selects joint 偏航");
+  const hipHold = await page.evaluate(() => window.__feudalQuadControl.targets[1]);
+  await page.evaluate(() => { window.__testAxes[1] = -1; });
+  await page.waitForFunction((h) => Math.abs(window.__feudalQuadControl.targets[0]) > 0.2
+    && window.__feudalQuadControl.targets[1] === h, hipHold, { timeout: 5000 });
+  await page.evaluate(() => { window.__testAxes[1] = 0; });
+  console.log("single-joint mode: only yaw moves, hip holds");
+  // 再按十字右 → 髋(1)；十字上回全腿全关节
+  await page.evaluate(() => { window.__testButtons[15].pressed = true; });
+  await page.waitForFunction(() => window.__feudalQuadControl.selJoint === 1, null, { timeout: 5000 });
+  await page.evaluate(() => { window.__testButtons[15].pressed = false; window.__testButtons[12].pressed = true; });
+  await page.waitForFunction(() => window.__feudalQuadControl.selLeg === -1 && window.__feudalQuadControl.selJoint === -1, null, { timeout: 5000 });
+  await page.evaluate(() => { window.__testButtons[12].pressed = false; });
+  console.log("d-pad R cycles joint, d-pad U resets to all legs/joints");
+
   // B 退出自机：页面手柄恢复
   await page.evaluate(() => { window.__testButtons[1].pressed = true; });
   await page.waitForFunction(() => window.__feudalQuadControl.selfMode === false, null, { timeout: 5000 });

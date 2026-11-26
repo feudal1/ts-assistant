@@ -8,8 +8,8 @@ import { JOINT_COUNT, JOINT_LABELS, onQuadChange, quadControl, quadNotify, setQu
 import { stepQuadPad } from "./quadPad";
 import { WORLD_SCALE } from "./villageWorld";
 
-/** 靠近到这个距离内出现「进入四足」浮标（世界单位） */
-const ENTER_RANGE = 2.6;
+/** 靠近到这个距离内出现「进入四足」浮标（世界单位，9 ≈ 机身中心 0.72m，站旁边就能上） */
+const ENTER_RANGE = 9;
 
 /** Servo-direct quadruped in the stair gym: real CAD body driven by MuJoCo through 12 radian targets. */
 export function QuadRobot({ player, stage, onStatus }: {
@@ -147,9 +147,12 @@ export function QuadPanel() {
       </div>
       {quadControl.selfMode && (
         <p style={{ margin: "0 0 8px", color: "#9dc7f0", lineHeight: 1.5 }}>
-          手柄直控 · 当前：<strong>{quadControl.selLeg < 0 ? "全腿" : `${quadControl.legNames[quadControl.selLeg]}腿`}</strong>
-          （LB/RB 换腿，十字上=全腿）<br />
-          左摇杆=偏航+髋 · 右摇杆=膝 · LT 微调 · A站姿 X伏低 Y高抬腿 B退出
+          手柄直控 · 当前：<strong>{quadControl.selLeg < 0 ? "全腿" : `${quadControl.legNames[quadControl.selLeg]}腿`}
+          {quadControl.selJoint >= 0 ? `·${JOINT_LABELS[quadControl.selJoint]}` : "·全关节"}</strong>
+          （LB/RB 换腿，十字左右换关节，十字上=全腿全关节）<br />
+          {quadControl.selJoint >= 0
+            ? "左摇杆Y=选中电机 · LT 微调 · A站姿 X伏低 Y高抬腿 B退出"
+            : "左摇杆=偏航+髋 · 右摇杆=膝 · LT 微调 · A站姿 X伏低 Y高抬腿 B退出"}
         </p>
       )}
       {quadControl.legNames.map((leg, li) => (
@@ -161,8 +164,10 @@ export function QuadPanel() {
           {JOINT_LABELS.map((label, ji) => {
             const i = li * 3 + ji;
             const [lo, hi] = quadControl.limits[ji] ?? [-1, 1];
-            return <div style={row} key={label}>
-              <span style={{ width: 30 }}>{label}</span>
+            const sel = quadControl.selfMode && quadControl.selJoint === ji
+              && (quadControl.selLeg < 0 || quadControl.selLeg === li);
+            return <div style={{ ...row, borderRadius: 4, background: sel ? "#2a426055" : "transparent" }} key={label}>
+              <span style={{ width: 30, color: sel ? "#9dc7f0" : undefined }}>{label}</span>
               <input type="range" min={lo} max={hi} step={0.02} value={targets[i] ?? 0} style={slider}
                 onChange={e => setJoint(i, Number(e.target.value))} />
               <span style={{ width: 44, textAlign: "right", fontVariantNumeric: "tabular-nums" }}>{Math.round((targets[i] ?? 0) * DEG)}°</span>

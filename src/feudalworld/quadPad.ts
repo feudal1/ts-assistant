@@ -1,9 +1,12 @@
 /** 四足自机的手柄驱动：比率控制——摇杆推多少，目标角按速率走多少。
- * LB/RB 循环选腿（全腿→左前→右前→左后→右后），左摇杆=偏航+髋、右摇杆=膝，
+ * 12 电机分配 = 腿×关节两级选择：LB/RB 循环选腿（全腿→左前→右前→左后→右后），
+ * 十字左/右循环选关节（全关节→偏航→髋→膝），十字上回全腿+全关节。
+ * 全关节时左摇杆X=偏航、左摇杆Y=髋、右摇杆Y=膝（一轴一电机）；
+ * 选中单关节时只有左摇杆Y驱动那一路电机——摇一次只动一个电机，精调落足用。
  * LT 按住微调（35% 速率）；A 站姿 / X 伏低 / Y 高抬腿 / B 退出自机。
  * 只在 quadControl.selfMode 时生效，页面层手柄输入同时被静默（EndfieldPage）。
  */
-import { JOINT_COUNT, quadControl, quadNotify, setQuadSelLeg, setQuadSelfMode, setQuadTargets } from "./quadControl";
+import { JOINT_COUNT, quadControl, quadNotify, setQuadSelJoint, setQuadSelLeg, setQuadSelfMode, setQuadTargets } from "./quadControl";
 
 const DEAD = 0.18;
 const TRIGGER = 0.55;
@@ -40,6 +43,14 @@ function cycleLeg(dir: 1 | -1) {
   setQuadSelLeg(idx);
 }
 
+function cycleJoint(dir: 1 | -1) {
+  // selJoint: -1..2 = 全关节/偏航/髋/膝
+  let idx = quadControl.selJoint + dir;
+  if (idx > 2) idx = -1;
+  if (idx < -1) idx = 2;
+  setQuadSelJoint(idx);
+}
+
 /** QuadRobot 每帧调用；非自机模式时只清边沿记录直接返回。 */
 export function stepQuadPad(dt: number) {
   if (!quadControl.selfMode) { prev.length = 0; return; }
@@ -54,7 +65,9 @@ export function stepQuadPad(dt: number) {
   // 按钮边沿
   if (edge(4)) cycleLeg(-1);                                   // LB 上一条腿
   if (edge(5)) cycleLeg(1);                                    // RB 下一条腿
-  if (edge(12)) setQuadSelLeg(-1);                             // 十字上 = 全腿
+  if (edge(14)) cycleJoint(-1);                                // 十字左 上一个关节
+  if (edge(15)) cycleJoint(1);                                 // 十字右 下一个关节
+  if (edge(12)) { setQuadSelLeg(-1); setQuadSelJoint(-1); }    // 十字上 = 全腿+全关节
   if (edge(0)) pose(0, 0);                                     // A 站姿
   if (edge(2)) pose(-0.5, 0.65);                               // X 伏低
   if (edge(3)) pose(0.35, -0.45);                              // Y 高抬腿
@@ -64,20 +77,26 @@ export function stepQuadPad(dt: number) {
   const ay = shape(pad.axes[1] ?? 0);
   const rx = shape(pad.axes[2] ?? 0);
   const ry = shape(pad.axes[3] ?? 0);
-  const yawIn = Math.max(-1, Math.min(1, ax + rx));
-  if (Math.abs(yawIn) < 1e-3 && Math.abs(ay) < 1e-3 && Math.abs(ry) < 1e-3) return;
   const fine = ((pad.buttons[6]?.pressed ?? false) || (pad.buttons[6]?.value ?? 0) > TRIGGER) ? FINE : 1;
   const legs = quadControl.selLeg < 0 ? [0, 1, 2, 3] : [quadControl.selLeg];
   const t = quadControl.targets;
   const lim = quadControl.limits;
   let dirty = false;
-  for (const leg of legs) {
-    const n0 = Math.min(lim[0][1], Math.max(lim[0][0], t[leg * 3] + yawIn * RATE[0] * fine * dt));
-    const n1 = Math.min(lim[1][1], Math.max(lim[1][0], t[leg * 3 + 1] - ay * RATE[1] * fine * dt));
-    const n2 = Math.min(lim[2][1], Math.max(lim[2][0], t[leg * 3 + 2] + ry * RATE[2] * fine * dt));
-    if (n0 !== t[leg * 3]) { t[leg * 3] = n0; dirty = true; }
-    if (n1 !== t[leg * 3 + 1]) { t[leg * 3 + 1] = n1; dirty = true; }
-    if (n2 !== t[leg * 3 + 2]) { t[leg * 3 + 2] = n2; dirty = true; }
+  const drive = (leg: number, joint: number, input: number, sign: 1 | -1) => {
+    const cur = t[leg * 3 + joint];
+    const next = Math.min(lim[joint][1], Math.max(lim[joint][0], cur + input * RATE[joint] * fine * dt * sign));
+    if (next !== cur) { t[leg * 3 + joint] = next; dirty = true; }
+  };
+  const selJoint = quadControl.selJoint;
+  if (selJoint >= 0) {
+    // 单关节模式：只有左摇杆Y驱动选中的那一路电机，一次只动一个（前推=目标角增大）
+    if (Math.abs(ay) < 1e-3) return;
+    for (const leg of legs) drive(leg, selJoint, ay, -1);
+  } else {
+    // 全关节：一轴一电机——左X=偏航、左Y=髋、右Y=膝
+    const yawIn = Math.max(-1, Math.min(1, ax + rx));
+    if (Math.abs(yawIn) < 1e-3 && Math.abs(ay) < 1e-3 && Math.abs(ry) < 1e-3) return;
+    for (const leg of legs) { drive(leg, 0, yawIn, 1); drive(leg, 1, ay, -1); drive(leg, 2, ry, 1); }
   }
   // 目标原地改动物理层下个 tick 就吃；节流 4Hz 通知面板刷新读数
   if (dirty) {
