@@ -78,7 +78,8 @@ export type RootTab =
   | "dailyQuiz"
   | "fileBrowser"
   | "modMonitor"
-  | "aiModelPrice";
+  | "aiModelPrice"
+  | "quadTrain";
 
 export const ROOT_TAB_IDS: readonly RootTab[] = [
   "home",
@@ -159,6 +160,7 @@ export const ROOT_TAB_IDS: readonly RootTab[] = [
   "fileBrowser",
   "modMonitor",
   "aiModelPrice",
+  "quadTrain",
 ];
 
 export const ROOT_TAB_LABELS: Record<RootTab, string> = {
@@ -240,6 +242,7 @@ export const ROOT_TAB_LABELS: Record<RootTab, string> = {
   fileBrowser: "文件浏览器",
   modMonitor: "Mod 监控",
   aiModelPrice: "AI 能力价格",
+  quadTrain: "爬楼训练",
 };
 
 /** 主导航常用页：标签旁显示彩色 * */
@@ -430,7 +433,7 @@ export const ROOT_NAV_ITEMS: readonly RootNavItem[] = [
           "orders",
         ],
       },
-      { label: "监控", tabs: ["pcMonitor", "fleetMachines", "tStartupLog", "gitLog", "supervisorAgent", "modMonitor"] },
+      { label: "监控", tabs: ["pcMonitor", "fleetMachines", "tStartupLog", "gitLog", "supervisorAgent", "modMonitor", "quadTrain"] },
 
       { label: "语音", tabs: ["ttsAudio"] },
       {

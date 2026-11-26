@@ -7710,6 +7710,78 @@ const server = createServer(async (req, res) => {
     return;
   }
 
+  // 实物四足爬楼训练监控：读 feudal3d-summit/simulation/hexapod/runs。
+  // /api/quad-train        = 状态（日志尾 + 近轮指标 + live.json）
+  // /api/quad-train/frame  = 实时渲染帧 live.jpg（_live_stream.py 产出）
+  // /api/quad-train/video  = 最新 reach mp4
+  const quadRunsDir = path.resolve(PROJECT_ROOT, "..", "feudal3d-summit", "simulation", "hexapod", "runs");
+  if (req.method === "GET" && pathname === "/api/quad-train") {
+    try {
+      const logPath = path.join(quadRunsDir, "autopilot-quadreal.log");
+      let logTail = "";
+      try {
+        const lines = readFileSync(logPath, "utf8").trim().split(/\r?\n/);
+        logTail = lines.slice(-8).join("\n");
+      } catch { /* no log yet */ }
+      const files = (await fs.readdir(quadRunsDir).catch(() => []))
+        .filter((f) => /^quadreal-r\d+\.json$/.test(f))
+        .map((f) => ({ f, n: parseInt(/r(\d+)/.exec(f)[1], 10) }))
+        .sort((a, b) => b.n - a.n)
+        .slice(0, 40);
+      const rounds = [];
+      for (const { f, n } of files) {
+        try {
+          const d = JSON.parse(readFileSync(path.join(quadRunsDir, f), "utf8"));
+          const h = d.history || [];
+          const bi = (h.length ? h[h.length - 1].best_info : null) || {};
+          rounds.push({
+            round: n, score: d.score,
+            simSeconds: bi.sim_seconds, footContacts: bi.max_foot_contacts,
+            supportedStep: bi.max_supported_step, feetOnSteps: bi.max_feet_on_steps,
+            progress: bi.progress_m, climb: bi.peak_climb_m,
+            roll: bi.roll_rad, morphology: d.morphology || null,
+          });
+        } catch { /* partial write */ }
+      }
+      let live = null;
+      try { live = JSON.parse(readFileSync(path.join(quadRunsDir, "live.json"), "utf8")); } catch { }
+      json(res, 200, { logTail, rounds, live });
+    } catch (err) {
+      json(res, 500, { error: err instanceof Error ? err.message : String(err) });
+    }
+    return;
+  }
+  if (req.method === "GET" && pathname === "/api/quad-train/frame") {
+    const frame = path.join(quadRunsDir, "live.jpg");
+    if (!existsSync(frame)) { json(res, 404, { error: "no live frame" }); return; }
+    res.writeHead(200, { "Content-Type": "image/jpeg", "Cache-Control": "no-store" });
+    createReadStream(frame).pipe(res);
+    return;
+  }
+  if (req.method === "GET" && pathname === "/api/quad-train/video") {
+    const vids = (await fs.readdir(quadRunsDir).catch(() => []))
+      .filter((f) => /^quadreal-r\d+-reach\.mp4$/.test(f))
+      .map((f) => ({ f, n: parseInt(/r(\d+)/.exec(f)[1], 10) }))
+      .sort((a, b) => b.n - a.n);
+    if (!vids.length) { json(res, 404, { error: "no video yet" }); return; }
+    const filePath = path.join(quadRunsDir, vids[0].f);
+    const total = (await fs.stat(filePath)).size;
+    res.setHeader("Access-Control-Allow-Origin", ALLOW_ORIGIN);
+    res.setHeader("Accept-Ranges", "bytes");
+    res.setHeader("Cache-Control", "no-store");
+    const range = /^bytes=(\d*)-(\d*)$/.exec(String(req.headers.range || ""));
+    if (range && range[1] !== "") {
+      const start = parseInt(range[1], 10);
+      const end = range[2] === "" ? total - 1 : Math.min(parseInt(range[2], 10), total - 1);
+      res.writeHead(206, { "Content-Type": "video/mp4", "Content-Range": `bytes ${start}-${end}/${total}`, "Content-Length": end - start + 1 });
+      createReadStream(filePath, { start, end }).pipe(res);
+    } else {
+      res.writeHead(200, { "Content-Type": "video/mp4", "Content-Length": total });
+      createReadStream(filePath).pipe(res);
+    }
+    return;
+  }
+
   // TVPlay（海尔电视 App）美剧页等用的局域网中转：电视够不着的外网视频源走电脑代取。
   // m3u8 返回重写过分段地址的播放列表（分段继续回本端点）；其余直接管道转发并透传 Range。
   // 路径后缀 .m3u8/.ts 是给老设备 MediaPlayer 的格式提示，端点逻辑只看 ?u=。
