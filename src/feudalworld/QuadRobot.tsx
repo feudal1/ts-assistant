@@ -3,7 +3,8 @@ import { useEffect, useMemo, useState, type CSSProperties } from "react";
 import * as THREE from "three";
 import { buildHexapod } from "./hexapod";
 import { QuadPhysics } from "./quadPhysics";
-import { JOINT_COUNT, JOINT_LABELS, onQuadChange, quadControl, quadNotify, setQuadStatus, setQuadTargets } from "./quadControl";
+import { JOINT_COUNT, JOINT_LABELS, onQuadChange, quadControl, quadNotify, setQuadSelfMode, setQuadStatus, setQuadTargets } from "./quadControl";
+import { stepQuadPad } from "./quadPad";
 import { WORLD_SCALE } from "./villageWorld";
 
 /** Servo-direct quadruped in the stair gym: real CAD body driven by MuJoCo through 12 radian targets. */
@@ -40,6 +41,7 @@ export function QuadRobot({ player, stage, onStatus }: {
         const p = body.root.position;
         player.position.set(p.x + 3, p.y, p.z + 3);
       };
+      quadControl.selfRoot = body.root;
     }).catch(error => { if (alive) { const msg = `四足模型加载失败：${String(error.message ?? error)}`; setQuadStatus(msg); onStatus(msg); } });
     return () => { alive = false; controller.abort(); body.physics?.dispose(); };
   }, [body, stage, player, onStatus]);
@@ -49,10 +51,12 @@ export function QuadRobot({ player, stage, onStatus }: {
     });
     quadControl.ready = false; quadControl.fallen = false;
     quadControl.requestReset = () => {}; quadControl.teleport = () => {};
+    setQuadSelfMode(false); quadControl.selfRoot = null;
     setQuadStatus("四足仿真未启动");
   }, [body]);
   useFrame((_, delta) => {
     body.physics?.update(delta);
+    stepQuadPad(delta);
     const state = body.physics?.state;
     const ready = Boolean(state) && !body.root.userData.physicsError;
     const fallen = Boolean(state?.fallen);
@@ -101,11 +105,23 @@ export function QuadPanel() {
         <button style={btn} onClick={() => pose(-0.5, 0.65)}>伏低</button>
         <button style={btn} onClick={() => pose(0.35, -0.45)}>高抬腿</button>
         <button style={btn} onClick={() => quadControl.teleport()}>走到四足旁</button>
+        <button style={{ ...btn, borderColor: quadControl.selfMode ? "#7fb4ff" : "#3a4a5c", background: quadControl.selfMode ? "#2a4260" : "#1d2836" }}
+          onClick={() => setQuadSelfMode(!quadControl.selfMode)}>{quadControl.selfMode ? "退出自机" : "四足自机"}</button>
         <button style={{ ...btn, borderColor: "#7a4a3c" }} onClick={() => quadControl.requestReset()}>复位仿真</button>
       </div>
+      {quadControl.selfMode && (
+        <p style={{ margin: "0 0 8px", color: "#9dc7f0", lineHeight: 1.5 }}>
+          手柄直控 · 当前：<strong>{quadControl.selLeg < 0 ? "全腿" : `${quadControl.legNames[quadControl.selLeg]}腿`}</strong>
+          （LB/RB 换腿，十字上=全腿）<br />
+          左摇杆=偏航+髋 · 右摇杆=膝 · LT 微调 · A站姿 X伏低 Y高抬腿 B退出
+        </p>
+      )}
       {quadControl.legNames.map((leg, li) => (
-        <fieldset key={leg} style={{ border: "1px solid #263446", borderRadius: 6, margin: "0 0 8px", padding: "4px 8px 6px" }}>
-          <legend style={{ padding: "0 4px", color: "#8fb4d8" }}>{leg}腿</legend>
+        <fieldset key={leg} style={{
+          border: `1px solid ${quadControl.selfMode && quadControl.selLeg === li ? "#7fb4ff" : "#263446"}`,
+          borderRadius: 6, margin: "0 0 8px", padding: "4px 8px 6px",
+        }}>
+          <legend style={{ padding: "0 4px", color: quadControl.selfMode && quadControl.selLeg === li ? "#9dc7f0" : "#8fb4d8" }}>{leg}腿</legend>
           {JOINT_LABELS.map((label, ji) => {
             const i = li * 3 + ji;
             const [lo, hi] = quadControl.limits[ji] ?? [-1, 1];

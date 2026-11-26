@@ -1,5 +1,7 @@
 /** Shared store between the in-canvas QuadRobot and the DOM QuadPanel.
  * targets[] are per-joint radian goals in robot-quad.json legs x jointOrder order. */
+import type * as THREE from "three";
+
 type Listener = () => void;
 const listeners = new Set<Listener>();
 
@@ -18,7 +20,25 @@ export const quadControl = {
   requestReset: () => {},
   /** Wired by QuadRobot: move the player next to the robot. */
   teleport: () => {},
+  /** 自机模式：相机跟四足、手柄整包归舵机直控，人物与页面手柄输入静默 */
+  selfMode: false,
+  /** 相机跟随目标（四足根节点，QuadRobot 挂载时写入） */
+  selfRoot: null as THREE.Object3D | null,
+  /** 手柄当前驱动的腿：-1=全腿，0..3 = legs 顺序 */
+  selLeg: -1,
 };
+
+export function setQuadSelfMode(on: boolean) {
+  if (quadControl.selfMode === on) return;
+  quadControl.selfMode = on;
+  if (on) quadControl.selLeg = -1;
+  quadNotify();
+}
+export function setQuadSelLeg(leg: number) {
+  if (quadControl.selLeg === leg) return;
+  quadControl.selLeg = leg;
+  quadNotify();
+}
 
 export function quadNotify() {
   for (const l of listeners) l();

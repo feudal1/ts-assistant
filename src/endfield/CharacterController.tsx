@@ -66,6 +66,9 @@ export function CharacterController({
   worldSpawn,
   itemRamps,
   itemMeshes,
+  follow = null,
+  followY = 0,
+  padDrive = true,
 }: {
   object: THREE.Object3D;
   helper: MmdHelperLike | null;
@@ -95,6 +98,12 @@ export function CharacterController({
   itemRamps?: WorldRamp[];
   /** 已放置物品的场景网格（f3d 零件/装配、武器等）：向下射线打真实表面，能站上去 */
   itemMeshes?: ReadonlyMap<unknown, THREE.Object3D>;
+  /** 相机跟随改挂别的物体（四足自机）：目标改用它的位置，人物本体仍可被驾驶/站桩 */
+  follow?: THREE.Object3D | null;
+  /** 跟随目标的高度偏移（世界单位，替代 focusY） */
+  followY?: number;
+  /** false=手柄归别处（四足舵机直控）：摇杆/按键不再驱动本角色和相机 */
+  padDrive?: boolean;
 }) {
   const camera = useThree((s) => s.camera) as THREE.PerspectiveCamera;
   const controls = useThree((s) => s.controls) as OrbitLike | null;
@@ -192,14 +201,20 @@ export function CharacterController({
 
   /** 把相机放到第三人称机位（角色身后 tpDist、离地 tpHeight） */
   const applyTpPose = useCallback(() => {
-    controls?.target.set(object.position.x, object.position.y + focusY, object.position.z);
+    const f = follow ?? object;
+    const fy = follow ? followY : focusY;
+    controls?.target.set(f.position.x, f.position.y + fy, f.position.z);
+    // 跟随他物时没有角色朝向，沿用当前相机方位角，避免机位跳变
+    const az = follow
+      ? Math.atan2(camera.position.x - f.position.x, camera.position.z - f.position.z)
+      : yawRef.current;
     camera.position.set(
-      object.position.x - Math.sin(yawRef.current) * tpDist,
-      object.position.y + tpHeight,
-      object.position.z - Math.cos(yawRef.current) * tpDist,
+      f.position.x - Math.sin(az) * tpDist,
+      f.position.y + tpHeight,
+      f.position.z - Math.cos(az) * tpDist,
     );
     controls?.update();
-  }, [camera, controls, focusY, object, tpDist, tpHeight]);
+  }, [camera, controls, focusY, followY, object, follow, tpDist, tpHeight]);
 
   // 视角调节滑杆拖动即时生效（第一人称调 FOV；第三人称重放机位）
   useEffect(() => {
@@ -234,7 +249,7 @@ export function CharacterController({
         break;
       }
     }
-    if (pad) {
+    if (pad && padDrive) {
       ax = applyDeadzone(pad.axes[0] ?? 0);
       ay = applyDeadzone(pad.axes[1] ?? 0);
       camX = applyDeadzone(pad.axes[2] ?? 0);
@@ -250,7 +265,7 @@ export function CharacterController({
 
     const magnitude = Math.min(1, Math.hypot(ax, ay));
     if (!pad) runToggleRef.current.running = false;
-    const padRunning = updateRunToggle(runToggleRef.current, Boolean(pad?.buttons[10]?.pressed), movementAllowed);
+    const padRunning = updateRunToggle(runToggleRef.current, padDrive && Boolean(pad?.buttons[10]?.pressed), movementAllowed);
     const running = keys.has("ShiftLeft") || keys.has("ShiftRight") || padRunning;
 
     // ---- 移动：相对相机方向。角色被选中才走；否则把同一段位移交给选中的物体 ----
@@ -315,7 +330,7 @@ export function CharacterController({
       itemMeshes ? itemMeshHeight(object.position.x, object.position.z, object.position.y, itemMeshes.values()) : 0,
     );
     jump.ground = itemSupport > 0 ? Math.max(base, itemSupport) : base;
-    const jumpPressed = keys.has("Space") || Boolean(pad?.buttons[0]?.pressed);
+    const jumpPressed = keys.has("Space") || (padDrive && Boolean(pad?.buttons[0]?.pressed));
     const vertical = verticalStep(object.position.y, jump.velocity, jump.ground, dt, movementAllowed && !driving && jumpPressed && !jump.pressed);
     object.position.y = vertical.y;
     jump.velocity = vertical.velocity;
@@ -360,7 +375,12 @@ export function CharacterController({
           s.spherical.phi = THREE.MathUtils.clamp(s.spherical.phi - camY * dt * 1.6, 0.08, Math.PI * 0.495);
           camera.position.copy(controls.target).add(s.offset.setFromSpherical(s.spherical));
         }
-        s.followTarget.set(object.position.x, object.position.y + focusY + (riding?.lift ?? driving?.lift ?? 0), object.position.z);
+        const fObj = follow ?? object;
+        s.followTarget.set(
+          fObj.position.x,
+          fObj.position.y + (follow ? followY : focusY + (riding?.lift ?? driving?.lift ?? 0)),
+          fObj.position.z,
+        );
         const prevX = controls.target.x;
         const prevY = controls.target.y;
         const prevZ = controls.target.z;
@@ -452,6 +472,8 @@ export function CharacterController({
       object.visible = false;
     }
     object.visible = fpRef.current.on || Boolean(driving) ? false : true;
+    // 测试钩子：相机跟随目标（自机模式验证镜头钉在四足上）
+    (window as unknown as Record<string, unknown>).__endfieldCamTarget = controls?.target ?? null;
   });
 
   return null;

@@ -23,6 +23,13 @@ export type EndfieldPadSample = {
 const DEAD = 0.18;
 const TRIGGER = 0.55;
 
+/** 「手柄被别处接管」（四足自机舵机直控）时喂给页面层的空采样，等于手柄没插 */
+export const EMPTY_PAD: EndfieldPadSample = {
+  ax: 0, ay: 0, menu: false, rs: false, a: false, b: false, y: false,
+  lt: false, lb: false, rb: false, du: false, dd: false, dl: false, dr: false,
+  connected: false,
+};
+
 function shape(v: number): number {
   const abs = Math.abs(v);
   if (abs <= DEAD) return 0;

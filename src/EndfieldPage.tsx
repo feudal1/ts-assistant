@@ -26,7 +26,8 @@ import type { WorldRamp } from "./endfield/itemRamps";
 import { getChatProxyDefaultOrigin } from "./chatProxyUrl";
 import { loadFeudal3dProjectPicks } from "./feudal3dProjectFile";
 import { ensureItemThumbnails, renderAndStoreItemThumbnail } from "./endfield/itemThumbnail";
-import { sampleEndfieldPad, stickSector } from "./endfield/endfieldGamepad";
+import { EMPTY_PAD, sampleEndfieldPad, stickSector } from "./endfield/endfieldGamepad";
+import { onQuadChange, quadControl } from "./feudalworld/quadControl";
 import { cameraPoseFor, computeBounds, type ModelBounds } from "./endfield/fitCamera";
 import {
   chooseMotionForModel,
@@ -1227,6 +1228,9 @@ function EndfieldScene({
     (window as unknown as Record<string, unknown>).__endfieldPlaced = placedItems;
     (window as unknown as Record<string, unknown>).__endfieldMeshMap = itemMeshes;
   }, [model, helper, stage, placedItems]);
+  // 四足自机：相机改跟四足、手柄归舵机直控（QuadPanel/手柄 B 开关）
+  const [quadSelf, setQuadSelf] = useState(quadControl.selfMode);
+  useEffect(() => onQuadChange(() => setQuadSelf(quadControl.selfMode)), []);
   return (
     <>
       <WhiteBackdrop village={Boolean(stage?.userData.feudalworldBuiltin)} />
@@ -1275,9 +1279,12 @@ function EndfieldScene({
           focusY={bounds ? bounds.cy * 0.9 : 1}
           headY={headY}
           onPadChange={onPadChange}
-          movementEnabled={itemMode === "normal" && !viewPanelOpen && !selectedItemId && !heldItem && !overlayOpen}
+          movementEnabled={!quadSelf && itemMode === "normal" && !viewPanelOpen && !selectedItemId && !heldItem && !overlayOpen}
+          padDrive={!quadSelf}
+          follow={quadSelf ? quadControl.selfRoot : null}
+          followY={4}
           onNudge={
-            itemMode === "normal" && !viewPanelOpen && !overlayOpen
+            !quadSelf && itemMode === "normal" && !viewPanelOpen && !overlayOpen
               ? selectedItemId
                 ? onNudgeItem
                 : heldItem
@@ -3048,7 +3055,8 @@ export default function EndfieldPage() {
       const rawDt = (performance.now() - last) / 1000;
       const dt = Math.min(rawDt, 0.05);
       last = performance.now();
-      const pad = sampleEndfieldPad();
+      // 四足自机时手柄整包归舵机直控：页面层（轮盘/拾取/旋转/命令栏）吃到空采样
+      const pad = quadControl.selfMode ? EMPTY_PAD : sampleEndfieldPad();
       const edge = (key: "menu" | "rs" | "a" | "b" | "y" | "lt" | "lb" | "rb") => {
         const v = pad[key];
         const e = v && !prev[key];

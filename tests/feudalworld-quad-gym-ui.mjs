@@ -11,7 +11,8 @@ try {
   const errors = [];
   await page.addInitScript(() => {
     window.__testButtons = Array.from({ length: 17 }, () => ({ pressed: false, value: 0 }));
-    navigator.getGamepads = () => [{ connected: true, axes: [0, 0, 0, 0], buttons: window.__testButtons }];
+    window.__testAxes = [0, 0, 0, 0];
+    navigator.getGamepads = () => [{ connected: true, axes: window.__testAxes, buttons: window.__testButtons }];
   });
   page.on("pageerror", (error) => { if (!errors.length) console.error(error.stack); errors.push(error.message); });
   // Isolate the test's selection from the user's shared character/scene.
@@ -66,6 +67,40 @@ try {
   const standing = await page.evaluate(() => window.__feudalQuad.userData.physics);
   assert.ok(standing.contactForces.every((f) => f > 2), `feet contact ${standing.contactForces}`);
   console.log(`standing ok: contacts ${standing.contactForces.map((f) => f.toFixed(1)).join(",")}N`);
+
+  // ---- 自机模式：相机跟四足、页面手柄静默、摇杆直驱舵机 ----
+  await page.getByRole("button", { name: "四足自机" }).click();
+  await page.waitForFunction(() => window.__feudalQuadControl.selfMode === true);
+  assert.equal(await page.evaluate(() => window.__endfieldPad.connected), false, "自机时页面层手柄应静默");
+  console.log("self mode on: page pad silenced");
+
+  // 相机跟随目标贴到四足躯干
+  await page.waitForFunction(() => {
+    const q = window.__feudalQuad.position;
+    const t = window.__endfieldCamTarget;
+    return t && Math.hypot(t.x - q.x, t.z - q.z) < 8;
+  }, null, { timeout: 10000 });
+  console.log("camera follows quad");
+
+  // RB 选腿：全腿(-1) → 0（左前）
+  await page.evaluate(() => { window.__testButtons[5].pressed = true; });
+  await page.waitForFunction(() => window.__feudalQuadControl.selLeg === 0, null, { timeout: 5000 });
+  await page.evaluate(() => { window.__testButtons[5].pressed = false; });
+  console.log("RB selects leg 0");
+
+  // 左摇杆前推：选中腿的髋目标角按比率增大
+  await page.evaluate(() => { window.__testAxes[1] = -1; });
+  await page.waitForFunction(() => window.__feudalQuadControl.targets[1] > 0.3, null, { timeout: 5000 });
+  await page.evaluate(() => { window.__testAxes[1] = 0; });
+  const driven = await page.evaluate(() => window.__feudalQuadControl.targets[1]);
+  console.log(`stick drives hip target: ${driven.toFixed(2)} rad`);
+
+  // B 退出自机：页面手柄恢复
+  await page.evaluate(() => { window.__testButtons[1].pressed = true; });
+  await page.waitForFunction(() => window.__feudalQuadControl.selfMode === false, null, { timeout: 5000 });
+  await page.evaluate(() => { window.__testButtons[1].pressed = false; });
+  await page.waitForFunction(() => window.__endfieldPad.connected === true, null, { timeout: 5000 });
+  console.log("B exits self mode, page pad restored");
 
   assert.deepEqual(errors, []);
   if (shot) await page.screenshot({ path: shot });
