@@ -7560,12 +7560,14 @@ const server = createServer(async (req, res) => {
     return;
   }
 
-  // 「数学视频」页：讲题视频仓库（phil_video_build / mech_video_build，媒体不进 git，只扫磁盘）
+  // 「数学视频」页：讲题视频仓库（phil_video_build / mech_video_build / mech_course_3d，媒体不进 git，只扫磁盘）
+  // mech_course_3d 的成片在 lessons/<课>/ 下，多一层，直接以 lessons 为根扫
   const mathVideoRepoRoots = () => {
     const codeRoot = path.resolve(PROJECT_ROOT, "..");
     return [
       { name: "phil_video_build", dir: path.join(codeRoot, "phil_video_build") },
       { name: "mech_video_build", dir: path.join(codeRoot, "mech_video_build") },
+      { name: "mech_course_3d", dir: path.join(codeRoot, "mech_course_3d", "lessons") },
     ];
   };
   // 在线视频清单：.local/math-videos-online.json（gitignored，改文件即生效，不用重启/重发版）

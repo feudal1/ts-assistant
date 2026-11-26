@@ -256,7 +256,7 @@ export default function MathVideosPage() {
 
       {!loading && !hint && items.length === 0 ? (
         <div style={{ marginTop: 30, fontSize: 13, color: "#86909c", textAlign: "center" }}>
-          没有找到成片 mp4（扫描 phil_video_build / mech_video_build 各课目录），在线视频在 .local/math-videos-online.json 里加
+          没有找到成片 mp4（扫描 phil_video_build / mech_video_build / mech_course_3d 各课目录），在线视频在 .local/math-videos-online.json 里加
         </div>
       ) : null}
     </div>
