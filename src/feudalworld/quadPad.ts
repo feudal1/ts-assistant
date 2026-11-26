@@ -102,7 +102,7 @@ export function stepQuadPad(dt: number) {
   };
   // 偏航绝对位：杆量直接映射 ±45°，目标角按 RATE 平滑逼近（松杆回中不弹跳）
   const driveYawAbs = (leg: number) => {
-    const goal = Math.min(lim[0][1], Math.max(lim[0][0], ax * YAW_ABS));
+    const goal = Math.min(lim[0][1], Math.max(lim[0][0], -ax * YAW_ABS));
     const cur = t[leg * 3];
     const step = Math.min(RATE[0] * dt, Math.abs(goal - cur));
     const next = cur + step * Math.sign(goal - cur);
