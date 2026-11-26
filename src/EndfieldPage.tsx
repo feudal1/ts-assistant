@@ -1231,11 +1231,6 @@ function EndfieldScene({
   // 四足自机：相机改跟四足、手柄归舵机直控（QuadPanel/手柄 B 开关）
   const [quadSelf, setQuadSelf] = useState(quadControl.selfMode);
   useEffect(() => onQuadChange(() => setQuadSelf(quadControl.selfMode)), []);
-  // 上机后人物模型隐藏（站桩的壳不挡四足视野），退出恢复
-  useEffect(() => {
-    if (model) model.visible = !quadSelf;
-    return () => { if (model) model.visible = true; };
-  }, [model, quadSelf]);
   return (
     <>
       <WhiteBackdrop village={Boolean(stage?.userData.feudalworldBuiltin)} />
@@ -1263,7 +1258,7 @@ function EndfieldScene({
           groundMeshes={itemMeshes}
         />
       ))}
-      {model && heldItem ? <DropGhostMesh item={heldItem} character={model} posY={heldPosY} offset={heldOffset} rot={heldRot} /> : null}
+      {model && heldItem && !quadSelf ? <DropGhostMesh item={heldItem} character={model} posY={heldPosY} offset={heldOffset} rot={heldRot} /> : null}
       <DragGround active={Boolean(draggingId)} onMove={onGroundMove} onUp={onDragUp} />
       <ControlsGate disabled={Boolean(draggingId)} />
 

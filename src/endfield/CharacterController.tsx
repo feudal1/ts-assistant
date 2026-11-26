@@ -479,7 +479,8 @@ export function CharacterController({
       liftRef.current = driving.lift;
       object.visible = false;
     }
-    object.visible = fpRef.current.on || Boolean(driving) ? false : true;
+    // 第一人称 / 开车 / 自机别的物体（四足载具）时隐藏人物本体
+    object.visible = fpRef.current.on || Boolean(driving) || Boolean(follow) ? false : true;
     // 测试钩子：相机跟随目标（自机模式验证镜头钉在四足上）
     (window as unknown as Record<string, unknown>).__endfieldCamTarget = controls?.target ?? null;
   });
