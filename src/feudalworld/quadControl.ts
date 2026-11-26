@@ -11,7 +11,7 @@ export const JOINT_COUNT = 12;
 export const quadControl = {
   targets: new Array<number>(JOINT_COUNT).fill(0),
   /** rad limits per joint slot within a leg: [yaw, hip, knee] */
-  limits: [[-1, 1], [-1.4, 1.4], [-1.4, 1.4]] as [number, number][],
+  limits: [[-0.7854, 0.7854], [-1.4, 1.4], [-1.4, 1.4]] as [number, number][],
   legNames: [] as string[],
   status: "四足仿真未启动",
   fallen: false,

@@ -164,6 +164,30 @@ try {
   await page.evaluate(() => { window.__testAxes[2] = 0; });
   console.log("right stick orbits camera");
 
+  // 左摇杆X = 偏航绝对位 ±45°：满杆 → 全腿偏航逼近 0.785rad
+  await page.evaluate(() => { window.__testAxes[0] = 1; });
+  await page.waitForFunction(() => window.__feudalQuadControl.targets[0] > 0.7
+    && window.__feudalQuadControl.targets[9] > 0.7, null, { timeout: 5000 });
+  await page.evaluate(() => { window.__testAxes[0] = 0; });
+  console.log("left stick X = yaw absolute ±45°");
+
+  // LT/RT = 膝上下模拟量
+  const kneeBase = await page.evaluate(() => window.__feudalQuadControl.targets[2]);
+  await page.evaluate(() => { window.__testButtons[7].value = 1; });
+  await page.waitForFunction((b) => window.__feudalQuadControl.targets[2] > b + 0.1, kneeBase, { timeout: 5000 });
+  await page.evaluate(() => { window.__testButtons[7].value = 0; });
+  console.log("RT = knee up");
+  await page.evaluate(() => { window.__testButtons[6].value = 1; });
+  await page.waitForFunction(() => window.__feudalQuadControl.targets[2] < 0.05, null, { timeout: 5000 });
+  await page.evaluate(() => { window.__testButtons[6].value = 0; });
+  console.log("LT = knee down");
+
+  // Back/视图键 = 复位仿真：目标角全清零
+  await page.evaluate(() => { window.__testButtons[8].pressed = true; });
+  await page.waitForFunction(() => window.__feudalQuadControl.targets.every((v) => v === 0), null, { timeout: 5000 });
+  await page.evaluate(() => { window.__testButtons[8].pressed = false; });
+  console.log("Back = reset simulation");
+
   // B 退出自机：页面手柄恢复
   await page.evaluate(() => { window.__testButtons[1].pressed = true; });
   await page.waitForFunction(() => window.__feudalQuadControl.selfMode === false, null, { timeout: 5000 });

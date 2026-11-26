@@ -152,8 +152,8 @@ export function QuadPanel() {
           {quadControl.selJoint >= 0 ? `·${JOINT_LABELS[quadControl.selJoint]}` : "·全关节"}</strong>
           （LB/RB 换腿，十字左右换关节，RS按下=全腿全关节）<br />
           {quadControl.selJoint >= 0
-            ? "左摇杆Y=这一个电机 · 十字上下=膝 · 右摇杆=视角 · LT微调 B退出"
-            : "左摇杆=偏航+髋 · 十字上下=膝 · 右摇杆=视角 · LT微调 · A站姿 X伏低 Y高抬腿 B退出"}
+            ? "左摇杆Y/LT·RT=这一个电机 · 十字上下=膝 · 右摇杆=视角 · Back=复位 B退出"
+            : "左摇杆=偏航±45°+髋 · 十字上下/LT·RT=膝 · 右摇杆=视角 · Back=复位 · A站姿 X伏低 Y高抬腿 B退出"}
         </p>;
       })()}
       {quadControl.legNames.map((leg, li) => (

@@ -1,19 +1,22 @@
 /** 四足自机的手柄驱动：比率控制——摇杆推多少，目标角按速率走多少。
  * 12 电机分配 = 腿×关节两级选择：LB/RB 循环选腿（全腿→左前→右前→左后→右后），
- * 十字左/右循环选关节（全关节→偏航→髋→膝），十字上回全腿+全关节。
- * 全关节时左摇杆X=偏航、左摇杆Y=髋、十字上/下=膝增减（右摇杆留给视角环绕）；
- * 选中单关节=锁单个电机：只有左摇杆Y驱动「选中腿×选中关节」那一路
+ * 十字左/右循环选关节（全关节→偏航→髋→膝），RS按下回全腿+全关节。
+ * 全关节时左摇杆X=偏航绝对位（左右直接映射 ±45°，松杆回中）、左摇杆Y=髋速率、
+ * 十字上/下与 LT/RT=膝增减（LT下 RT上，模拟量按压力变速；右摇杆留给视角环绕）；
+ * 选中单关节=锁单个电机：左摇杆Y 或 LT/RT 驱动「选中腿×选中关节」那一路
  * （全腿时按左前腿算，LB/RB 此时只在 4 条腿里循环）——摇一次只动一个电机。
- * LT 按住微调（35% 速率）；A 站姿 / X 伏低 / Y 高抬腿 / B 退出自机。
+ * Back/视图键=复位仿真；A 站姿 / X 伏低 / Y 高抬腿 / B 退出自机。
  * 只在 quadControl.selfMode 时生效，页面层手柄输入同时被静默（EndfieldPage）。
  */
 import { JOINT_COUNT, quadControl, quadNotify, setQuadSelJoint, setQuadSelLeg, setQuadSelfMode, setQuadTargets } from "./quadControl";
 
 const DEAD = 0.18;
 const TRIGGER = 0.55;
+const TRIG_DEAD = 0.12;
 /** 满杆目标角速率 rad/s：偏航 / 髋 / 膝 */
 const RATE = [0.9, 1.6, 1.6];
-const FINE = 0.35;
+/** 偏航绝对位：左右满杆 = ±45°（真舵机行程） */
+const YAW_ABS = Math.PI / 4;
 
 function shape(v: number): number {
   const abs = Math.abs(v);
@@ -70,6 +73,7 @@ export function stepQuadPad(dt: number) {
   if (edge(14)) cycleJoint(-1);                                // 十字左 上一个关节
   if (edge(15)) cycleJoint(1);                                 // 十字右 下一个关节
   if (edge(10)) { setQuadSelLeg(-1); setQuadSelJoint(-1); }    // RS按下 = 全腿+全关节
+  if (edge(8)) quadControl.requestReset();                     // Back/视图键 = 复位仿真
   if (edge(0)) pose(0, 0);                                     // A 站姿
   if (edge(2)) pose(-0.5, 0.65);                               // X 伏低
   if (edge(3)) pose(0.35, -0.45);                              // Y 高抬腿
@@ -77,9 +81,13 @@ export function stepQuadPad(dt: number) {
   // 摇杆 → 目标角比率控制（右摇杆留给相机环绕，归 CharacterController 管）
   const ax = shape(pad.axes[0] ?? 0);
   const ay = shape(pad.axes[1] ?? 0);
-  // 十字上/下按住 = 膝增减（右摇杆让位给视角后的新家）
-  const kneeIn = (pad.buttons[12]?.pressed ? 1 : 0) - (pad.buttons[13]?.pressed ? 1 : 0);
-  const fine = ((pad.buttons[6]?.pressed ?? false) || (pad.buttons[6]?.value ?? 0) > TRIGGER) ? FINE : 1;
+  // LT/RT 模拟量上下：LT压=减 RT压=增，按压力变速
+  const lt = pad.buttons[6]?.value ?? 0;
+  const rt = pad.buttons[7]?.value ?? 0;
+  const trigIn = (rt > TRIG_DEAD ? rt : 0) - (lt > TRIG_DEAD ? lt : 0);
+  // 十字上/下按住 = 膝增减（与 LT/RT 叠加，右摇杆让位给视角后的新家）
+  const kneeIn = (pad.buttons[12]?.pressed ? 1 : 0) - (pad.buttons[13]?.pressed ? 1 : 0)
+    + trigIn;
   // 单关节模式 = 单个电机：有效腿取选中腿（全腿时按左前腿算），只驱动那一路
   const legs = quadControl.selJoint >= 0
     ? [Math.max(0, quadControl.selLeg)]
@@ -89,19 +97,27 @@ export function stepQuadPad(dt: number) {
   let dirty = false;
   const drive = (leg: number, joint: number, input: number, sign: 1 | -1) => {
     const cur = t[leg * 3 + joint];
-    const next = Math.min(lim[joint][1], Math.max(lim[joint][0], cur + input * RATE[joint] * fine * dt * sign));
+    const next = Math.min(lim[joint][1], Math.max(lim[joint][0], cur + input * RATE[joint] * dt * sign));
     if (next !== cur) { t[leg * 3 + joint] = next; dirty = true; }
+  };
+  // 偏航绝对位：杆量直接映射 ±45°，目标角按 RATE 平滑逼近（松杆回中不弹跳）
+  const driveYawAbs = (leg: number) => {
+    const goal = Math.min(lim[0][1], Math.max(lim[0][0], ax * YAW_ABS));
+    const cur = t[leg * 3];
+    const step = Math.min(RATE[0] * dt, Math.abs(goal - cur));
+    const next = cur + step * Math.sign(goal - cur);
+    if (next !== cur) { t[leg * 3] = next; dirty = true; }
   };
   const selJoint = quadControl.selJoint;
   if (selJoint >= 0) {
-    // 单关节模式：只有左摇杆Y驱动选中的那一路电机，一次只动一个（前推=目标角增大）；
-    // 十字上下仍能对膝做粗调（同一路不冲突）
-    if (Math.abs(ay) < 1e-3 && kneeIn === 0) return;
-    for (const leg of legs) { drive(leg, selJoint, ay, -1); drive(leg, 2, kneeIn, 1); }
+    // 单关节模式：左摇杆Y 或 LT/RT 驱动选中的那一路电机，一次只动一个（前推/RT=增大）
+    const input = -ay + trigIn;
+    if (Math.abs(input) < 1e-3 && kneeIn === 0) return;
+    for (const leg of legs) { drive(leg, selJoint, input, 1); drive(leg, 2, kneeIn - trigIn, 1); }
   } else {
-    // 全关节：一轴一电机——左X=偏航、左Y=髋、十字上下=膝
-    if (Math.abs(ax) < 1e-3 && Math.abs(ay) < 1e-3 && kneeIn === 0) return;
-    for (const leg of legs) { drive(leg, 0, ax, 1); drive(leg, 1, ay, -1); drive(leg, 2, kneeIn, 1); }
+    // 全关节：一轴一电机——左X=偏航(±45°绝对位)、左Y=髋、十字上下/LT·RT=膝
+    if (Math.abs(ax) < 1e-3 && Math.abs(ay) < 1e-3 && Math.abs(kneeIn) < 1e-3) return;
+    for (const leg of legs) { driveYawAbs(leg); drive(leg, 1, ay, -1); drive(leg, 2, kneeIn, 1); }
   }
   // 目标原地改动物理层下个 tick 就吃；节流 4Hz 通知面板刷新读数
   if (dirty) {
