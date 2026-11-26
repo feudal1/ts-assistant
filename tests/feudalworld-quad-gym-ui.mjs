@@ -90,7 +90,8 @@ try {
   await page.getByRole("button", { name: "四足自机" }).click();
   await page.waitForFunction(() => window.__feudalQuadControl.selfMode === true);
   await page.waitForFunction(() => window.__endfieldPad.connected === false, null, { timeout: 5000 });
-  console.log("self mode on: page pad silenced");
+  await page.waitForFunction(() => window.__endfieldMesh.visible === false, null, { timeout: 5000 });
+  console.log("self mode on: page pad silenced, player hidden");
 
   // 相机跟随目标贴到四足躯干
   await page.waitForFunction(() => {
@@ -138,7 +139,8 @@ try {
   await page.waitForFunction(() => window.__feudalQuadControl.selfMode === false, null, { timeout: 5000 });
   await page.evaluate(() => { window.__testButtons[1].pressed = false; });
   await page.waitForFunction(() => window.__endfieldPad.connected === true, null, { timeout: 5000 });
-  console.log("B exits self mode, page pad restored");
+  await page.waitForFunction(() => window.__endfieldMesh.visible === true, null, { timeout: 5000 });
+  console.log("B exits self mode, page pad restored, player visible");
 
   assert.deepEqual(errors, []);
   if (shot) await page.screenshot({ path: shot });

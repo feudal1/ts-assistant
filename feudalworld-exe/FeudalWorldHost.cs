@@ -185,23 +185,54 @@ internal static class FeudalWorldHost
     // ================= 热重载：dist-web 一重打就刷新页面 =================
 
     /** vite 每次构建都重写 index.html（assets 引用带内容哈希），盯这一个文件就够。
-     *  构建写文件是一阵一阵的：每次变更重置 2.5s 防抖计时，最后一次写入后才刷一次。 */
+     *  构建写文件是一阵一阵的：每次变更重置 2.5s 防抖计时，最后一次写入后才刷一次。
+     *  FileSystemWatcher 的缓冲区按目录全部变更计（过滤器只挡投递），一次构建上千次写入
+     *  可能溢出→静默死掉，所以再配一个 5s 轮询 index.html mtime 兜底，双保险。 */
+    private static DateTime _indexStamp;
+    private static System.Threading.Timer _pollTimer;
+
     private static void StartGameWatcher()
     {
         try
         {
+            var indexFile = Path.Combine(GameDir, "index.html");
+            _indexStamp = File.Exists(indexFile) ? File.GetLastWriteTimeUtc(indexFile) : DateTime.MinValue;
             _gameWatcher = new FileSystemWatcher(GameDir, "index.html")
             {
                 NotifyFilter = NotifyFilters.LastWrite | NotifyFilters.FileName | NotifyFilters.Size,
+                InternalBufferSize = 65536,
                 EnableRaisingEvents = true,
             };
-            FileSystemEventHandler onChange = (s, e) => ScheduleReload();
+            FileSystemEventHandler onChange = (s, e) => { Log("watch " + e.ChangeType); ScheduleReload(); };
             _gameWatcher.Changed += onChange;
             _gameWatcher.Created += onChange;
-            _gameWatcher.Renamed += (s, e) => ScheduleReload();
+            _gameWatcher.Renamed += (s, e) => { Log("watch renamed"); ScheduleReload(); };
+            _gameWatcher.Error += (s, e) =>
+            {
+                Log("watch error: " + e.GetException()?.Message + "（重启监视）");
+                try { _gameWatcher.EnableRaisingEvents = false; _gameWatcher.EnableRaisingEvents = true; } catch { }
+            };
+            _pollTimer = new System.Threading.Timer(PollIndexStamp, indexFile,
+                TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(5));
             Log("watching " + GameDir);
         }
         catch (Exception ex) { Log("watch err: " + ex.Message); }
+    }
+
+    private static void PollIndexStamp(object indexFile)
+    {
+        try
+        {
+            var stamp = File.Exists((string)indexFile)
+                ? File.GetLastWriteTimeUtc((string)indexFile) : DateTime.MinValue;
+            if (stamp > _indexStamp)
+            {
+                _indexStamp = stamp;
+                ScheduleReload();
+            }
+            else _indexStamp = stamp;
+        }
+        catch { }
     }
 
     private static void ScheduleReload()
@@ -219,12 +250,13 @@ internal static class FeudalWorldHost
     {
         try
         {
+            Log("reload tick");
             _ui.BeginInvoke((Action)(() =>
             {
                 try
                 {
                     var core = _webView?.CoreWebView2;
-                    if (core == null) return;
+                    if (core == null) { Log("reload: core null"); return; }
                     Log("game files changed, reload");
                     core.Reload();
                 }
