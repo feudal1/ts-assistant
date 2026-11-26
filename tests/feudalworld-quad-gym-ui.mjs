@@ -63,15 +63,33 @@ try {
 
   // Stand back up and verify contact forces on all four feet.
   await page.evaluate(() => { window.__feudalQuadControl.targets = new Array(12).fill(0); });
-  await page.waitForFunction(() => window.__feudalQuad.userData.physics.position[2] > 0.19, null, { timeout: 15000 });
+  await page.waitForFunction(() => window.__feudalQuad.userData.physics.position[2] > 0.19
+    && window.__feudalQuad.userData.physics.contactForces.every((f) => f > 2), null, { timeout: 15000 });
   const standing = await page.evaluate(() => window.__feudalQuad.userData.physics);
-  assert.ok(standing.contactForces.every((f) => f > 2), `feet contact ${standing.contactForces}`);
   console.log(`standing ok: contacts ${standing.contactForces.map((f) => f.toFixed(1)).join(",")}N`);
+
+  // ---- 靠近出现「进入四足」浮标，R 键进出载具 ----
+  await page.evaluate(() => {
+    const q = window.__feudalQuad.position;
+    window.__endfieldMesh.position.set(q.x + 1.5, q.y, q.z + 1.5);
+  });
+  await page.waitForFunction(() => document.body.textContent.includes("进入四足"), null, { timeout: 10000 });
+  console.log("mount hint appears near quad");
+  await page.keyboard.press("r");
+  await page.waitForFunction(() => window.__feudalQuadControl.selfMode === true, null, { timeout: 5000 });
+  await page.keyboard.press("r");
+  await page.waitForFunction(() => window.__feudalQuadControl.selfMode === false, null, { timeout: 5000 });
+  console.log("R toggles self mode on/off");
+  // 人物移开，别挡自机相机取景
+  await page.evaluate(() => {
+    const q = window.__feudalQuad.position;
+    window.__endfieldMesh.position.set(q.x - 6, q.y, q.z - 1);
+  });
 
   // ---- 自机模式：相机跟四足、页面手柄静默、摇杆直驱舵机 ----
   await page.getByRole("button", { name: "四足自机" }).click();
   await page.waitForFunction(() => window.__feudalQuadControl.selfMode === true);
-  assert.equal(await page.evaluate(() => window.__endfieldPad.connected), false, "自机时页面层手柄应静默");
+  await page.waitForFunction(() => window.__endfieldPad.connected === false, null, { timeout: 5000 });
   console.log("self mode on: page pad silenced");
 
   // 相机跟随目标贴到四足躯干
@@ -81,6 +99,7 @@ try {
     return t && Math.hypot(t.x - q.x, t.z - q.z) < 8;
   }, null, { timeout: 10000 });
   console.log("camera follows quad");
+  if (shot) await page.screenshot({ path: shot.replace(/\.png$/, "-self.png") });
 
   // RB 选腿：全腿(-1) → 0（左前）
   await page.evaluate(() => { window.__testButtons[5].pressed = true; });

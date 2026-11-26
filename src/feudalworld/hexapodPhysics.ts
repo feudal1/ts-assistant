@@ -16,7 +16,8 @@ export function physicsTerrain(world?: WorldCollision) {
   for (const surface of world.surfaces ?? []) {
     if (surface.height <= 0) continue;
     const height = surface.height / S;
-    terrain.push({ min: [surface.minX/S, -surface.maxZ/S, surface.elevated ? Math.max(0, height-.12) : 0], max: [surface.maxX/S, -surface.minZ/S, height] });
+    const base = surface.plate ? height - 0.025 : surface.elevated ? Math.max(0, height - .12) : 0;
+    terrain.push({ min: [surface.minX/S, -surface.maxZ/S, base], max: [surface.maxX/S, -surface.minZ/S, height] });
   }
   return terrain;
 }

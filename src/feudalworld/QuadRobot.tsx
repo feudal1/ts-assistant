@@ -1,11 +1,15 @@
+import { Html } from "@react-three/drei";
 import { useFrame } from "@react-three/fiber";
-import { useEffect, useMemo, useState, type CSSProperties } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import * as THREE from "three";
 import { buildHexapod } from "./hexapod";
 import { QuadPhysics } from "./quadPhysics";
 import { JOINT_COUNT, JOINT_LABELS, onQuadChange, quadControl, quadNotify, setQuadSelfMode, setQuadStatus, setQuadTargets } from "./quadControl";
 import { stepQuadPad } from "./quadPad";
 import { WORLD_SCALE } from "./villageWorld";
+
+/** 靠近到这个距离内出现「进入四足」浮标（世界单位） */
+const ENTER_RANGE = 2.6;
 
 /** Servo-direct quadruped in the stair gym: real CAD body driven by MuJoCo through 12 radian targets. */
 export function QuadRobot({ player, stage, onStatus }: {
@@ -54,9 +58,35 @@ export function QuadRobot({ player, stage, onStatus }: {
     setQuadSelfMode(false); quadControl.selfRoot = null;
     setQuadStatus("四足仿真未启动");
   }, [body]);
+  // 「进入载具」交互：走近出浮标，R / 手柄 X 进入自机，R / 手柄 B 退出
+  const [nearQuad, setNearQuad] = useState(false);
+  const enterKeyRef = useRef(false);
+  const enterPadRef = useRef(false);
+  useEffect(() => {
+    const down = (e: KeyboardEvent) => {
+      if ((e.target as HTMLElement | null)?.matches("input, textarea, select, [contenteditable=true]")) return;
+      if (e.code === "KeyR" && !e.repeat) enterKeyRef.current = true;
+    };
+    window.addEventListener("keydown", down);
+    return () => window.removeEventListener("keydown", down);
+  }, []);
   useFrame((_, delta) => {
     body.physics?.update(delta);
     stepQuadPad(delta);
+    const pad = Array.from(navigator.getGamepads?.() ?? []).find((item) => item?.connected);
+    const padX = Boolean(pad?.buttons[2]?.pressed);
+    const rNow = enterKeyRef.current;
+    const padXEdge = padX && !enterPadRef.current;
+    enterKeyRef.current = false; enterPadRef.current = padX;
+    const near = player !== null && Math.hypot(
+      player.position.x - body.root.position.x,
+      player.position.z - body.root.position.z) < ENTER_RANGE;
+    if (!quadControl.selfMode) {
+      // 手柄 X 只在靠近时进入；自机里 X 是「伏低」预设，退出用 B（quadPad）
+      if ((rNow || padXEdge) && near && quadControl.ready) setQuadSelfMode(true);
+    } else if (rNow) setQuadSelfMode(false);
+    const wantHint = !quadControl.selfMode && near;
+    if (wantHint !== nearQuad) setNearQuad(wantHint);
     const state = body.physics?.state;
     const ready = Boolean(state) && !body.root.userData.physicsError;
     const fallen = Boolean(state?.fallen);
@@ -66,7 +96,13 @@ export function QuadRobot({ player, stage, onStatus }: {
     (window as unknown as Record<string, unknown>).__feudalQuad = body.root;
     (window as unknown as Record<string, unknown>).__feudalQuadControl = quadControl;
   });
-  return <primitive object={body.root} dispose={null} />;
+  return <primitive object={body.root} dispose={null}>
+    {nearQuad ? <Html position={[0, 7, 0]} center zIndexRange={[80, 80]}>
+      <div style={{ background: "rgba(31,45,40,.85)", color: "#f6efd8", padding: "4px 10px", borderRadius: 6, whiteSpace: "nowrap", fontSize: 13 }}>
+        R / 手柄 X：进入四足
+      </div>
+    </Html> : null}
+  </primitive>;
 }
 
 const DEG = 180 / Math.PI;
@@ -134,7 +170,7 @@ export function QuadPanel() {
           })}
         </fieldset>
       ))}
-      <p style={{ margin: 0, color: "#7289a0" }}>目标角直送 MuJoCo（限速+延迟+力矩包线），舵机到不了的角度会顶在限位上。绿色/黄色/红色三条楼梯对应 100/150/200mm 级高。</p>
+      <p style={{ margin: 0, color: "#7289a0" }}>目标角直送 MuJoCo（限速+延迟+力矩包线），舵机到不了的角度会顶在限位上。楼梯=训练验收规格：绿热身150mm · 黄250mm×180mm悬空踏板 · 红300mm×300mm。走近四足按 R / 手柄 X 进入载具。</p>
     </>}
   </div>;
 }

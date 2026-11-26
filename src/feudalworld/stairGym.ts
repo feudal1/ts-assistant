@@ -5,15 +5,19 @@ import { WORLD_SCALE } from "./villageWorld";
 export const GYM_SCENE = "四足爬梯试验场";
 /** Gym local units: 1 unit = 1 sim metre (the group is scaled by WORLD_SCALE like the village). */
 
-type StairLane = { x: number; width: number; rise: number; tread: number; steps: number; color: string };
+/** 楼梯参数与 feudal3d/simulation/hexapod/quadruped_stairs.py 训练楼梯同源：
+ *  黄道 = 250mm 验收（rise .25 × tread .18 × 3 级 + .6 平台，悬空踏板开放式踢面）
+ *  红道 = 300mm 验收（rise .30 × tread .30 × 3 级 + .6 平台，实体）
+ *  绿道 = 热身（rise .15 × tread .25 × 4 级，实体） */
+type StairLane = { x: number; width: number; rise: number; tread: number; steps: number; landing: number; open?: boolean; color: string };
 
 const LANES: StairLane[] = [
-  { x: -2.3, width: 1.0, rise: 0.1, tread: 0.45, steps: 6, color: "#7fae6e" },
-  { x: 0, width: 1.0, rise: 0.15, tread: 0.45, steps: 6, color: "#c8a24e" },
-  { x: 2.3, width: 1.0, rise: 0.2, tread: 0.5, steps: 6, color: "#b0624f" },
+  { x: -2.8, width: 2.4, rise: 0.15, tread: 0.25, steps: 4, landing: 0.6, color: "#7fae6e" },
+  { x: 0, width: 2.4, rise: 0.25, tread: 0.18, steps: 3, landing: 0.6, open: true, color: "#c8a24e" },
+  { x: 2.8, width: 2.4, rise: 0.3, tread: 0.3, steps: 3, landing: 0.6, color: "#b0624f" },
 ];
 const STAIR_Z0 = -0.5;
-const PLATFORM_Z1 = 3.4;
+const PLATE_TH = 0.025;
 const BOUNDS = { minX: -6, maxX: 6, minZ: -6, maxZ: 4 };
 
 function box(w: number, h: number, d: number, color: string, x: number, y: number, z: number) {
@@ -49,21 +53,33 @@ export function createStairGymWorld() {
   }
 
   for (const lane of LANES) {
-    for (let i = 0; i < lane.steps; i++) {
-      const top = (i + 1) * lane.rise;
-      const z0 = STAIR_Z0 + i * lane.tread, z1 = z0 + lane.tread;
-      group.add(box(lane.width, top, lane.tread, lane.color, lane.x, top / 2, (z0 + z1) / 2));
-      surfaces.push({ minX: (lane.x - lane.width / 2) * WORLD_SCALE, maxX: (lane.x + lane.width / 2) * WORLD_SCALE,
-        minZ: z0 * WORLD_SCALE, maxZ: z1 * WORLD_SCALE, height: top * WORLD_SCALE, elevated: true });
-    }
-    // Top platform: same height, extends to PLATFORM_Z1.
     const top = lane.steps * lane.rise;
-    const z0 = STAIR_Z0 + lane.steps * lane.tread;
-    group.add(box(lane.width, top, PLATFORM_Z1 - z0, lane.color, lane.x, top / 2, (z0 + PLATFORM_Z1) / 2));
-    surfaces.push({ minX: (lane.x - lane.width / 2) * WORLD_SCALE, maxX: (lane.x + lane.width / 2) * WORLD_SCALE,
-      minZ: z0 * WORLD_SCALE, maxZ: PLATFORM_Z1 * WORLD_SCALE, height: top * WORLD_SCALE, elevated: true });
+    const surf = (z0: number, z1: number, height: number) => surfaces.push({
+      minX: (lane.x - lane.width / 2) * WORLD_SCALE, maxX: (lane.x + lane.width / 2) * WORLD_SCALE,
+      minZ: z0 * WORLD_SCALE, maxZ: z1 * WORLD_SCALE,
+      height: height * WORLD_SCALE, elevated: true, plate: Boolean(lane.open),
+    });
+    for (let i = 0; i < lane.steps; i++) {
+      const stepTop = (i + 1) * lane.rise;
+      const z0 = STAIR_Z0 + i * lane.tread, z1 = z0 + lane.tread;
+      if (lane.open) {
+        // 悬空踏板（开放式踢面）：薄板，腿能从下面摆过去——与训练楼梯一致
+        group.add(box(lane.width, PLATE_TH, lane.tread, lane.color, lane.x, stepTop - PLATE_TH / 2, (z0 + z1) / 2));
+      } else {
+        group.add(box(lane.width, stepTop, lane.tread, lane.color, lane.x, stepTop / 2, (z0 + z1) / 2));
+      }
+      surf(z0, z1, stepTop);
+    }
+    // Landing: 顶面与末级同高（训练楼梯末级踏板包含 landing 段）
+    const lz0 = STAIR_Z0 + lane.steps * lane.tread, lz1 = lz0 + lane.landing;
+    if (lane.open) {
+      group.add(box(lane.width, PLATE_TH, lane.landing, lane.color, lane.x, top - PLATE_TH / 2, (lz0 + lz1) / 2));
+    } else {
+      group.add(box(lane.width, top, lane.landing, lane.color, lane.x, top / 2, (lz0 + lz1) / 2));
+    }
+    surf(lz0, lz1, top);
     // Start pad marker at the lane's base.
-    const pad = new THREE.Mesh(new THREE.CircleGeometry(lane.width * 0.28, 24),
+    const pad = new THREE.Mesh(new THREE.CircleGeometry(lane.width * 0.14, 24),
       new THREE.MeshBasicMaterial({ color: lane.color }));
     pad.rotation.x = -Math.PI / 2;
     pad.position.set(lane.x, 0.005, STAIR_Z0 - 0.55);

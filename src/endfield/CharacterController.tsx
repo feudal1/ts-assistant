@@ -68,6 +68,8 @@ export function CharacterController({
   itemMeshes,
   follow = null,
   followY = 0,
+  followDist,
+  followHeight,
   padDrive = true,
 }: {
   object: THREE.Object3D;
@@ -102,6 +104,10 @@ export function CharacterController({
   follow?: THREE.Object3D | null;
   /** 跟随目标的高度偏移（世界单位，替代 focusY） */
   followY?: number;
+  /** 跟随他物时的机位：目标身后水平距离（默认沿用 tpDist） */
+  followDist?: number;
+  /** 跟随他物时的机位：离地高度（默认沿用 tpHeight） */
+  followHeight?: number;
   /** false=手柄归别处（四足舵机直控）：摇杆/按键不再驱动本角色和相机 */
   padDrive?: boolean;
 }) {
@@ -208,13 +214,15 @@ export function CharacterController({
     const az = follow
       ? Math.atan2(camera.position.x - f.position.x, camera.position.z - f.position.z)
       : yawRef.current;
+    const dist = follow ? followDist ?? tpDist : tpDist;
+    const height = follow ? followHeight ?? tpHeight : tpHeight;
     camera.position.set(
-      f.position.x - Math.sin(az) * tpDist,
-      f.position.y + tpHeight,
-      f.position.z - Math.cos(az) * tpDist,
+      f.position.x - Math.sin(az) * dist,
+      f.position.y + height,
+      f.position.z - Math.cos(az) * dist,
     );
     controls?.update();
-  }, [camera, controls, focusY, followY, object, follow, tpDist, tpHeight]);
+  }, [camera, controls, focusY, followY, followDist, followHeight, object, follow, tpDist, tpHeight]);
 
   // 视角调节滑杆拖动即时生效（第一人称调 FOV；第三人称重放机位）
   useEffect(() => {

@@ -1,6 +1,6 @@
 export type WorldCollider = { minX: number; maxX: number; minZ: number; maxZ: number; minY?: number; maxY?: number };
 export type WorldBounds = { minX: number; maxX: number; minZ: number; maxZ: number };
-export type WorldCollision = { colliders: WorldCollider[]; bounds: WorldBounds; groundBounds?: WorldBounds; scale?: number; surfaces?: (WorldBounds & { height: number; elevated?: boolean })[];
+export type WorldCollision = { colliders: WorldCollider[]; bounds: WorldBounds; groundBounds?: WorldBounds; scale?: number; surfaces?: (WorldBounds & { height: number; elevated?: boolean; /** 悬空踏板：物理地形只给 ~25mm 薄板，下面留空（训练楼梯的开放式踢面） */ plate?: boolean })[];
   /** Decorative landscape height outside the walkable area; cameras stay above it. */
   sceneryHeight?: (x: number, z: number) => number;
   /** Walkable terrain outside `area` (world units); inside `area` the built-up floor (surfaces/0) still applies. */

@@ -1282,7 +1282,9 @@ function EndfieldScene({
           movementEnabled={!quadSelf && itemMode === "normal" && !viewPanelOpen && !selectedItemId && !heldItem && !overlayOpen}
           padDrive={!quadSelf}
           follow={quadSelf ? quadControl.selfRoot : null}
-          followY={4}
+          followY={2}
+          followDist={14}
+          followHeight={8}
           onNudge={
             !quadSelf && itemMode === "normal" && !viewPanelOpen && !overlayOpen
               ? selectedItemId
