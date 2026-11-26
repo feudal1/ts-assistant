@@ -1155,8 +1155,9 @@ export interface ElectronApi {
   toggleOpenWindow: (hwnd: string) => Promise<ShellRunResult>;
   /** 关闭该窗口（右键任务栏窗口按钮；发 WM_CLOSE，程序走正常退出流程） */
   closeOpenWindow: (hwnd: string) => Promise<ShellRunResult>;
-  /** 窗口按钮右键菜单：固定在任务栏/打开新窗口/关闭窗口，action 返回用户选的动作（仅 C# 宿主实现） */
-  openWindowMenu?: (canPin: boolean) => Promise<ShellRunResult & { action?: string }>;
+  /** 窗口按钮右键菜单：固定在任务栏/打开新窗口/关闭窗口，action 返回用户选的动作（仅 C# 宿主实现）。
+   *  pinned=true 时首项变「取消固定」（action=unpin），用于已固定且运行中的合并按钮。 */
+  openWindowMenu?: (canPin: boolean, pinned?: boolean) => Promise<ShellRunResult & { action?: string }>;
   /** 托盘图标右键菜单：打开/关闭应用，action 返回用户选的动作（仅 C# 宿主实现） */
   trayIconMenu?: () => Promise<ShellRunResult & { action?: string }>;
   /** 托盘图标右键「关闭应用」：结束该应用全部进程（仅 C# 宿主实现） */

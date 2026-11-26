@@ -1519,9 +1519,10 @@ function TaskbarChrome() {
     })();
   }, [openTrayIcon, closeTrayApp]);
 
-  /** 窗口图标右键：原生菜单「固定在任务栏 / 关闭窗口」（仅 C# 宿主；其它宿主回退为原来的直接关闭）。 */
+  /** 窗口图标右键：原生菜单「固定在任务栏 / 打开新窗口 / 关闭窗口」（仅 C# 宿主；其它宿主回退为原来的直接关闭）。
+   *  pinnedShortcut 传入时（固定项运行中合并成的按钮）首项变「取消固定」。 */
   const windowMenu = useCallback(
-    (item: TaskbarOpenWindow) => {
+    (item: TaskbarOpenWindow, pinnedShortcut?: TaskbarPinnedShortcut) => {
       void (async () => {
         const api = getElectronApi();
         if (!api?.openWindowMenu) {
@@ -1529,13 +1530,15 @@ function TaskbarChrome() {
           return;
         }
         try {
-          const res = await api.openWindowMenu(Boolean(item.exePath));
+          const res = await api.openWindowMenu(Boolean(item.exePath), Boolean(pinnedShortcut));
           if (res?.action === "pin") {
             if (!item.exePath) return;
             const r = await api.pinTaskbarShortcut?.(item.exePath);
             if (r && !r.success) setNotice(r.message || "固定失败");
             else setNotice("");
             loadShortcuts();
+          } else if (res?.action === "unpin") {
+            if (pinnedShortcut) removeShortcut(pinnedShortcut);
           } else if (res?.action === "new") {
             if (item.exePath) void api.launchExePath?.(item.exePath);
           } else if (res?.action === "close") {
@@ -1546,7 +1549,7 @@ function TaskbarChrome() {
         }
       })();
     },
-    [closeWindow, loadShortcuts],
+    [closeWindow, loadShortcuts, removeShortcut],
   );
 
   const clock = formatClock(now);
@@ -1585,7 +1588,7 @@ function TaskbarChrome() {
             onClick={() => { if (running) toggleWindow(running); else launchShortcut(item); }}
             onContextMenu={(event) => {
               event.preventDefault();
-              if (running) windowMenu(running); else removeShortcut(item);
+              if (running) windowMenu(running, item); else removeShortcut(item);
             }}
           >
             {item.iconDataUrl ? (
