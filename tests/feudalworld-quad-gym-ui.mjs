@@ -129,10 +129,10 @@ try {
   // 再按十字右 → 髋(1)；十字上回全腿全关节
   await page.evaluate(() => { window.__testButtons[15].pressed = true; });
   await page.waitForFunction(() => window.__feudalQuadControl.selJoint === 1, null, { timeout: 5000 });
-  await page.evaluate(() => { window.__testButtons[15].pressed = false; window.__testButtons[12].pressed = true; });
+  await page.evaluate(() => { window.__testButtons[15].pressed = false; window.__testButtons[10].pressed = true; });
   await page.waitForFunction(() => window.__feudalQuadControl.selLeg === -1 && window.__feudalQuadControl.selJoint === -1, null, { timeout: 5000 });
-  await page.evaluate(() => { window.__testButtons[12].pressed = false; });
-  console.log("d-pad R cycles joint, d-pad U resets to all legs/joints");
+  await page.evaluate(() => { window.__testButtons[10].pressed = false; });
+  console.log("d-pad R cycles joint, RS resets to all legs/joints");
 
   // 全腿状态下单关节 = 单个电机：十字右选偏航，只动左前腿的偏航，其余腿保持
   await page.evaluate(() => { window.__testButtons[15].pressed = true; });
@@ -145,6 +145,24 @@ try {
   const after = await page.evaluate(() => window.__feudalQuadControl.targets.slice());
   assert.equal(after[3], before[3]); assert.equal(after[6], before[6]); assert.equal(after[9], before[9]);
   console.log("single motor: only LF yaw moves, other legs hold");
+
+  // RS 复位后十字上按住 = 膝目标角全腿增大（右摇杆已让给视角）
+  await page.evaluate(() => { window.__testButtons[10].pressed = true; });
+  await page.waitForFunction(() => window.__feudalQuadControl.selJoint === -1 && window.__feudalQuadControl.selLeg === -1, null, { timeout: 5000 });
+  await page.evaluate(() => { window.__testButtons[10].pressed = false; window.__testButtons[12].pressed = true; });
+  await page.waitForFunction(() => window.__feudalQuadControl.targets[2] > 0.15 && window.__feudalQuadControl.targets[11] > 0.15, null, { timeout: 5000 });
+  await page.evaluate(() => { window.__testButtons[12].pressed = false; });
+  console.log("d-pad U drives knee on all legs");
+
+  // 右摇杆 = 视角环绕：相机位置绕四足转
+  const camBefore = await page.evaluate(() => { const c = window.__endfieldCam.position; return [c.x, c.z]; });
+  await page.evaluate(() => { window.__testAxes[2] = 1; });
+  await page.waitForFunction((b) => {
+    const c = window.__endfieldCam.position;
+    return Math.hypot(c.x - b[0], c.z - b[1]) > 0.5;
+  }, camBefore, { timeout: 5000 });
+  await page.evaluate(() => { window.__testAxes[2] = 0; });
+  console.log("right stick orbits camera");
 
   // B 退出自机：页面手柄恢复
   await page.evaluate(() => { window.__testButtons[1].pressed = true; });

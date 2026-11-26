@@ -150,10 +150,10 @@ export function QuadPanel() {
         return <p style={{ margin: "0 0 8px", color: "#9dc7f0", lineHeight: 1.5 }}>
           手柄直控 · 当前：<strong>{effLeg < 0 ? "全腿" : `${quadControl.legNames[effLeg]}腿`}
           {quadControl.selJoint >= 0 ? `·${JOINT_LABELS[quadControl.selJoint]}` : "·全关节"}</strong>
-          （LB/RB 换腿，十字左右换关节，十字上=全腿全关节）<br />
+          （LB/RB 换腿，十字左右换关节，RS按下=全腿全关节）<br />
           {quadControl.selJoint >= 0
-            ? "左摇杆Y=这一个电机 · LT 微调 · A站姿 X伏低 Y高抬腿 B退出"
-            : "左摇杆=偏航+髋 · 右摇杆=膝 · LT 微调 · A站姿 X伏低 Y高抬腿 B退出"}
+            ? "左摇杆Y=这一个电机 · 十字上下=膝 · 右摇杆=视角 · LT微调 B退出"
+            : "左摇杆=偏航+髋 · 十字上下=膝 · 右摇杆=视角 · LT微调 · A站姿 X伏低 Y高抬腿 B退出"}
         </p>;
       })()}
       {quadControl.legNames.map((leg, li) => (

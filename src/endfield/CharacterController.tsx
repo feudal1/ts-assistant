@@ -260,6 +260,9 @@ export function CharacterController({
     if (pad && padDrive) {
       ax = applyDeadzone(pad.axes[0] ?? 0);
       ay = applyDeadzone(pad.axes[1] ?? 0);
+    }
+    // 右摇杆=视角：正常模式或自机（follow，左摇杆已归舵机直控）都可用
+    if (pad && (padDrive || follow)) {
       camX = applyDeadzone(pad.axes[2] ?? 0);
       camY = applyDeadzone(pad.axes[3] ?? 0);
     }
@@ -481,8 +484,9 @@ export function CharacterController({
     }
     // 第一人称 / 开车 / 自机别的物体（四足载具）时隐藏人物本体
     object.visible = fpRef.current.on || Boolean(driving) || Boolean(follow) ? false : true;
-    // 测试钩子：相机跟随目标（自机模式验证镜头钉在四足上）
+    // 测试钩子：相机与跟随目标（自机模式验证镜头钉在四足上/右摇杆环绕）
     (window as unknown as Record<string, unknown>).__endfieldCamTarget = controls?.target ?? null;
+    (window as unknown as Record<string, unknown>).__endfieldCam = camera;
   });
 
   return null;
