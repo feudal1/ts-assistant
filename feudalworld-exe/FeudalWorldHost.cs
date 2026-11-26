@@ -1,6 +1,8 @@
 // FeudalWorld 独立 exe：WinForms 壳 + WebView2 跑完整 ts-assistant web 应用（Endfield 页签）。
 // 整站请求（https://feudal.world/*）全走 WebResourceRequested：
-//   非 /api → 壳从同目录 game/（dist-web 构建产物）读文件；
+//   非 /api → 仓库里运行时优先吃紧邻的活跃 dist-web（chat-proxy 巡检：源码比产物新就
+//             后台自动重打，所以 exe 永远跟最新代码同步）；旁边没有 dist-web（整个文件夹
+//             拷走）或它比打包快照旧，才回落 exe 同目录 game/ 快照；
 //   /api/* → chat-proxy(8787) 活着就原样转发，没起就从仓库 server/ 拉起；
 //            不可用时壳本地兜底：同机直读 my_data，搬走读同目录 data/ 快照
 //           （f3d 工程零件、武器/道具网格、缩略图，build-feudalworld-exe.mjs 烘焙）。
@@ -9,6 +11,7 @@
 // WebView2 对象（Request/Response/Environment）全部 UI 线程限定：
 // 事件线程抓齐请求要素 → 线程池算 Resp → BeginInvoke 回 UI 线程交回。
 // 环境变量：FW_API_PORT 改代理端口；FW_NO_MYDATA=1 只用 data/ 快照；
+//           FW_BUNDLED=1 强制吃打包 game/ 快照（不看 ../dist-web）；
 //           FW_TRACE=1 写 host-trace.log；FW_DEBUG_PORT=9223 开 CDP 调试口。
 // 编译由 scripts/build-feudalworld-exe.mjs 驱动（Roslyn csc + NuGet WebView2 程序集）。
 using System;
@@ -42,7 +45,29 @@ internal static class FeudalWorldHost
         int.TryParse(Environment.GetEnvironmentVariable("FW_API_PORT"), out var p) ? p : 8787;
     private static readonly bool NoMyData =
         string.Equals(Environment.GetEnvironmentVariable("FW_NO_MYDATA"), "1", StringComparison.Ordinal);
-    private static readonly string GameDir = Path.Combine(AppContext.BaseDirectory, "game");
+    private static readonly bool ForceBundled =
+        string.Equals(Environment.GetEnvironmentVariable("FW_BUNDLED"), "1", StringComparison.Ordinal);
+    private static readonly string GameDir = ResolveGameDir();
+
+    /** 游戏页根目录：同目录 ../dist-web 存在且不比打包快照旧就用它（仓库里跑 =
+     *  chat-proxy 自动重打的那份，永远同步）；否则用 exe 同目录打包的 game/。 */
+    private static string ResolveGameDir()
+    {
+        var bundled = Path.Combine(AppContext.BaseDirectory, "game");
+        if (ForceBundled) return bundled;
+        try
+        {
+            var liveIndex = Path.GetFullPath(
+                Path.Combine(AppContext.BaseDirectory, "..", "dist-web", "index.html"));
+            var bundledIndex = Path.Combine(bundled, "index.html");
+            if (File.Exists(liveIndex) &&
+                (!File.Exists(bundledIndex) ||
+                 File.GetLastWriteTimeUtc(liveIndex) >= File.GetLastWriteTimeUtc(bundledIndex)))
+                return Path.GetDirectoryName(liveIndex);
+        }
+        catch { }
+        return bundled;
+    }
     private static readonly string DataDir = Path.Combine(AppContext.BaseDirectory, "data");
     private static readonly string AppDataDir = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "FeudalWorld");
@@ -73,10 +98,11 @@ internal static class FeudalWorldHost
         if (!File.Exists(Path.Combine(GameDir, "index.html")))
         {
             MessageBox.Show(
-                "缺少游戏资源：把 game 文件夹（dist-web 构建产物）放到 FeudalWorld.exe 同目录。",
+                "缺少游戏资源：FeudalWorld.exe 同目录要有 game 文件夹（打包快照），或放在仓库里让它吃旁边的 dist-web。",
                 "FeudalWorld", MessageBoxButtons.OK, MessageBoxIcon.Error);
             return 1;
         }
+        Log("game dir: " + GameDir);
 
         var form = new Form
         {
@@ -300,11 +326,15 @@ internal static class FeudalWorldHost
             {
                 var index = Path.Combine(GameDir, "index.html");
                 if (File.Exists(index))
-                    return Raw(200, "OK", "text/html; charset=utf-8", File.ReadAllBytes(index));
+                    return Raw(200, "OK", "text/html; charset=utf-8", File.ReadAllBytes(index), "Cache-Control: no-cache");
             }
             return JsonResp(404, new { message = "not found: " + path });
         }
-        return Raw(200, "OK", StaticMime(file), File.ReadAllBytes(file));
+        // index.html 不缓存：dist-web 自动重打后下次启动必须吃到新引用，
+        // assets/* 都带内容哈希可以照常走 WebView2 缓存。
+        var extra = string.Equals(rel, "index.html", StringComparison.OrdinalIgnoreCase)
+            ? "Cache-Control: no-cache" : null;
+        return Raw(200, "OK", StaticMime(file), File.ReadAllBytes(file), extra);
     }
 
     private static string StaticMime(string file)
