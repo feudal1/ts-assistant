@@ -300,8 +300,8 @@ const CMD_ACTIONS = new Set(["skip", "pause", "resume", "toggle", "stop", "pick"
 
 /* 命令消费者仲裁：浏览器 MusicRoomPage（who=page/缺省）和无头播放器
  * server/music_player.py（who=player）都可能轮询 /cmd。谁最近 10s 内轮询过
- * 谁就是 consumer，命令只发给 consumer——页面开着归页面（行为不变），
- * 页面关了/后台标签页被节流后归播放器，音乐不间断。 */
+ * 谁就是 consumer，命令只发给 consumer。页面只有本地真在播/接歌流程中才带 active=1；
+ * 单纯打开浏览器不抢 consumer，避免无头播放器被误暂停。 */
 const lastCmdPoll = { page: 0, player: 0 };
 const CMD_POLL_WINDOW_MS = 10_000;
 function musicConsumer() {
@@ -755,7 +755,11 @@ export async function handleMusicRoom(req, res) {
 
     if (req.method === "GET" && pathname === "/api/music-room/cmd") {
       const who = url.searchParams.get("who") === "player" ? "player" : "page";
-      lastCmdPoll[who] = Date.now();
+      // 页面只有在本地真正播放/接歌流程中才报 active=1；单纯打开浏览器不算接管，
+      // 否则无头播放器会被「页面在线」误伤暂停（2026-11-27 用户实测）。
+      // 老版页面不带 active 参数时保持旧行为；active=0 只是不刷新 page 的最近轮询时间。
+      const activeParam = url.searchParams.get("active");
+      if (who === "player" || activeParam !== "0") lastCmdPoll[who] = Date.now();
       const consumer = musicConsumer();
       let cmd = null;
       if (consumer === who) {
@@ -803,9 +807,10 @@ export async function handleMusicRoom(req, res) {
       const body = await readBodyJson(req);
       const song = normalizeIncomingSong(body?.song);
       const chosenBy = ["ai", "user", "manual"].includes(body?.chosenBy) ? body.chosenBy : "manual";
+      const client = body?.client === "player" ? "player" : "page";
       const st = await readState();
-      await writeState({ ...st, nowPlaying: { ...song, chosenBy, startedAt: new Date().toISOString() } });
-      await appendEvent({ type: "song-start", chosenBy, ...song });
+      await writeState({ ...st, nowPlaying: { ...song, chosenBy, client, startedAt: new Date().toISOString() } });
+      await appendEvent({ type: "song-start", chosenBy, client, ...song });
       sendJson(res, 200, { ok: true });
       return true;
     }
@@ -872,6 +877,20 @@ export async function handleMusicRoom(req, res) {
       }
       await writeState({ ...st, nowPlaying: null });
       sendJson(res, 200, { ok: true });
+      return true;
+    }
+
+    if (req.method === "POST" && pathname === "/api/music-room/claim") {
+      const body = await readBodyJson(req);
+      const client = body?.client === "player" ? "player" : "page";
+      const bvid = String(body?.bvid || "").trim();
+      const st = await readState();
+      if (!st?.nowPlaying || st.nowPlaying.bvid !== bvid) {
+        sendJson(res, 409, { ok: false, message: "当前播放不是这首歌，不能认领" });
+        return true;
+      }
+      await writeState({ ...st, nowPlaying: { ...st.nowPlaying, client } });
+      sendJson(res, 200, { ok: true, client });
       return true;
     }
 

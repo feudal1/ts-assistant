@@ -36,7 +36,7 @@ export type MusicRoomEvent = {
 };
 
 export type MusicRoomState = {
-  nowPlaying?: (MusicRoomSong & { chosenBy: string; startedAt: string }) | null;
+  nowPlaying?: (MusicRoomSong & { chosenBy: string; startedAt: string; client?: "page" | "player" }) | null;
   autoNext?: boolean;
   candidates?: MusicRoomCandidate[] | null;
   playlist?: MusicRoomSong[];
@@ -133,7 +133,7 @@ export async function musicRoomPlay(song: MusicRoomSong, chosenBy: "ai" | "user"
   await fetch("/api/music-room/play", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ song, chosenBy }),
+    body: JSON.stringify({ song, chosenBy, client: "page" }),
   }).catch(() => {});
 }
 
@@ -233,9 +233,10 @@ export async function postMusicRoomCmd(
   };
 }
 
-/** 取走一条待执行命令（取走即清，防重复执行）；没有返回 cmd:null */
-export async function fetchMusicRoomCmd(): Promise<{ ok?: boolean; cmd?: MusicRoomCmd | null }> {
-  const res = await fetch("/api/music-room/cmd");
+/** 取走一条待执行命令（取走即清，防重复执行）；没有返回 cmd:null。
+ *  active=false 表示页面只是开着但本地没在播，不参与 consumer 仲裁。 */
+export async function fetchMusicRoomCmd(active = true): Promise<{ ok?: boolean; cmd?: MusicRoomCmd | null }> {
+  const res = await fetch(`/api/music-room/cmd?active=${active ? "1" : "0"}`);
   return (await res.json()) as { ok?: boolean; cmd?: MusicRoomCmd | null };
 }
 

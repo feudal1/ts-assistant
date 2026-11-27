@@ -3,8 +3,9 @@
 工作方式与 MusicRoomPage.tsx 等价：
   - 每秒轮询 GET /api/music-room/state（看 consumer/nowPlaying/autoNext）
     和 GET /api/music-room/cmd?who=player（skip/pause/resume/toggle/stop/pick/play）
-  - 服务端按「谁最近在轮询 cmd」指定 consumer：页面开着就归页面，
-    页面 10 秒没轮询就归本进程 —— 浏览器关了音乐照样放，开了页面自动让位
+  - 服务端按「谁最近在轮询 cmd」指定 consumer；页面只有本地真在播/接歌流程中才报 active，
+    单纯打开浏览器不抢播放。播放归属看 nowPlaying.client：页面接管时本进程让位，
+    页面离线/闪退后本进程再接回 —— 浏览器关了音乐照样放
   - 播放：imageio-ffmpeg 的 ffmpeg 解码 B 站 MP4 直链 → s16le PCM → sounddevice
     （pip install sounddevice，PortAudio 已随 wheel 带）；暂停=停读管道，
     ffmpeg 自然阻塞，恢复零延迟；进度=已写采样数/采样率
@@ -202,7 +203,7 @@ class Player:
         self.proc = None
         self.stream = None
         try:
-            http_json("POST", "/api/music-room/play", {"song": song, "chosenBy": "ai"})
+            http_json("POST", "/api/music-room/play", {"song": song, "chosenBy": "ai", "client": "player"})
         except Exception as e:
             log(f"/play 上报失败（继续放）: {e}")
         self.play_thread = threading.Thread(target=self._play_loop, args=(song, pos, gen), daemon=True)
@@ -479,17 +480,14 @@ def tick() -> None:
     except Exception as e:
         log(f"cmd 拉取失败: {e}")
 
-    if consumer != "player":
-        # 页面接管：暂停自己的播放但保留进度（ffmpeg 阻塞在管道上，恢复零成本）
-        if PLAYER.playing and not PLAYER.paused.is_set():
-            PLAYER.pause(yield_takeover=True)
-            log("页面上线，播放器让位（暂停保留进度）")
-        return
-
-    # consumer == player：页面不在，自己说了算
-    if PLAYER.playing and PLAYER._yield_paused:
-        PLAYER.resume()
-        log("页面离线，播放器恢复播放")
+    # 播放归属看 nowPlaying.client，不再看「页面是否在线」：单纯打开浏览器但页面本地没播时，
+    # 无头播放器继续放；页面真正 startPlay 后 client=page，播放器才让位。
+    # startedAt 头 4 秒给页面 active 轮询接管 consumer 的时间；超过后 consumer 仍是 player，
+    # 说明页面可能关了/被节流，允许播放器接回，避免页面闪退后音乐永久停住。
+    np_client = (np or {}).get("client")
+    np_started_epoch = _iso_ts_to_epoch((np or {}).get("startedAt") or "") if np else 0.0
+    np_age = time.time() - np_started_epoch if np_started_epoch else 999999.0
+    page_owns_playback = bool(np and np_client == "page" and (consumer == "page" or np_age < 4))
 
     # 与服务端状态对账：歌被别人停了/换了 → 本地跟着停；np 为空也一样
     if PLAYER.playing:
@@ -497,9 +495,26 @@ def tick() -> None:
         if not np or np_bvid != (PLAYER.song or {}).get("bvid"):
             log(f"服务端播放态变了（nowPlaying={np_bvid or '无'}），本地停止")
             PLAYER.stop()
+        elif page_owns_playback:
+            if not PLAYER.paused.is_set():
+                PLAYER.pause(yield_takeover=True)
+                log("页面接管播放，播放器让位（暂停保留进度）")
+        elif PLAYER._yield_paused:
+            PLAYER.resume()
+            log("页面播放态离线，播放器恢复播放")
+            try:
+                http_json(
+                    "POST",
+                    "/api/music-room/claim",
+                    {"bvid": (PLAYER.song or {}).get("bvid"), "client": "player"},
+                    timeout=10,
+                )
+            except Exception as e:
+                log(f"/claim 上报失败（继续放）: {e}")
 
-    # 自动续播：nowPlaying 还新鲜但本地没在放 → 从断点/开始时间 seek 起播
-    if np and not PLAYER.playing:
+    # 自动续播：nowPlaying 还新鲜但本地没在放 → 从断点/开始时间 seek 起播；
+    # client=page 的有效播放不抢，避免浏览器接管时双声道重播。
+    if np and not PLAYER.playing and not page_owns_playback:
         elapsed = time.time() - _iso_ts_to_epoch(np.get("startedAt") or "")
         dur = float(np.get("durationSec") or 300)
         if 0 <= elapsed < dur + 90:

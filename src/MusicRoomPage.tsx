@@ -308,6 +308,27 @@ export default function MusicRoomPage() {
     [stream],
   );
 
+  /** 把无头播放器正在放的歌接管到当前浏览器页面（按服务器开始时间续播） */
+  function takeOverServerPlayback() {
+    const np = snapshot?.state?.nowPlaying;
+    if (!np) return;
+    const startedAtMs = Date.parse(np.startedAt);
+    startPlay(
+      {
+        bvid: np.bvid,
+        title: np.title,
+        songName: np.songName,
+        author: np.author,
+        durationSec: np.durationSec,
+        cover: np.cover,
+        query: np.query,
+        reason: np.reason,
+      },
+      (np.chosenBy as "ai" | "user" | "manual") || "manual",
+      Number.isFinite(startedAtMs) ? startedAtMs : Date.now(),
+    );
+  }
+
   /** 暂停/继续：直接控制 <video>；真正的暂停状态以元素 pause/play 事件回填 UI */
   const setPaused = useCallback((next: boolean) => {
     const el = videoRef.current;
@@ -358,7 +379,9 @@ export default function MusicRoomPage() {
       if (!np) return;
       const startedAtMs = Date.parse(np.startedAt);
       const elapsedSec = (Date.now() - startedAtMs) / 1000;
-      if (elapsedSec < np.durationSec + 90) {
+      // client=player 说明歌在无头后台播放器手里：不进「上次在听」分支，
+      // 让页面显示「后台正在放 / 在这页接着播」，也不给「算了」误停后台的入口。
+      if (np.client !== "player" && elapsedSec < np.durationSec + 90) {
         setResumeOffer({
           song: {
             bvid: np.bvid,
@@ -414,7 +437,11 @@ export default function MusicRoomPage() {
     let alive = true;
     const poll = async () => {
       try {
-        const res = await fetchMusicRoomCmd();
+        const phase = popupRef.current?.phase;
+        const pageActive = Boolean(
+          playingRef.current || phase === "pick-single" || phase === "pick-candidates",
+        );
+        const res = await fetchMusicRoomCmd(pageActive);
         const cmd = res?.cmd;
         if (!alive || !cmd) return;
         if (cmd.action === "skip") {
@@ -576,6 +603,7 @@ export default function MusicRoomPage() {
   ) as (MusicRoomEvent & { text: string })[];
   const recentSongs = snapshot?.recentSongs ?? [];
   const playlist = snapshot?.state?.playlist ?? [];
+  const serverNowPlaying = snapshot?.state?.nowPlaying ?? null;
   // 进度直接来自 <video> 的 currentTime，每秒 tick 重渲染时读取
   const elapsedSec = playing ? Math.min(videoRef.current?.currentTime ?? 0, playing.durationSec) : 0;
 
@@ -715,7 +743,25 @@ export default function MusicRoomPage() {
             borderRadius: 14,
           }}
         >
-          还没在听。让 GLM 选一首？
+          {serverNowPlaying ? (
+            <>
+              <div style={{ color: "#3c4658", fontWeight: 650 }}>
+                后台正在放《{serverNowPlaying.songName || serverNowPlaying.title}》
+              </div>
+              <div style={{ marginTop: 6, fontSize: "0.85rem" }}>
+                浏览器这页只是还没接管，打开/最小化都不会打断后台播放。
+              </div>
+              <button
+                type="button"
+                onClick={takeOverServerPlayback}
+                style={{ ...btn(ACCENT, true), marginTop: 12 }}
+              >
+                ▶ 在这页接着播
+              </button>
+            </>
+          ) : (
+            "还没在听。让 GLM 选一首？"
+          )}
         </div>
       )}
 
@@ -731,7 +777,11 @@ export default function MusicRoomPage() {
       >
         <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
           <span style={{ fontWeight: 650, color: "#3c4658" }}>
-            {playing ? playing.songName || playing.title : "空闲中"}
+            {playing
+              ? playing.songName || playing.title
+              : serverNowPlaying
+                ? `后台在放：${serverNowPlaying.songName || serverNowPlaying.title}`
+                : "空闲中"}
           </span>
           {playing?.author ? (
             <span style={{ color: "#8a94a4", fontSize: "0.85rem" }}>UP：{playing.author}</span>
