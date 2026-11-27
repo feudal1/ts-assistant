@@ -457,25 +457,30 @@ async function readView(root) {
   let model = "";
   let scene = "";
   let updatedAt = "";
-  let placed = [];
+  let legacyPlaced = [];
+  let rawPlacedByScene = null;
   try {
     const parsed = JSON.parse(await fs.readFile(path.join(root, VIEW_FILE), "utf8"));
     model = typeof parsed.model === "string" ? parsed.model : "";
     scene = typeof parsed.scene === "string" ? parsed.scene : "";
     updatedAt = parsed.updatedAt || "";
-    if (Array.isArray(parsed.placed)) placed = parsed.placed;
+    if (Array.isArray(parsed.placed)) legacyPlaced = parsed.placed;
+    if (parsed.placedByScene && typeof parsed.placedByScene === "object" && !Array.isArray(parsed.placedByScene)) {
+      rawPlacedByScene = parsed.placedByScene;
+    }
   } catch {
-    return { model: "", scene: "", updatedAt: "", placed: [] };
+    return { model: "", scene: "", updatedAt: "", placed: [], placedByScene: {} };
   }
+  const placedByScene = sanitizePlacedByScene(rawPlacedByScene, scene, legacyPlaced);
   if (model && (await isPropModelPath(root, model))) {
     const fallback = firstCharacterFile(await readModelDirs(root));
     if (fallback && fallback !== model) return writeView(root, { model: fallback, scene });
-    return { model: "", scene, updatedAt, placed };
+    return { model: "", scene, updatedAt, placed: placedByScene[scene] ?? [], placedByScene };
   }
   if (scene && !(await isSceneName(root, scene))) {
     scene = "";
   }
-  return { model, scene, updatedAt, placed };
+  return { model, scene, updatedAt, placed: placedByScene[scene] ?? [], placedByScene };
 }
 
 /** view.json 里的摆放物字段：只收白名单键，位置必须是 [x,z] 数对 */
@@ -521,6 +526,22 @@ function sanitizePlacedItems(raw) {
   return out;
 }
 
+/** 按场景分桶的摆放存档。旧版只有全局 placed：迁移时归到当时选中的场景，别的场景不再共用/互相覆盖。 */
+function sanitizePlacedByScene(raw, fallbackScene = "", fallbackPlaced = []) {
+  const out = {};
+  if (raw && typeof raw === "object" && !Array.isArray(raw)) {
+    for (const [rawName, rows] of Object.entries(raw).slice(0, 100)) {
+      const name = String(rawName || "").trim().slice(0, 120);
+      if (!name) continue;
+      out[name] = sanitizePlacedItems(rows);
+    }
+  }
+  const legacy = sanitizePlacedItems(fallbackPlaced);
+  const fallback = String(fallbackScene || "").trim().slice(0, 120);
+  if (fallback && legacy.length && !out[fallback]) out[fallback] = legacy;
+  return out;
+}
+
 async function isPropModelPath(root, rel) {
   const folder = String(rel || "").replace(/\\/g, "/").split("/")[0];
   if (!folder) return false;
@@ -555,8 +576,22 @@ async function writeView(root, body = {}) {
     throw new Error("场景不存在");
   }
 
-  const placed = body.placed !== undefined ? sanitizePlacedItems(body.placed) : (current.placed ?? []);
-  const out = { model: nextModel, scene: nextScene, updatedAt: new Date().toISOString(), placed };
+  const placedByScene = { ...(current.placedByScene ?? {}) };
+  // placedByScene 逐场景合并（不是整表替换）：多页面/迟到请求不会把别的场景存档抹掉。
+  if (body.placedByScene && typeof body.placedByScene === "object" && !Array.isArray(body.placedByScene)) {
+    for (const [rawName, rows] of Object.entries(body.placedByScene).slice(0, 100)) {
+      const name = String(rawName || "").trim().slice(0, 120);
+      if (!name) continue;
+      placedByScene[name] = sanitizePlacedItems(rows);
+    }
+  }
+  if (body.placed !== undefined) {
+    // placedScene 显式指明这包摆放属于哪个场景；旧客户端没传时退回当前场景，保持兼容。
+    const placedScene = String(body.placedScene || nextScene || "").trim().slice(0, 120);
+    if (placedScene) placedByScene[placedScene] = sanitizePlacedItems(body.placed);
+  }
+  const placed = placedByScene[nextScene] ?? [];
+  const out = { model: nextModel, scene: nextScene, updatedAt: new Date().toISOString(), placed, placedByScene };
   // 覆盖前留一版滚动备份——placed 曾因为「读档失败→空档水合→自动写回」被清空过
   const viewPath = path.join(root, VIEW_FILE);
   const prev = await fs.readFile(viewPath).catch(() => null);
@@ -565,6 +600,14 @@ async function writeView(root, body = {}) {
   }
   await fs.writeFile(viewPath, JSON.stringify(out));
   return out;
+}
+
+// view.json 是读-改-写：PUT 并发时串行化，避免场景切换和摆放保存互相覆盖
+let viewWriteQueue = Promise.resolve();
+function enqueueWriteView(root, body) {
+  const run = viewWriteQueue.then(() => writeView(root, body));
+  viewWriteQueue = run.catch(() => {});
+  return run;
 }
 
 function sendPng(res, buf) {
@@ -744,7 +787,7 @@ export async function handleEndfield(req, res) {
   if (pathname === "/api/endfield/view" && method === "PUT") {
     try {
       const body = await readJsonBody(req);
-      sendJson(res, 200, await writeView(root, body ?? {}));
+      sendJson(res, 200, await enqueueWriteView(root, body ?? {}));
     } catch (error) {
       sendJson(res, 400, { message: error instanceof Error ? error.message : String(error) });
     }

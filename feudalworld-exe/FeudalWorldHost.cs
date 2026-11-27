@@ -76,6 +76,7 @@ internal static class FeudalWorldHost
     private static readonly string DataDir = Path.Combine(AppContext.BaseDirectory, "data");
     private static readonly string AppDataDir = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "FeudalWorld");
+    private static readonly object ViewWriteSync = new object();
 
     private static readonly bool Trace =
         string.Equals(Environment.GetEnvironmentVariable("FW_TRACE"), "1", StringComparison.Ordinal);
@@ -675,6 +676,29 @@ internal static class FeudalWorldHost
         return new Dictionary<string, object>();
     }
 
+    /** 旧档只有一桶 placed：迁移为「当时场景」那一桶；新档 placedByScene 逐场景保存。 */
+    private static Dictionary<string, object> PlacedMapFrom(Dictionary<string, object> doc)
+    {
+        var map = new Dictionary<string, object>(StringComparer.Ordinal);
+        if (doc.TryGetValue("placedByScene", out var raw) && raw is Dictionary<string, object> existing)
+        {
+            foreach (var kv in existing)
+            {
+                if (!string.IsNullOrEmpty(kv.Key) && kv.Value is System.Collections.IList) map[kv.Key] = kv.Value;
+            }
+        }
+        var scene = doc.TryGetValue("scene", out var ss) ? ss as string ?? "" : "";
+        if (scene != "" && !map.ContainsKey(scene) &&
+            doc.TryGetValue("placed", out var legacy) && legacy is System.Collections.IList legacyList && legacyList.Count > 0)
+            map[scene] = legacy;
+        return map;
+    }
+
+    private static object PlacedForScene(Dictionary<string, object> map, string scene)
+    {
+        return scene != "" && map.TryGetValue(scene, out var rows) ? rows : new System.Collections.ArrayList();
+    }
+
     private static bool ModelFileExists(string model)
     {
         var root = EndfieldRoot();
@@ -695,34 +719,53 @@ internal static class FeudalWorldHost
     {
         if (method == "PUT")
         {
-            var put = ReadBodyJson(body);
-            var doc = ReadViewDoc();
-            if (put.ContainsKey("model")) doc["model"] = put["model"] as string ?? "";
-            if (put.ContainsKey("scene")) doc["scene"] = put["scene"] as string ?? "";
-            if (put.TryGetValue("placed", out var pl) && pl is System.Collections.IList)
-                doc["placed"] = pl;
-            doc["updatedAt"] = DateTime.UtcNow.ToString("o");
-            var root = EndfieldRoot();
-            var file = root != null
-                ? Path.Combine(root, "view.json")
-                : Path.Combine(AppDataDir, "view.json");
-            try
+            lock (ViewWriteSync)
             {
-                Directory.CreateDirectory(Path.GetDirectoryName(file));
-                File.WriteAllText(file, Json.Serialize(doc), Encoding.UTF8);
+                var put = ReadBodyJson(body);
+                var doc = ReadViewDoc();
+                var map = PlacedMapFrom(doc); // 先迁移旧档：legacy placed 属于改场景前的旧场景
+                if (put.ContainsKey("model")) doc["model"] = put["model"] as string ?? "";
+                if (put.ContainsKey("scene")) doc["scene"] = put["scene"] as string ?? "";
+                if (put.TryGetValue("placedByScene", out var rawMap) && rawMap is Dictionary<string, object> patchMap)
+                {
+                    foreach (var kv in patchMap)
+                    {
+                        if (!string.IsNullOrEmpty(kv.Key) && kv.Value is System.Collections.IList) map[kv.Key] = kv.Value;
+                    }
+                }
+                var sceneNow = doc.TryGetValue("scene", out var sn) ? sn as string ?? "" : "";
+                if (put.TryGetValue("placed", out var pl) && pl is System.Collections.IList)
+                {
+                    var target = put.TryGetValue("placedScene", out var ps) ? ps as string ?? "" : "";
+                    if (target == "") target = sceneNow;
+                    if (target != "") map[target] = pl;
+                }
+                doc["placedByScene"] = map;
+                doc["placed"] = PlacedForScene(map, sceneNow);
+                doc["updatedAt"] = DateTime.UtcNow.ToString("o");
+                var root = EndfieldRoot();
+                var file = root != null
+                    ? Path.Combine(root, "view.json")
+                    : Path.Combine(AppDataDir, "view.json");
+                try
+                {
+                    Directory.CreateDirectory(Path.GetDirectoryName(file));
+                    File.WriteAllText(file, Json.Serialize(doc), Encoding.UTF8);
+                }
+                catch { }
+                return JsonResp(200, doc);
             }
-            catch { }
-            return JsonResp(200, doc);
         }
         var cur = ReadViewDoc();
         var model = cur.TryGetValue("model", out var mm) ? mm as string ?? "" : "";
         var scene = cur.TryGetValue("scene", out var ss) ? ss as string ?? "" : "";
         var updatedAt = cur.TryGetValue("updatedAt", out var uu) ? uu as string ?? "" : "";
-        var placed = cur.TryGetValue("placed", out var plc) && plc is System.Collections.IList ? plc : null;
+        var placedMap = PlacedMapFrom(cur);
         // 与服务端一致：模型文件不在本地就回落内置旅人，场景目录不在就回落河湾小镇
         if (model != "" && model != BuiltinModel && !ModelFileExists(model)) model = "";
         if (scene != "" && scene != VillageScene && scene != GymScene && !SceneDirExists(scene)) scene = "";
-        return JsonResp(200, new { model, scene, updatedAt, placed });
+        var placed = PlacedForScene(placedMap, scene);
+        return JsonResp(200, new { model, scene, updatedAt, placed, placedByScene = placedMap });
     }
 
     // ---- 清单 ----

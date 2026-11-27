@@ -105,7 +105,25 @@ ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(
   assert.deepEqual(restored.pos, target.pos, "位置应原样还原");
   assert.equal(restored.rotY, target.rotY, "朝向应原样还原");
 
-  // --- 3) 摆放网格材质带纹理 ---
+  // --- 3) 再拿起 → WASD 挪落点 → F 放下，位置应真的移动 ---
+  await page.keyboard.press("KeyF");
+  await page.waitForTimeout(400);
+  await page.locator(".endfield-object-list button", { hasText: "拿起" }).click();
+  await page.waitForFunction(() => window.__endfieldHeld, null, { timeout: 5000 });
+  await page.keyboard.down("KeyW");
+  await page.waitForTimeout(550);
+  await page.keyboard.up("KeyW");
+  await page.keyboard.press("KeyF");
+  await page.waitForFunction(() => !(window.__endfieldHeld ?? null) && (window.__endfieldPlaced ?? []).some((i) => i.name === "feudal3d:劲松"), null, { timeout: 5000 });
+  const moved = await page.evaluate(() => {
+    const it = (window.__endfieldPlaced ?? []).find((i) => i.name === "feudal3d:劲松");
+    return it ? [...it.position] : null;
+  });
+  console.log("moved:", JSON.stringify(moved), "orig:", JSON.stringify(target.pos));
+  assert.ok(moved, "放下后物品应回到场上");
+  assert.ok(Math.hypot(moved[0] - target.pos[0], moved[1] - target.pos[1]) > 0.5, "拿起后 WASD 应能挪动物品再放下");
+
+  // --- 4) 摆放网格材质带纹理 ---
   const tex = await page.evaluate(() => {
     let found = 0, withUv = 0;
     for (const it of window.__endfieldPlaced ?? []) {

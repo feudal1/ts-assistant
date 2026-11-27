@@ -1734,6 +1734,8 @@ export default function EndfieldPage() {
   const [thumbRev, setThumbRev] = useState(0);
   const [thumbHint, setThumbHint] = useState("");
   const [placedItems, setPlacedItems] = useState<PlacedItem[]>([]);
+  const placedItemsRef = useRef<PlacedItem[]>([]);
+  placedItemsRef.current = placedItems;
   /** id→场景网格注册表：角色控制器向下打射线，摆放物表面可当落脚点 */
   const placedMeshMap = useRef(new Map<string, THREE.Object3D>());
   const [critters, setCritters] = useState<PlacedItem[]>(() => Array.from({ length: 5 }, (_, i) => ({
@@ -1744,6 +1746,8 @@ export default function EndfieldPage() {
   useEffect(() => () => { critters.forEach((item) => item.geometry.dispose()); }, [critters]);
   const [stage, setStage] = useState<THREE.Object3D | null>(null);
   const [sceneName, setSceneName] = useState<string | null>(null);
+  const sceneNameRef = useRef<string | null>(null);
+  sceneNameRef.current = sceneName;
   const [sceneHasVegetation, setSceneHasVegetation] = useState(false);
   const [scenes, setScenes] = useState<SceneEntry[]>([]);
   const [sceneIndex, setSceneIndex] = useState(0);
@@ -1941,14 +1945,24 @@ export default function EndfieldPage() {
     try {
       const res = await fetch("/api/endfield/view");
       if (!res.ok) return null; // 失败必须返回 null：把「读不到」和「真的空」混为一谈会以空档覆盖存档
-      const data = (await res.json()) as { model?: string; scene?: string; placed?: unknown };
-      return { model: data.model ?? "", scene: data.scene ?? "", placed: Array.isArray(data.placed) ? data.placed : [] };
+      const data = (await res.json()) as { model?: string; scene?: string; placed?: unknown; placedByScene?: unknown };
+      const scene = data.scene ?? "";
+      const legacyPlaced = Array.isArray(data.placed) ? data.placed : [];
+      const placedByScene: Record<string, unknown[]> = {};
+      if (data.placedByScene && typeof data.placedByScene === "object" && !Array.isArray(data.placedByScene)) {
+        for (const [name, rows] of Object.entries(data.placedByScene)) {
+          if (name && Array.isArray(rows)) placedByScene[name] = rows;
+        }
+      }
+      // 旧版 view.json 只有一桶 placed：视作当时场景的物品，避免跨场景互相覆盖。
+      if (scene && legacyPlaced.length && !placedByScene[scene]) placedByScene[scene] = legacyPlaced;
+      return { model: data.model ?? "", scene, placed: legacyPlaced, placedByScene };
     } catch {
       return null;
     }
   }, []);
 
-  const publishView = useCallback((patch: { model?: string; scene?: string; placed?: unknown[] }) => {
+  const publishView = useCallback((patch: { model?: string; scene?: string; placed?: unknown[]; placedScene?: string }) => {
     void fetch("/api/endfield/view", {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
@@ -1979,18 +1993,9 @@ export default function EndfieldPage() {
   /** 恢复时几何加载失败、没能重建的存档行——写回时原样带上，接口抖动不丢档（下次开页重试恢复） */
   const lostPlacedRowsRef = useRef<unknown[]>([]);
 
-  /** 开页恢复上次摆放：几何按 source 重取；取不到的行留在 lostPlacedRowsRef 随下次写回保留，不丢档 */
-  const restoreBusyRef = useRef(false); // 开页恢复与轮询重试水合不并发
-  const restorePlaced = useCallback(async (rows: unknown[]) => {
-    if (restoreBusyRef.current) return;
-    restoreBusyRef.current = true;
-    try {
-      await restorePlacedInner(rows);
-    } finally {
-      restoreBusyRef.current = false;
-    }
-  }, []);
-  const restorePlacedInner = async (rows: unknown[]) => {
+  /** 存档行 → 场景物品：几何按 source 重取；取不到的行随下次写回保留，不丢档 */
+  const hydratePlacedRows = useCallback(async (rows: unknown[]) => restorePlacedInner(rows), []);
+  const restorePlacedInner = async (rows: unknown[]): Promise<{ list: PlacedItem[]; lost: unknown[] }> => {
     // 并行恢复：几十件逐个 await 会拉出十几秒的白屏加载；同 key 经 dedupe 合并（装配体 N 件只拉一次工程）
     const pending = new Map<string, Promise<unknown>>();
     const dedupe = <T,>(key: string, fn: () => Promise<T>): Promise<T> => {
@@ -2097,31 +2102,108 @@ export default function EndfieldPage() {
       return true;
     });
     const lost = results.flatMap((r) => ("lost" in r ? [r.lost] : []));
-    lostPlacedRowsRef.current = lost;
-    // 恢复到此才算完成——此前的 placedItems 变化不允许写回（会用残缺状态盖掉存档）
-    placedHydratedRef.current = true;
-    if (!mountedRef.current || !list.length) {
-      if (lost.length) setStatus({ kind: "idle", message: `${lost.length} 件摆放物恢复失败（数据仍在存档里）` });
-      return;
-    }
-    // 恢复耗时 ~1s，期间用户可能已放了东西——合并而不是覆盖
-    setPlacedItems((cur) => (cur.length ? [...cur, ...list] : list));
-    setStatus({
-      kind: "idle",
-      message: `已恢复 ${list.length} 件摆放物${lost.length ? `，${lost.length} 件恢复失败（数据仍在）` : ""}`,
-    });
+    return { list, lost };
   };
 
-  /** 摆放变化即存（view.json 里的 placed 字段，800ms 去抖；keepalive 保证关页前最后一笔也发出去） */
+  /** 摆放按场景分桶保存；current 桶水合完成前绝不动笔，避免空档/半成品盖掉存档 */
   const placedHydratedRef = useRef(false);
+  const placedStoreReadyRef = useRef(false);
+  const placedLoadingRef = useRef(false);
+  const placedRowsBySceneRef = useRef<Record<string, unknown[]>>({});
+  const placedCacheRef = useRef(new Map<string, PlacedItem[]>());
+  const lostPlacedRowsBySceneRef = useRef<Record<string, unknown[]>>({});
+  const placedEpochRef = useRef(0);
+
+  const savePlacedNow = useCallback((scene = sceneNameRef.current) => {
+    if (!scene || !placedHydratedRef.current) return;
+    const items = placedItemsRef.current;
+    // 恢复失败的存档行一并写回——只丢「这次重建不出来」的几何，不丢数据
+    const rows = [...serializePlaced(items), ...lostPlacedRowsRef.current];
+    placedRowsBySceneRef.current[scene] = rows;
+    placedCacheRef.current.set(scene, items);
+    lostPlacedRowsBySceneRef.current[scene] = lostPlacedRowsRef.current;
+    publishView({ placed: rows, placedScene: scene });
+  }, [publishView, serializePlaced]);
+
+  /** 摆放变化即存（view.json 按 placedScene 分桶，800ms 去抖） */
   useEffect(() => {
     if (!placedHydratedRef.current) return;
-    const timer = setTimeout(() => {
-      // 恢复失败的存档行一并写回——只丢「这次重建不出来」的几何，不丢数据
-      publishView({ placed: [...serializePlaced(placedItems), ...lostPlacedRowsRef.current] });
-    }, 800);
+    const timer = setTimeout(() => savePlacedNow(), 800);
     return () => clearTimeout(timer);
-  }, [placedItems, publishView, serializePlaced]);
+  }, [placedItems, sceneName, savePlacedNow]);
+
+  /** 关页/热重载/重启 exe 前立刻兜底写一次；keepalive 让最后一笔能离开页面 */
+  useEffect(() => {
+    const flush = () => savePlacedNow();
+    window.addEventListener("pagehide", flush);
+    window.addEventListener("beforeunload", flush);
+    return () => {
+      window.removeEventListener("pagehide", flush);
+      window.removeEventListener("beforeunload", flush);
+      flush();
+    };
+  }, [savePlacedNow]);
+
+  /** 切场景前把旧场景物品封存并立刻写回，再恢复目标场景自己的一桶。
+   * 恢复中的旧请求用 epoch 作废，快速来回切不会串场景。 */
+  const transitionPlacedScene = useCallback((targetScene: string) => {
+    const prevScene = sceneNameRef.current;
+    if (prevScene === targetScene && placedHydratedRef.current) return;
+    if (prevScene && prevScene !== targetScene) savePlacedNow(prevScene);
+    const epoch = ++placedEpochRef.current;
+    const switching = prevScene !== targetScene;
+    placedHydratedRef.current = false;
+    placedLoadingRef.current = false;
+    lostPlacedRowsRef.current = [];
+    if (switching) setPlacedItems([]);
+    setSelectedItemId(null);
+    setSelectedIds([]);
+    setObjectTargetId(null);
+    setObjectItemIds([]);
+
+    if (!placedStoreReadyRef.current) return;
+    const cached = placedCacheRef.current.get(targetScene);
+    if (cached) {
+      lostPlacedRowsRef.current = lostPlacedRowsBySceneRef.current[targetScene] ?? [];
+      setPlacedItems(cached);
+      placedHydratedRef.current = true;
+      return;
+    }
+    const rows = placedRowsBySceneRef.current[targetScene] ?? [];
+    if (!rows.length) {
+      lostPlacedRowsBySceneRef.current[targetScene] = [];
+      placedHydratedRef.current = true;
+      return;
+    }
+    placedLoadingRef.current = true;
+    void hydratePlacedRows(rows).then(({ list, lost }) => {
+      placedCacheRef.current.set(targetScene, list);
+      lostPlacedRowsBySceneRef.current[targetScene] = lost;
+      if (!mountedRef.current || placedEpochRef.current !== epoch) return;
+      placedLoadingRef.current = false;
+      lostPlacedRowsRef.current = lost;
+      // 恢复耗时期间用户可能已放了新东西：合并但按存档签名防重
+      setPlacedItems((cur) => {
+        if (!cur.length) return list;
+        const sig = (it: PlacedItem) => [it.source, it.key, it.name, it.position[0].toFixed(2), it.position[1].toFixed(2), (it.posY ?? 0).toFixed(2), (it.rotY ?? 0).toFixed(2), it.partIndex ?? -1].join("|");
+        const merged = [...cur];
+        for (const item of list) {
+          if (!merged.some((it) => sig(it) === sig(item))) merged.push(item);
+        }
+        return merged;
+      });
+      placedHydratedRef.current = true;
+      setStatus({
+        kind: "idle",
+        message: `已恢复 ${list.length} 件摆放物${lost.length ? `，${lost.length} 件恢复失败（数据仍在）` : ""}`,
+      });
+    }).catch(() => {
+      if (mountedRef.current && placedEpochRef.current === epoch) {
+        placedLoadingRef.current = false;
+        placedHydratedRef.current = true;
+      }
+    });
+  }, [hydratePlacedRows, savePlacedNow]);
 
   /** 拉模型库与动作清单；清单有变化才更新下拉（页面保持打开，不重导模型） */
   const fetchLists = useCallback(async () => {
@@ -2183,6 +2265,7 @@ export default function EndfieldPage() {
         disposeObject3D(group);
         return;
       }
+      transitionPlacedScene(entry.name);
       setStage((prev) => {
         if (prev) disposeObject3D(prev);
         return group;
@@ -2198,7 +2281,7 @@ export default function EndfieldPage() {
         message: err instanceof Error ? err.message : "场景加载失败",
       });
     }
-  }, []);
+  }, [transitionPlacedScene]);
 
   /** 启动：拉一次清单，自动加载共享的人物/场景（没有则取列表第一项） */
   useEffect(() => {
@@ -2217,6 +2300,11 @@ export default function EndfieldPage() {
         setSelectedPmx(firstPmx);
         await loadLibraryPmx(firstPmx, preferredMotion?.file ?? "", preferredMotion?.mtimeMs);
       }
+      // 先种下按场景分桶的存档，再铺场景——applyScene 会同时切到该场景自己的摆放桶
+      if (shared) {
+        placedRowsBySceneRef.current = { ...shared.placedByScene };
+        placedStoreReadyRef.current = true;
+      }
       const preferred =
         sceneList.find((s) => s.name === shared?.scene) ||
         sceneList[0];
@@ -2225,10 +2313,8 @@ export default function EndfieldPage() {
         setSceneIndex(at >= 0 ? at : 0);
         await applyScene(preferred);
       }
-      // 只有真读到 view 才恢复——读档失败保持未水合（保存副作用不触发），等轮询重试
-      if (shared) void restorePlaced(shared.placed ?? []);
     })();
-  }, [applyScene, fetchLists, fetchSceneList, fetchView, loadLibraryPmx, restorePlaced]);
+  }, [applyScene, fetchLists, fetchSceneList, fetchView, loadLibraryPmx]);
 
   // 轮询清单：往 motions/models/scenes 里新丢文件，几秒内出现在下拉里，页面不用刷新重导
   useEffect(() => {
@@ -2236,8 +2322,17 @@ export default function EndfieldPage() {
       async () => {
         const [lists, shared, sceneList] = await Promise.all([fetchLists(), fetchView(), fetchSceneList()]);
         if (!mountedRef.current) return;
-        // 开页时接口抖动没读到存档：这里每 4s 重试水合，接口回来摆放自然恢复（此前会拿空档覆盖存档）
-        if (!placedHydratedRef.current && shared) void restorePlaced(shared.placed ?? []);
+        // 开页时接口抖动没读到存档：这里每 4s 补种分桶存档并重试水合；没访问过的场景也跟随服务端更新
+        if (shared) {
+          const firstRead = !placedStoreReadyRef.current;
+          if (firstRead) placedStoreReadyRef.current = true;
+          for (const [name, rows] of Object.entries(shared.placedByScene)) {
+            if (firstRead || !placedCacheRef.current.has(name)) placedRowsBySceneRef.current[name] = rows;
+          }
+          if (!placedHydratedRef.current && !placedLoadingRef.current && sceneNameRef.current) {
+            transitionPlacedScene(sceneNameRef.current);
+          }
+        }
         if (shared?.model && shared.model !== loadedModelPathRef.current) {
           setSelectedPmx(shared.model);
           const preferredMotion = chooseMotionForModel(shared.model, lists?.motions ?? motionsRef.current);
@@ -2272,7 +2367,7 @@ export default function EndfieldPage() {
       4000,
     );
     return () => clearInterval(timer);
-  }, [applyScene, fetchLists, fetchSceneList, fetchView, loadLibraryPmx, loadMotion, sceneName]);
+  }, [applyScene, fetchLists, fetchSceneList, fetchView, loadLibraryPmx, loadMotion, sceneName, transitionPlacedScene]);
 
   const modelChoices = useMemo(
     () =>
@@ -2473,8 +2568,6 @@ export default function EndfieldPage() {
   motionsRef.current = motions;
   const scenesRef = useRef(scenes);
   scenesRef.current = scenes;
-  const sceneNameRef = useRef(sceneName);
-  sceneNameRef.current = sceneName;
   const pickModelRef = useRef(pickModel);
   pickModelRef.current = pickModel;
   const pickMotionRef = useRef(pickMotion);
@@ -4607,7 +4700,7 @@ export default function EndfieldPage() {
         {selectedPlaced ? (
           <div className="endfield-itemchip">
             <span title={selectedPlaced.name}>选中：{selectedPlaced.name}</span>
-            <span className="endfield-itemchip-hint">WASD/摇杆挪位置 · B/Esc 取消选中</span>
+            <span className="endfield-itemchip-hint">WASD/摇杆挪位置 · 再点按住拖动 · B/Esc 取消选中</span>
             {selectedPlaced.key === "eng-elevator" ? (
               <button
                 type="button"
@@ -4633,6 +4726,15 @@ export default function EndfieldPage() {
                 修改长宽
               </button>
             ) : null}
+            <button
+              type="button"
+              onClick={() => {
+                pickupPlaced(selectedPlaced);
+                setSelectedItemId(null);
+              }}
+            >
+              拿起
+            </button>
             <button type="button" onClick={rotateSelected}>
               旋转45°
             </button>
