@@ -242,7 +242,11 @@ class Player:
         except Exception:
             errlog = subprocess.DEVNULL
         try:
-            proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=errlog)
+            popen_kwargs = {}
+            if os.name == "nt":
+                # pythonw 没有控制台；不给 CREATE_NO_WINDOW 的话，ffmpeg 这种控制台程序会被 Windows 弹到默认终端里
+                popen_kwargs["creationflags"] = subprocess.CREATE_NO_WINDOW
+            proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=errlog, **popen_kwargs)
             self.proc = proc  # stop() 靠它杀当前 ffmpeg；本线程后续一律用局部 proc
             if errlog is not subprocess.DEVNULL:
                 errlog.close()  # 子进程已持有句柄，父进程这份关掉防泄漏
