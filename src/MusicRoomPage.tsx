@@ -24,6 +24,7 @@ import {
 
 const ACCENT = "#fb7299"; // B 站粉
 const VOLUME_STORAGE_KEY = "musicRoomVolume";
+const RECENT_COLLAPSED_COUNT = 5;
 
 /** 歌放完后的右下角弹窗状态机 */
 type NextPopup =
@@ -69,6 +70,8 @@ export default function MusicRoomPage() {
   } | null>(null);
   // 当前歌的用户星级（1~5，进 GLM 选歌上下文），换歌重置
   const [rated, setRated] = useState<number | null>(null);
+  // 最近在听默认只放几行，点「更多在听」再展开完整列表
+  const [showAllRecent, setShowAllRecent] = useState(false);
 
   async function rate(stars: number) {
     const song = playingRef.current;
@@ -647,6 +650,8 @@ export default function MusicRoomPage() {
     (e) => e.type === "message-user" || e.type === "message-ai",
   ) as (MusicRoomEvent & { text: string })[];
   const recentSongs = snapshot?.recentSongs ?? [];
+  const visibleRecentSongs = showAllRecent ? recentSongs : recentSongs.slice(0, RECENT_COLLAPSED_COUNT);
+  const hiddenRecentCount = Math.max(0, recentSongs.length - RECENT_COLLAPSED_COUNT);
   const playlist = snapshot?.state?.playlist ?? [];
   const serverNowPlaying = snapshot?.state?.nowPlaying ?? null;
   // 进度直接来自 <video> 的 currentTime，每秒 tick 重渲染时读取
@@ -1177,7 +1182,7 @@ export default function MusicRoomPage() {
         <div style={{ marginTop: 20 }}>
           <div style={{ fontWeight: 650, marginBottom: 8, color: "#3c4658" }}>最近在听</div>
           <ol style={{ listStyle: "none", padding: 0, margin: 0 }}>
-            {recentSongs.slice(0, 10).map((s) => (
+            {visibleRecentSongs.map((s) => (
               <li key={`${s.bvid}-${s.ts}`} style={{ marginBottom: 6 }}>
                 <button
                   type="button"
@@ -1212,6 +1217,15 @@ export default function MusicRoomPage() {
               </li>
             ))}
           </ol>
+          {hiddenRecentCount ? (
+            <button
+              type="button"
+              onClick={() => setShowAllRecent((v) => !v)}
+              style={{ ...btn(ACCENT, false), marginTop: 4, fontSize: "0.82rem", padding: "6px 12px" }}
+            >
+              {showAllRecent ? "收起在听" : `更多在听（还有 ${hiddenRecentCount} 首）`}
+            </button>
+          ) : null}
         </div>
       ) : null}
 
