@@ -7856,7 +7856,7 @@ const server = createServer(async (req, res) => {
     try {
       const body = await readJsonBody(req);
       const { narrateDailyQuiz } = await import("./dailyQuiz.mjs");
-      json(res, 200, await narrateDailyQuiz(body?.index, body?.date));
+      json(res, 200, await narrateDailyQuiz(body?.index, body?.date, body?.subject, body?.force));
     } catch (err) {
       json(res, 500, { ok: false, message: err instanceof Error ? err.message : String(err) });
     }

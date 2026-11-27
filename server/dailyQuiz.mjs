@@ -101,6 +101,32 @@ async function pickQuestions(dir, date) {
   return picked;
 }
 
+/** 抽两道机械题（考研机械设计基础，AI 现场出 medium，自带答案解析）。
+ * 出题失败不阻塞当天数学题，返回空数组由调用方记 mechError。 */
+async function pickMechQuestions(date) {
+  const picked = [];
+  for (let i = 0; picked.length < 2 && i < 3; i++) {
+    try {
+      const { generateKaoyanQuestion } = await import("./kaoyanQuiz.mjs");
+      const q = await generateKaoyanQuestion("mechanical", null, "medium", "");
+      if (!q?.stem || !hasRealAnswer(q)) continue;
+      picked.push({
+        id: `daily_mech_${date}_${picked.length}`,
+        stem: q.stem,
+        answer: q.answer || "",
+        analysis: q.analysis || "",
+        choices: Array.isArray(q.choices) ? q.choices : null,
+        origin: "AI现场出题",
+        difficulty: "中等",
+        result: null,
+      });
+    } catch {
+      break;
+    }
+  }
+  return picked;
+}
+
 /** AI 现场出的题顺手进题库「每日两题」文件夹（考研数学页面可见可复习）；
  * 题库兜底抽的题本来就在库�?，不重复推。*/
 async function pushDailyToBank(date, questions) {
@@ -140,11 +166,16 @@ let genPromise = null;
 
 async function generateDay(dir, date) {
   const file = path.join(dir, `${date}.json`);
-  const questions = await pickQuestions(dir, date);
+  const [questions, mech] = await Promise.all([
+    pickQuestions(dir, date),
+    pickMechQuestions(date),
+  ]);
   const day = {
     date,
     done: false,
     questions,
+    mech,
+    ...(mech.length ? {} : { mechError: "机械题出题失败" }),
     pickedAt: new Date().toISOString(),
     ...(questions.length ? {} : { error: "出题失败：AI 出题和题库兜底都没拿到题" }),
   };
@@ -156,13 +187,35 @@ async function generateDay(dir, date) {
   return day;
 }
 
-/** GET /api/daily-quiz：今天没抽过就后台抽两题落盘，先回 pending；已抽直接返回当天任务 */
+/** GET /api/daily-quiz：今天没抽过就后台抽两题落盘，先回 pending；已抽直接返回当天任务。
+ * 老格式（没有 mech 字段）的天数会自动后台补抽两道机械题。 */
 export async function getDailyQuiz() {
   const dir = await dailyDir();
   const date = todayKey();
   const file = path.join(dir, `${date}.json`);
   const day = await readJson(file, null);
-  if (day && day.date === date && (day.questions?.length || !day.error)) return day;
+  if (day && day.date === date && (day.questions?.length || !day.error)) {
+    if (!Array.isArray(day.mech)) {
+      if (!genPromise) {
+        genPromise = pickMechQuestions(date)
+          .then(async (mech) => {
+            const latest = await readJson(file, null);
+            if (latest?.date !== date || Array.isArray(latest.mech)) return;
+            latest.mech = mech;
+            if (!mech.length) latest.mechError = "机械题出题失败";
+            await fs.promises.writeFile(file, JSON.stringify(latest, null, 1), "utf-8");
+          })
+          .catch((err) => {
+            console.warn("[daily-quiz] 机械题补抽失败:", err instanceof Error ? err.message : String(err));
+          })
+          .finally(() => {
+            genPromise = null;
+          });
+      }
+      return { ...day, pending: true, mech: [] };
+    }
+    return day;
+  }
   // 之前生成失败留了 error 空壳：删掉重新抽
   if (!genPromise) {
     genPromise = generateDay(dir, date)
@@ -176,37 +229,46 @@ export async function getDailyQuiz() {
   return { date, done: false, pending: true, questions: [] };
 }
 
-/** POST /api/daily-quiz/narrate {index, date?}：给当天第 index 题写中文口播讲解稿
- * （B站视频答案分P用）。结果缓存进 day.questions[i].narration，重复调用直接返回缓存。
+/** POST /api/daily-quiz/narrate {index, date?, subject?, force?}：给当天第 index 题
+ * 写中文口播讲解稿（B站视频讲解分P用，玛丽配音约 3 分钟 ≈ 800~1100 字）。
+ * subject="math"（默认）读 questions[i]，"mech" 读 mech[i]。
+ * 结果缓存进对应题的 narration 字段；force=true 无视缓存重写（加长/改稿后用）。
  * 不传 date 时默认今天；传了读指定日期（补发/重做旧视频用）。 */
-export async function narrateDailyQuiz(index, date = null) {
+export async function narrateDailyQuiz(index, date = null, subject = "math", force = false) {
   const dir = await dailyDir();
   const day_key = date || todayKey();
   const file = path.join(dir, `${day_key}.json`);
   const day = await readJson(file, null);
-  const q = day?.questions?.[index];
-  if (!q) return { ok: false, message: `${day_key} 没有第 ${index} 题` };
-  if (q.narration) return { ok: true, narration: q.narration, cached: true };
+  const list = subject === "mech" ? day?.mech : day?.questions;
+  const q = list?.[index];
+  if (!q) return { ok: false, message: `${day_key} 没有${subject === "mech" ? "机械" : "数学"}第 ${index} 题` };
+  if (q.narration && !force) return { ok: true, narration: q.narration, cached: true };
   const { chatWithFallback } = await import("./kaoyanQuiz.mjs");
+  const course = subject === "mech" ? "机械设计基础（机械原理+机械设计）" : "考研数学";
   const user = [
-    "把下面这道考研数学题写成一段「对答案」语音讲解稿：",
+    `把下面这道${course}题写成一段视频配音讲解稿（讲满 3 分钟左右）：`,
     "",
     `题目：${q.stem}`,
     `正确答案：${q.answer}`,
     `解析：${q.analysis || "（无）"}`,
     "",
-    "要求：中文、老师口吻（「来看这道题」），先报答案再讲思路；",
-    "可以提关键步骤但不要逐字念公式符号（公式画面里都有），80~150 字一口气讲完；",
+    "要求：中文、老师口吻（「来看这道题」）；结构按：先报答案和考点 → 题目条件怎么读、",
+    "看到什么条件该想到什么 → 解题思路的来龙去脉 → 关键步骤一步步讲透",
+    "（说思路和算理，不要逐字念公式符号，公式画面里都有）→ 容易错的点提醒 → 一句话收尾；",
+    "800~1100 字连续口播文本，宁可啰嗦一点也要讲透，不要缩写提纲；",
     "不要标题、不要列表、不要 LaTeX、不要 markdown，直接给可朗读的连续文本。",
   ].join("\n");
   const { content } = await chatWithFallback({
-    system: "你是考研数学老师，给视频写配音口播稿，口语、简练。",
+    system: `你是${course}老师，给视频写配音口播稿，口语、细致、有耐心。`,
     user,
   });
   const narration = String(content || "").trim().replace(/\s+/g, " ");
   if (!narration) return { ok: false, message: "口播稿生成为空" };
-  q.narration = narration;
-  await fs.promises.writeFile(file, JSON.stringify(day, null, 1), "utf-8");
+  // 重读再写：生成稿期间可能有机械题补抽等并发写，整个 day 覆盖会丢数据
+  const latest = await readJson(file, null) || day;
+  const latestList = subject === "mech" ? latest.mech : latest.questions;
+  if (latestList?.[index]) latestList[index].narration = narration;
+  await fs.promises.writeFile(file, JSON.stringify(latest, null, 1), "utf-8");
   return { ok: true, narration };
 }
 
