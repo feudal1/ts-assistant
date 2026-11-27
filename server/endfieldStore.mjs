@@ -506,6 +506,7 @@ function sanitizePlacedItems(raw) {
     if (Number.isFinite(item.boardW)) row.boardW = Math.max(8, Math.min(200, Number(item.boardW)));
     if (Number.isFinite(item.boardL)) row.boardL = Math.max(8, Math.min(200, Number(item.boardL)));
     if (Number.isInteger(item.partIndex) && item.partIndex >= 0 && item.partIndex < 500) row.partIndex = item.partIndex;
+    if (typeof item.assemblyId === "string" && item.assemblyId.trim()) row.assemblyId = item.assemblyId.slice(0, 160);
     if (item.ramp && typeof item.ramp === "object" && !Array.isArray(item.ramp)) row.ramp = item.ramp;
     if (item.pickup === "chicken" || item.pickup === "duck") row.pickup = item.pickup;
     // 装配体子件显隐/透明状态：{ "序号": {h,t} }
