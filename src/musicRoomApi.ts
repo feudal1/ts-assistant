@@ -52,6 +52,14 @@ export type MusicRoomSnapshot = {
   recentSongs?: (MusicRoomSong & { ts: string; chosenBy: string })[];
 };
 
+/** B 站封面走 chat-proxy 的 /api/proxy 代取：hdslb 会按 Referer 防盗链，localhost 直引返回 403。 */
+export function musicRoomCoverSrc(cover?: string): string | undefined {
+  const u = String(cover || "").trim();
+  if (!u) return undefined;
+  if (!/^https?:\/\//i.test(u)) return u;
+  return `/api/proxy?u=${encodeURIComponent(u)}`;
+}
+
 /** 按天汇总的一首歌：plays=听了几遍，totalSec=累计听了多少秒（中途停止的遍次只计次数） */
 export type MusicRoomDailySong = {
   bvid: string;

@@ -6,6 +6,7 @@ import {
   fetchMusicRoomState,
   fmtDuration,
   musicRoomBiliSearch,
+  musicRoomCoverSrc,
   musicRoomEnded,
   musicRoomPick,
   musicRoomPlay,
@@ -630,7 +631,7 @@ export default function MusicRoomPage() {
             <video
               ref={videoRef}
               src={stream.url}
-              poster={playing.cover}
+              poster={musicRoomCoverSrc(playing.cover)}
               autoPlay
               playsInline
               preload="auto"
@@ -994,10 +995,11 @@ export default function MusicRoomPage() {
               >
                 {c.song.cover ? (
                   <img
-                    src={c.song.cover}
+                    src={musicRoomCoverSrc(c.song.cover)}
                     alt=""
                     style={{ width: 112, height: 63, objectFit: "cover", borderRadius: 8, flexShrink: 0 }}
                     loading="lazy"
+                    referrerPolicy="no-referrer"
                   />
                 ) : null}
                 <span style={{ minWidth: 0 }}>
