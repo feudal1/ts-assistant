@@ -5,6 +5,7 @@ import { bodyGeometry, decodeMesh, worldMatrix, type NativeBody, type SourceMesh
 import { buildSheetGeometry, sheetSpecToSheetPart, type Feudal3dSheetSpec } from "../feudal3dSheet";
 import { geometryFromObj } from "./objMesh";
 import type { ItemRamp } from "./itemRamps";
+import type { AssemblyMotor } from "../feudal3dMotor";
 
 /** 物品栏一条。weapon=武器 obj；prop=models 里的物品网格；project=最近打开的 .f3d.json；eng=内置工程结构（梯/坡）。 */
 export type Feudal3dItem = {
@@ -12,7 +13,7 @@ export type Feudal3dItem = {
   key: string;
   name: string;
   hasMesh: boolean;
-  source?: "weapon" | "prop" | "project" | "part" | "eng";
+  source?: "weapon" | "prop" | "project" | "part" | "eng" | "lazy";
   /** 零件所在的 .f3d.json，编辑时打开这份项目 */
   projectPath?: string;
   /** 最近项目自带缩略图，不走零件缩略图接口 */
@@ -22,7 +23,8 @@ export type Feudal3dItem = {
 };
 
 /** mm → 场景单位：MMD 角色身高约 20 units ≈ 1.6m，即 1 unit ≈ 8cm */
-const MM_TO_UNIT = 1 / 8;
+export const FEUDAL3D_MM_TO_UNIT = 1 / 8;
+const MM_TO_UNIT = FEUDAL3D_MM_TO_UNIT;
 
 const geometryCache = new Map<string, THREE.BufferGeometry>();
 const weaponMapCache = new Map<string, THREE.Texture | null>();
@@ -201,12 +203,25 @@ function decodeSourceMesh(mesh: SourceMesh): THREE.BufferGeometry {
 }
 
 type ProjectComponent = {
+  id?: string;
+  parentId?: string;
+  name?: string;
   path?: string;
   configuration?: string;
   assembly?: boolean;
   suppressed?: boolean;
   hidden?: boolean;
+  fixed?: boolean;
   transformSI?: number[];
+};
+
+/** 游戏里驱动装配体电机/辨认父子层级所需的快照元数据。几何仍按加载时的位姿烘焙，运动时只把求解出的增量矩阵套到场景节点上。 */
+export type Feudal3dAssemblyData = {
+  components: (Omit<ProjectComponent, "id" | "parentId" | "name" | "fixed"> & { id: string; parentId: string; name: string; fixed: boolean })[];
+  mates: { type: string; suppressed?: boolean; entities: { componentId: string; parametersSI?: number[]; parametersFrame?: string }[] }[];
+  motors: AssemblyMotor[];
+  /** 整装配归一化平移（场景单位）：几何坐标 = mm/Z-up→场景后再加它，电机增量矩阵要按它共轭 */
+  sceneOffset: [number, number, number];
 };
 
 type ProjectPart = {
@@ -217,9 +232,19 @@ type ProjectPart = {
 };
 
 /** 装配体的单个可渲染子件（装配坐标系内，与整件合并几何共用同一归一化） */
-export type Feudal3dSubPart = { name: string; partKey?: string; geometry: THREE.BufferGeometry };
+export type Feudal3dSubPart = {
+  name: string;
+  partKey?: string;
+  geometry: THREE.BufferGeometry;
+  /** 对应快照 components[] 的实例 id；多实例同零件靠它区分 */
+  componentId?: string;
+  /** 装配层级里的父级组件 id（空串=直接在总装下） */
+  componentParentId?: string;
+  /** 本装配的运动/层级元数据（同一项目内所有子件共享同一引用） */
+  assembly?: Feudal3dAssemblyData;
+};
 
-export type Feudal3dProjectModel = { geometry: THREE.BufferGeometry; subParts: Feudal3dSubPart[] };
+export type Feudal3dProjectModel = { geometry: THREE.BufferGeometry; subParts: Feudal3dSubPart[]; assembly?: Feudal3dAssemblyData };
 
 const projectGeometryCache = new Map<string, Feudal3dProjectModel>();
 
@@ -367,13 +392,15 @@ export async function loadFeudal3dProjectModel(filePath: string): Promise<Feudal
   if (cached) return cached;
   const text = await readFeudal3dProjectText(filePath);
   const proj = JSON.parse(text) as {
-    components?: (ProjectComponent & { name?: string })[];
+    components?: ProjectComponent[];
     parts?: Record<string, ProjectPart>;
+    mates?: Feudal3dAssemblyData["mates"];
+    motors?: AssemblyMotor[];
   };
   const parts = proj.parts ?? {};
   const components = Array.isArray(proj.components) ? proj.components : [];
   type Acc = { positions: number[]; indices: number[]; colors: number[] };
-  type Entry = { acc: Acc; name?: string; partKey?: string };
+  type Entry = { acc: Acc; name?: string; partKey?: string; comp?: ProjectComponent | null };
   const bake = (includeHidden: boolean): { total: Acc; entries: Entry[] } => {
     const total: Acc = { positions: [], indices: [], colors: [] };
     const entries: Entry[] = [];
@@ -397,7 +424,7 @@ export async function loadFeudal3dProjectModel(filePath: string): Promise<Feudal
       total.colors.push(...acc.colors);
       for (const i of acc.indices) total.indices.push(i + base);
       if (acc.indices.length >= 3) {
-        entries.push({ acc, name: comp?.name || comp?.path?.split("/").pop() || key, partKey: key });
+        entries.push({ acc, name: comp?.name || comp?.path?.split("/").pop() || key, partKey: key, comp });
       }
     }
     return { total, entries };
@@ -416,17 +443,38 @@ export async function loadFeudal3dProjectModel(filePath: string): Promise<Feudal
   const ox = -(box.min.x + box.max.x) / 2;
   const oy = -box.min.y;
   const oz = -(box.min.z + box.max.z) / 2;
-  const subParts: Feudal3dSubPart[] = entries.map(({ acc, name, partKey }) => {
+  const assembly: Feudal3dAssemblyData = {
+    components: components
+      .filter((comp): comp is ProjectComponent & { id: string } => Boolean(comp?.id))
+      .map((comp) => ({
+        ...comp,
+        id: comp.id,
+        parentId: comp.parentId ?? "",
+        name: comp.name || comp.id,
+        fixed: Boolean(comp.fixed),
+      })),
+    mates: Array.isArray(proj.mates) ? proj.mates : [],
+    motors: Array.isArray(proj.motors) ? proj.motors : [],
+    sceneOffset: [ox, oy, oz],
+  };
+  const subParts: Feudal3dSubPart[] = entries.map(({ acc, name, partKey, comp }) => {
     const g = new THREE.BufferGeometry();
     g.setAttribute("position", new THREE.Float32BufferAttribute(acc.positions, 3));
     g.setIndex(acc.indices);
     g.setAttribute("color", new THREE.Float32BufferAttribute(acc.colors, 3));
     mmOrientToScene(g);
     g.translate(ox, oy, oz);
-    return { name: name || "零件", partKey, geometry: finishSceneGeometry(g) };
+    return {
+      name: name || "零件",
+      partKey,
+      componentId: comp?.id,
+      componentParentId: comp?.parentId ?? "",
+      assembly,
+      geometry: finishSceneGeometry(g),
+    };
   });
   merged.translate(ox, oy, oz);
-  const model = { geometry: finishSceneGeometry(merged), subParts };
+  const model = { geometry: finishSceneGeometry(merged), subParts, assembly };
   projectGeometryCache.set(filePath, model);
   return model;
 }

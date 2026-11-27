@@ -20,7 +20,9 @@ import { AiCompanion, CompanionPanel, type CompanionCommand } from "./endfield/A
 import { GameTrees } from "./endfield/GameTrees";
 import { VillageMinimap } from "./feudalworld/VillageMinimap";
 import { VillageResidents } from "./feudalworld/VillageResidents";
-import { fetchEndfieldWeapons, fetchFeudal3dItems, invalidateFeudal3dGeometry, itemThumbnailUrl, loadFeudal3dItemGeometry, loadFeudal3dProjectGeometry, loadFeudal3dProjectModel, loadPropGeometry, loadPropMap, loadWeaponGeometry, loadWeaponMap, type Feudal3dItem, type Feudal3dSubPart } from "./endfield/feudal3dItems";
+import { fetchEndfieldWeapons, fetchFeudal3dItems, invalidateFeudal3dGeometry, itemThumbnailUrl, loadFeudal3dItemGeometry, loadFeudal3dProjectGeometry, loadFeudal3dProjectModel, loadPropGeometry, loadPropMap, loadWeaponGeometry, loadWeaponMap, FEUDAL3D_MM_TO_UNIT, type Feudal3dAssemblyData, type Feudal3dItem, type Feudal3dSubPart } from "./endfield/feudal3dItems";
+import { applyMotorAngle, motorChainDepth, type AssemblyMotor } from "./feudal3dMotor";
+import { worldMatrix } from "./feudal3dNative";
 import { ELEVATOR_SHAFT, PLATFORM_L, PLATFORM_W, engItemGeometry, engItemList, glassPlatformGeometry, liftGeometry, platformGeometry, platformRamp } from "./endfield/engItems";
 import type { WorldRamp } from "./endfield/itemRamps";
 import { getChatProxyDefaultOrigin } from "./chatProxyUrl";
@@ -345,6 +347,12 @@ type PlacedItem = ItemOrigin & {
   subParts?: Feudal3dSubPart[];
   /** 子件显隐/透明状态，键是 subParts 序号 */
   partVis?: Record<string, PartVis>;
+  /** 同一次放下的装配体分组 id：拆成独立子件后仍能选中父级、联动电机 */
+  assemblyId?: string;
+  /** 该物品对应装配快照里的组件实例 id（拆出的子件有） */
+  componentId?: string;
+  /** 装配层级与电机快照元数据（不直接序列化，恢复时按工程重建） */
+  assembly?: Feudal3dAssemblyData;
 };
 
 /** 拿在手上的物品（悬浮跟随角色，放下时落回地面） */
@@ -357,6 +365,9 @@ type HeldItem = ItemOrigin & {
   partIndex?: number;
   partKey?: string;
   geomOffset?: [number, number, number];
+  assemblyId?: string;
+  componentId?: string;
+  assembly?: Feudal3dAssemblyData;
   /** 框选后多拿：组成员（rel = 相对组锚点的世界系偏移，[x, posY, z]），有它放下时逐件还原 */
   members?: HeldMember[];
   /** 从场上拿起来的：原物品记录（B 取消放置时原样放回），物品栏拿出来的没有 */
@@ -372,6 +383,9 @@ type HeldMember = ItemOrigin & {
   partIndex?: number;
   partKey?: string;
   geomOffset?: [number, number, number];
+  assemblyId?: string;
+  componentId?: string;
+  assembly?: Feudal3dAssemblyData;
   partVis?: Record<string, PartVis>;
   rel: [number, number, number];
   rotY: number;
@@ -515,8 +529,226 @@ function rot2XZ(x: number, z: number, yaw: number): [number, number] {
   return [x * Math.cos(yaw) + z * Math.sin(yaw), -x * Math.sin(yaw) + z * Math.cos(yaw)];
 }
 
+/** 装配电机运行态：快照只存在内存里，游戏里启动/暂停/复位，不回写 .f3d.json。 */
+type AssemblySim = {
+  base: Feudal3dAssemblyData;
+  snapshot: Feudal3dAssemblyData;
+  baseInverse: Map<string, THREE.Matrix4>;
+  matrices: Map<string, THREE.Matrix4>;
+  playing: boolean;
+  /** null=全部电机；否则只跑这一组 id */
+  running: ReadonlySet<string> | null;
+  directions: Map<string, 1 | -1>;
+};
+
+const CAD_TO_SCENE = new THREE.Matrix4()
+  .makeRotationX(-Math.PI / 2)
+  .multiply(new THREE.Matrix4().makeScale(FEUDAL3D_MM_TO_UNIT, FEUDAL3D_MM_TO_UNIT, FEUDAL3D_MM_TO_UNIT));
+const CAD_TO_SCENE_INV = CAD_TO_SCENE.clone().invert();
+
+function cloneAssemblyData(data: Feudal3dAssemblyData): Feudal3dAssemblyData {
+  return JSON.parse(JSON.stringify(data)) as Feudal3dAssemblyData;
+}
+
+/** CAD mm/Z-up 的增量矩阵 → 游戏场景单位/Y-up；再按整装配归一化平移共轭，因为几何已经含这个平移。 */
+function cadDeltaToSceneMatrix(deltaCad: THREE.Matrix4, offset: [number, number, number]): THREE.Matrix4 {
+  const scene = new THREE.Matrix4().copy(CAD_TO_SCENE).multiply(deltaCad).multiply(CAD_TO_SCENE_INV);
+  return new THREE.Matrix4()
+    .makeTranslation(offset[0], offset[1], offset[2])
+    .multiply(scene)
+    .multiply(new THREE.Matrix4().makeTranslation(-offset[0], -offset[1], -offset[2]));
+}
+
+function refreshAssemblyMatrices(sim: AssemblySim) {
+  for (const comp of sim.snapshot.components) {
+    const inv = sim.baseInverse.get(comp.id);
+    if (!inv) continue;
+    const deltaCad = worldMatrix(comp.transformSI).multiply(inv);
+    sim.matrices.set(comp.id, cadDeltaToSceneMatrix(deltaCad, sim.snapshot.sceneOffset));
+  }
+}
+
+function createAssemblySim(data: Feudal3dAssemblyData): AssemblySim {
+  const base = cloneAssemblyData(data);
+  const sim: AssemblySim = {
+    base,
+    snapshot: cloneAssemblyData(data),
+    baseInverse: new Map(),
+    matrices: new Map(),
+    playing: false,
+    running: null,
+    directions: new Map(),
+  };
+  for (const comp of base.components) sim.baseInverse.set(comp.id, worldMatrix(comp.transformSI).invert());
+  refreshAssemblyMatrices(sim);
+  return sim;
+}
+
+/** 推进装配电机。复用 Feudal3D 装配页的电机+铰链求解器，曲柄转时连杆/摇杆一起按配合走。 */
+function stepAssemblySim(sim: AssemblySim, dt: number) {
+  const step = Math.min(dt, 0.1);
+  const ordered = [...sim.snapshot.motors].sort((a, b) => motorChainDepth(sim.snapshot, a) - motorChainDepth(sim.snapshot, b));
+  for (const row of ordered) {
+    if (sim.running && !sim.running.has(row.id)) continue;
+    const current = sim.snapshot.motors.find((m) => m.id === row.id);
+    if (!current) continue;
+    const speed = current.speedDegPerSec ?? 60;
+    if (!speed) continue;
+    const dir = sim.directions.get(current.id) ?? 1;
+    let target = current.angleDeg + speed * dir * step;
+    const lo = current.minDeg ?? -Infinity;
+    const hi = current.maxDeg ?? Infinity;
+    let nextDir = dir;
+    if (target < lo || target > hi) {
+      nextDir = dir === 1 ? -1 : 1;
+      target = Math.min(hi, Math.max(lo, target));
+    }
+    const applied = applyMotorAngle(sim.snapshot, current, target);
+    if (!applied) {
+      sim.directions.set(current.id, dir === 1 ? -1 : 1);
+      continue;
+    }
+    sim.directions.set(current.id, nextDir);
+    sim.snapshot = {
+      ...applied.snapshot,
+      motors: (applied.snapshot.motors ?? []).map((m) => (m.id === current.id ? applied.motor : m)),
+    };
+  }
+  refreshAssemblyMatrices(sim);
+}
+
+function setAssemblyMotionMatrix(node: THREE.Object3D, matrix: THREE.Matrix4 | undefined) {
+  if (matrix) {
+    node.matrixAutoUpdate = false;
+    node.matrix.copy(matrix);
+    node.matrixWorldNeedsUpdate = true;
+  } else if (!node.matrixAutoUpdate) {
+    node.matrix.identity();
+    node.matrixAutoUpdate = true;
+    node.matrixWorldNeedsUpdate = true;
+  }
+}
+
+function assemblyDisplayName(key?: string): string {
+  const file = (key ?? "").split(/[\\/]/).pop() || "装配体";
+  return file.replace(/\.f3d\.json$/i, "");
+}
+
+/** 旧存档的拆散装配没有 assemblyId：恢复后按同项目 + 距离连通补一个稳定分组 id。 */
+function assignLegacyAssemblyIds(items: PlacedItem[]): PlacedItem[] {
+  const out = items.map((item) => ({ ...item }));
+  const keys = [...new Set(out.filter((it) => it.source === "project" && it.partIndex != null && it.key && !it.assemblyId).map((it) => it.key!))];
+  for (const key of keys) {
+    const rows = out.filter((it) => it.source === "project" && it.key === key && it.partIndex != null && !it.assemblyId);
+    const seen = new Set<string>();
+    let n = 0;
+    for (const seed of rows) {
+      if (seen.has(seed.id)) continue;
+      const group: PlacedItem[] = [];
+      const queue = [seed];
+      seen.add(seed.id);
+      for (let qi = 0; qi < queue.length; qi++) {
+        const a = queue[qi];
+        group.push(a);
+        for (const b of rows) {
+          if (seen.has(b.id)) continue;
+          if (Math.hypot(a.position[0] - b.position[0], a.position[1] - b.position[1]) < 26) {
+            seen.add(b.id);
+            queue.push(b);
+          }
+        }
+      }
+      n++;
+      for (const item of group) item.assemblyId = `legacy-asm-${key}-${n}`;
+    }
+  }
+  return out;
+}
+
+/** 装配拆出来的同组子件。新档有 assemblyId；旧档没有，用同项目 + 距离连通兜底分组。 */
+function assemblyGroupOf(target: PlacedItem, items: PlacedItem[]): PlacedItem[] {
+  if (target.source !== "project" || target.partIndex == null || !target.key) return [target];
+  if (target.assemblyId) {
+    const group = items.filter((it) => it.assemblyId === target.assemblyId);
+    if (group.length) return group;
+  }
+  const candidates = items.filter((it) => it.source === "project" && it.key === target.key && it.partIndex != null);
+  const start = candidates.findIndex((it) => it.id === target.id);
+  if (start < 0) return [target];
+  const seen = new Set<number>([start]);
+  const queue = [start];
+  for (let qi = 0; qi < queue.length; qi++) {
+    const a = candidates[queue[qi]];
+    for (let i = 0; i < candidates.length; i++) {
+      if (seen.has(i)) continue;
+      const b = candidates[i];
+      if (Math.hypot(a.position[0] - b.position[0], a.position[1] - b.position[1]) < 26) {
+        seen.add(i);
+        queue.push(i);
+      }
+    }
+  }
+  return [...seen].map((i) => candidates[i]);
+}
+
+function assemblyRuntimeKey(target: PlacedItem, items: PlacedItem[]): string {
+  if (target.assemblyId) return target.assemblyId;
+  if (target.source === "project" && target.partIndex != null && target.key) {
+    const group = assemblyGroupOf(target, items);
+    const seed = group.map((it) => it.id).sort()[0] ?? target.id;
+    return `legacy-assembly:${target.key}:${seed}`;
+  }
+  return `whole-assembly:${target.id}`;
+}
+
+function motorTouchesComponent(motor: AssemblyMotor, componentId: string): boolean {
+  return motor.componentId === componentId || Boolean(motor.componentIds?.includes(componentId));
+}
+
+function motorsForComponent(data: Feudal3dAssemblyData | undefined, componentId?: string): AssemblyMotor[] {
+  if (!data || !componentId) return [];
+  return data.motors.filter((motor) => motorTouchesComponent(motor, componentId));
+}
+
+function assemblyComponent(data: Feudal3dAssemblyData | undefined, componentId?: string) {
+  return data?.components.find((comp) => comp.id === componentId);
+}
+
+function assemblyParentComponent(item: PlacedItem) {
+  const comp = assemblyComponent(item.assembly, item.componentId);
+  return comp?.parentId ? item.assembly?.components.find((row) => row.id === comp.parentId) : undefined;
+}
+
+function assemblyParentLabel(item: PlacedItem): string {
+  return assemblyParentComponent(item)?.name ?? assemblyDisplayName(item.key);
+}
+
+/** 父级组件作用域内的电机；没有父级（总装）就是全部。子装配内的电机也算进去。 */
+function motorsForParentScope(data: Feudal3dAssemblyData | undefined, item: PlacedItem): AssemblyMotor[] {
+  if (!data) return [];
+  const parent = assemblyParentComponent(item);
+  if (!parent) return data.motors;
+  const ids = new Set<string>([parent.id]);
+  let grew = true;
+  while (grew) {
+    grew = false;
+    for (const comp of data.components) {
+      if (!ids.has(comp.id) && comp.parentId && ids.has(comp.parentId)) {
+        ids.add(comp.id);
+        grew = true;
+      }
+    }
+  }
+  return data.motors.filter((motor) => ids.has(motor.componentId) || Boolean(motor.componentIds?.some((id) => ids.has(id))));
+}
+
+function motorSpeedText(motors: AssemblyMotor[]): string {
+  const speeds = [...new Set(motors.map((m) => m.speedDegPerSec ?? 60))];
+  return speeds.length === 1 ? `（${speeds[0]}°/秒）` : "";
+}
+
 /** 装配子件 → 独立物品（几何仍共享装配坐标系：geomOffset 把锚点挪回件心，锚点位置=落点+旋转后的件心） */
-function partToPlacedItem(part: Feudal3dSubPart, partIndex: number, anchorPos: [number, number], anchorPosY: number, totalYaw: number, source: HeldItem["source"], key: string | undefined, stamp: number | string): PlacedItem {
+function partToPlacedItem(part: Feudal3dSubPart, partIndex: number, anchorPos: [number, number], anchorPosY: number, totalYaw: number, source: HeldItem["source"], key: string | undefined, stamp: number | string, assemblyId?: string): PlacedItem {
   const g = part.geometry;
   if (!g.boundingBox) g.computeBoundingBox();
   const box = g.boundingBox ?? new THREE.Box3();
@@ -532,6 +764,9 @@ function partToPlacedItem(part: Feudal3dSubPart, partIndex: number, anchorPos: [
     key,
     partIndex,
     partKey: part.partKey,
+    assemblyId,
+    componentId: part.componentId,
+    assembly: part.assembly,
     geomOffset: [-cx, -my, -cz],
     position: [anchorPos[0] + ox, anchorPos[1] + oz],
     posY: anchorPosY + my,
@@ -612,6 +847,9 @@ function dropHeldItems(held: HeldItem, anchor: { position: [number, number]; rot
         boardL: m.boardL,
         partIndex: m.partIndex,
         partKey: m.partKey,
+        assemblyId: m.assemblyId,
+        componentId: m.componentId,
+        assembly: m.assembly,
         geomOffset: m.geomOffset,
         partVis: m.partVis,
         position: [ax + ox, az + oz] as [number, number],
@@ -622,9 +860,10 @@ function dropHeldItems(held: HeldItem, anchor: { position: [number, number]; rot
   }
   if (held.source === "project" && held.subParts?.length) {
     const out: PlacedItem[] = [];
+    const assemblyId = held.assemblyId ?? `asm-${stamp}`;
     held.subParts.forEach((part, i) => {
       if (held.partVis?.[i]?.h) return; // 隐藏过的子件不再落回来
-      out.push(partToPlacedItem(part, i, [ax, az], posY, totalYaw, "project", held.key, stamp));
+      out.push(partToPlacedItem(part, i, [ax, az], posY, totalYaw, "project", held.key, stamp, assemblyId));
     });
     if (out.length) return out;
   }
@@ -717,6 +956,8 @@ function PlacedItemMesh({
   selPart,
   onDown,
   groundMeshes,
+  assemblyKey,
+  assemblySims,
 }: {
   item: PlacedItem;
   selected: boolean;
@@ -726,12 +967,30 @@ function PlacedItemMesh({
   onDown: (id: string) => void;
   /** id→网格注册表：角色控制器向下打射线算支撑面（踩上去用） */
   groundMeshes?: Map<string, THREE.Object3D>;
+  /** 本件所属装配运行态 key（外层按 assemblyId/旧档连通分组算好） */
+  assemblyKey?: string;
+  assemblySims?: Map<string, AssemblySim>;
 }) {
   const vertexColors = !item.map && item.geometry.hasAttribute("color");
   const emissive = selected ? "#5a4010" : near ? "#1e6b45" : "#000000";
   const groupRef = useRef<THREE.Group | null>(null);
   const ropeRef = useRef<THREE.Mesh | null>(null);
+  const meshRef = useRef<THREE.Mesh | null>(null);
+  const subMeshRefs = useRef(new Map<number, THREE.Mesh>());
   useFrame(() => {
+    // 装配电机：求解器给的是相对放下时位姿的增量矩阵。拆散单件的几何仍在装配坐标系里，
+    // 先在装配坐标系套增量、再扣掉原件心锚点；未拆散整件的子件本来就在装配坐标系，直接套增量。
+    const sim = assemblyKey ? assemblySims?.get(assemblyKey) : undefined;
+    const motionFor = (componentId: string | undefined, offset?: [number, number, number]) => {
+      const base = componentId ? sim?.matrices.get(componentId) : undefined;
+      if (!base || !offset) return base;
+      return new THREE.Matrix4().makeTranslation(offset[0], offset[1], offset[2]).multiply(base);
+    };
+    if (item.subParts?.length) {
+      for (const [i, mesh] of subMeshRefs.current) setAssemblyMotionMatrix(mesh, motionFor(item.subParts[i]?.componentId));
+    } else if (meshRef.current) {
+      setAssemblyMotionMatrix(meshRef.current, motionFor(item.componentId, item.geomOffset));
+    }
     // 电梯拉绳：从轿厢底垂到地面（y=0），随网格高度伸缩——网格先行挪动时绳子也跟得上
     const g = groupRef.current, r = ropeRef.current;
     if (!g || !r) return;
@@ -759,7 +1018,15 @@ function PlacedItemMesh({
           const vis = item.partVis?.[i] ?? item.partVis?.[String(i)];
           const hasColor = part.geometry.hasAttribute("color");
           return (
-            <mesh key={i} geometry={part.geometry} visible={!vis?.h}>
+            <mesh
+              key={i}
+              geometry={part.geometry}
+              visible={!vis?.h}
+              ref={(mesh) => {
+                if (mesh) subMeshRefs.current.set(i, mesh);
+                else subMeshRefs.current.delete(i);
+              }}
+            >
               <meshStandardMaterial
                 map={getBuildingTexture()}
                 vertexColors={hasColor}
@@ -782,7 +1049,7 @@ function PlacedItemMesh({
   const ownTex = item.map ?? (glass ? null : getBuildingTexture());
   return (
     <group ref={ref} position={pos} rotation-y={item.rotY} onPointerDown={onDownHandler}>
-      <mesh geometry={item.geometry} position={item.geomOffset ?? [0, 0, 0]}>
+      <mesh ref={meshRef} geometry={item.geometry} position={item.geomOffset ?? [0, 0, 0]}>
         <meshStandardMaterial
           map={ownTex}
           vertexColors={vertexColors}
@@ -1108,6 +1375,16 @@ function PickupPromptWatcher({
   return null;
 }
 
+/** Canvas 内逐帧推进所有已启动的装配电机。 */
+function AssemblySimDriver({ assemblySims }: { assemblySims: Map<string, AssemblySim> }) {
+  useFrame((_, dt) => {
+    for (const sim of assemblySims.values()) {
+      if (sim.playing) stepAssemblySim(sim, dt);
+    }
+  });
+  return null;
+}
+
 function EndfieldScene({
   look,
   model,
@@ -1118,6 +1395,7 @@ function EndfieldScene({
   playing,
   onPadChange,
   placedItems,
+  assemblySims,
   selectedItemId,
   selectedIds,
   nearItemId,
@@ -1168,6 +1446,7 @@ function EndfieldScene({
   playing: boolean;
   onPadChange: (connected: boolean) => void;
   placedItems: PlacedItem[];
+  assemblySims: Map<string, AssemblySim>;
   selectedItemId: string | null;
   /** 框选多选集合（命令栏 拿起所选/删除所选 的目标，琥珀高亮） */
   selectedIds?: ReadonlySet<string>;
@@ -1247,6 +1526,7 @@ function EndfieldScene({
       {stage ? <primitive object={stage} dispose={null} /> : null}
       {stage && sceneName && sceneHasVegetation ? <GameTrees stage={stage} sceneName={sceneName} /> : null}
 
+      <AssemblySimDriver assemblySims={assemblySims} />
       {placedItems.map((item) => (
         <PlacedItemMesh
           key={item.id}
@@ -1256,6 +1536,8 @@ function EndfieldScene({
           selPart={objectSelPart?.id === item.id ? objectSelPart.i : undefined}
           onDown={onItemDown}
           groundMeshes={itemMeshes}
+          assemblyKey={assemblyRuntimeKey(item, placedItems)}
+          assemblySims={assemblySims}
         />
       ))}
       {model && heldItem && !quadSelf ? <DropGhostMesh item={heldItem} character={model} posY={heldPosY} offset={heldOffset} rot={heldRot} /> : null}
@@ -1710,7 +1992,7 @@ export default function EndfieldPage() {
   const [objectTargetId, setObjectTargetId] = useState<string | null>(null);
   const [objectIndex, setObjectIndex] = useState(0);
   /** 对象菜单层级：items=就近物品列表 → actions=物品操作 → parts=装配体子件列表 → part=单个子件操作 */
-  const [objectStage, setObjectStage] = useState<"items" | "actions" | "parts" | "part" | "size">("actions");
+  const [objectStage, setObjectStage] = useState<"items" | "actions" | "parts" | "part" | "size" | "assembly">("actions");
   /** 打开菜单时的就近物品快照（多件时先选一件） */
   const [objectItemIds, setObjectItemIds] = useState<string[]>([]);
   /** 当前选中的子件序号（装配体） */
@@ -1738,6 +2020,9 @@ export default function EndfieldPage() {
   placedItemsRef.current = placedItems;
   /** id→场景网格注册表：角色控制器向下打射线，摆放物表面可当落脚点 */
   const placedMeshMap = useRef(new Map<string, THREE.Object3D>());
+  /** 装配电机运行态：key=assemblyId（旧存档用连通分组兜底 key），不进存档 */
+  const assemblySimsRef = useRef(new Map<string, AssemblySim>());
+  const [, setAssemblyMotionRev] = useState(0);
   const [critters, setCritters] = useState<PlacedItem[]>(() => Array.from({ length: 5 }, (_, i) => ({
     id: `farm-critter-${i}`, name: i < 3 ? "小鸡" : "小鸭", pickup: i < 3 ? "chicken" as const : "duck" as const,
     geometry: new THREE.SphereGeometry(i % 2 ? 0.52 : 0.46, 16, 12),
@@ -1987,6 +2272,7 @@ export default function EndfieldPage() {
       ...(item.posY ? { posY: item.posY } : {}),
       ...(item.pickup ? { pickup: item.pickup } : {}),
       ...(item.partIndex != null ? { partIndex: item.partIndex } : {}),
+      ...(item.assemblyId ? { assemblyId: item.assemblyId } : {}),
       ...(item.partVis && Object.keys(item.partVis).length ? { partVis: item.partVis } : {}),
     })), []);
 
@@ -2033,7 +2319,7 @@ export default function EndfieldPage() {
           if (source === "project" && Number.isInteger(row.partIndex)) {
             const part = (await dedupe(`proj:${key}`, () => loadFeudal3dProjectModel(key))).subParts[Number(row.partIndex)];
             if (!part) throw new Error("子件不存在");
-            const partItem = partToPlacedItem(part, Number(row.partIndex), pos, 0, 0, "project", key, `restored-${i}`);
+            const partItem = partToPlacedItem(part, Number(row.partIndex), pos, 0, 0, "project", key, `restored-${i}`, typeof row.assemblyId === "string" ? row.assemblyId : undefined);
             partItem.position = pos;
             partItem.rotY = Number(row.rotY) || 0;
             partItem.posY = Number.isFinite(row.posY) ? Number(row.posY) : 0;
@@ -2064,7 +2350,7 @@ export default function EndfieldPage() {
               const vis = row.partVis && typeof row.partVis === "object" ? (row.partVis as PlacedItem["partVis"]) : undefined;
               return {
                 items: subParts
-                  .map((part, j) => (vis?.[j]?.h ? null : partToPlacedItem(part, j, pos, posY, rot, "project", key, `restored-${i}-${j}`)))
+                  .map((part, j) => (vis?.[j]?.h ? null : partToPlacedItem(part, j, pos, posY, rot, "project", key, `restored-${i}-${j}`, typeof row.assemblyId === "string" ? row.assemblyId : `asm-restored-${i}`)))
                   .filter((it): it is PlacedItem => Boolean(it)),
               };
             }
@@ -2095,7 +2381,7 @@ export default function EndfieldPage() {
     );
     // 防重：历史事故可能在存档留下完全相同的行，同 source+key+位置+高度+朝向的只留一份
     const seen = new Set<string>();
-    const list = results.flatMap((r) => r.items ?? []).filter((it) => {
+    const list = assignLegacyAssemblyIds(results.flatMap((r) => r.items ?? [])).filter((it) => {
       const sig = [it.source, it.key, it.name, it.position[0].toFixed(2), it.position[1].toFixed(2), (it.posY ?? 0).toFixed(2), (it.rotY ?? 0).toFixed(2), it.partIndex ?? -1].join("|");
       if (seen.has(sig)) return false;
       seen.add(sig);
@@ -2509,7 +2795,7 @@ export default function EndfieldPage() {
     focus: "grid" as "grid" | "cats",
     objectId: null as string | null,
     objectIndex: 0,
-    objectStage: "actions" as "items" | "actions" | "parts" | "part" | "size",
+    objectStage: "actions" as "items" | "actions" | "parts" | "part" | "size" | "assembly",
     objectItemIds: [] as string[],
     objectPart: 0,
     wheel: 0,
@@ -2714,6 +3000,9 @@ export default function EndfieldPage() {
       partVis: item.partVis,
       partIndex: item.partIndex,
       partKey: item.partKey,
+      assemblyId: item.assemblyId,
+      componentId: item.componentId,
+      assembly: item.assembly,
       geomOffset: item.geomOffset,
       from: [item],
     });
@@ -2770,6 +3059,57 @@ export default function EndfieldPage() {
   const editPlacedRef = useRef(editPlaced);
   editPlacedRef.current = editPlaced;
 
+  /** 当前选中子件所属的装配运行信息（同组零件共享一个求解器）。 */
+  const assemblyInfoFor = (target: PlacedItem) => {
+    const group = assemblyGroupOf(target, placedItemsRef.current);
+    const data = target.assembly ?? group.find((it) => it.assembly)?.assembly;
+    return { group, data, key: assemblyRuntimeKey(target, placedItemsRef.current) };
+  };
+
+  const ensureAssemblySim = (target: PlacedItem) => {
+    const info = assemblyInfoFor(target);
+    if (!info.data) return null;
+    let sim = assemblySimsRef.current.get(info.key);
+    if (!sim) {
+      sim = createAssemblySim(info.data);
+      assemblySimsRef.current.set(info.key, sim);
+    }
+    return { ...info, sim };
+  };
+
+  /** 切换一组电机的启停：已经在跑就摘掉这组，没跑就并入运行集合；全部电机一起跑时用 null 表示。 */
+  const toggleAssemblyMotors = (target: PlacedItem, motors: AssemblyMotor[]) => {
+    const row = ensureAssemblySim(target);
+    if (!row?.data || !motors.length) {
+      setStatus({ kind: "idle", message: "这个零件没有可启动的电机" });
+      return;
+    }
+    const { sim, data, key } = row;
+    const allIds = new Set(data.motors.map((m) => m.id));
+    const active = new Set(sim.playing ? (sim.running ? [...sim.running] : [...allIds]) : []);
+    const ids = motors.map((m) => m.id);
+    const allOn = ids.every((id) => active.has(id)) && (sim.playing || active.size > 0);
+    if (allOn) ids.forEach((id) => active.delete(id));
+    else ids.forEach((id) => active.add(id));
+    sim.running = active.size === allIds.size ? null : active;
+    sim.playing = active.size > 0;
+    assemblySimsRef.current.set(key, sim);
+    setAssemblyMotionRev((v) => v + 1);
+    const names = motors.map((m) => m.name || m.id).join("、");
+    setStatus({
+      kind: "idle",
+      message: allOn ? `已停止动作：${names}` : `已启动动作：${names}${motorSpeedText(motors)}`,
+    });
+  };
+
+  const resetAssemblyMotion = (target: PlacedItem) => {
+    const row = ensureAssemblySim(target);
+    if (!row) return;
+    assemblySimsRef.current.set(row.key, createAssemblySim(row.sim.base));
+    setAssemblyMotionRev((v) => v + 1);
+    setStatus({ kind: "idle", message: "装配动作已复位" });
+  };
+
   /** 对象菜单当前阶段的行定义（手柄轮询和鼠标点击共用同一份） */
   const objectMenuRows = (): { id: string; label: string; run: () => void }[] => {
     const st = invStateRef.current;
@@ -2791,8 +3131,35 @@ export default function EndfieldPage() {
     const target = st.placed.find((it) => it.id === st.objectId);
     if (!target) return [];
     if (st.objectStage === "actions") {
+      const asm = assemblyInfoFor(target);
+      const sim = asm.data ? assemblySimsRef.current.get(asm.key) : undefined;
+      const ownMotors = motorsForComponent(asm.data, target.componentId);
+      const parentMotors = motorsForParentScope(asm.data, target);
+      const motorOn = (motors: AssemblyMotor[]) => motors.length > 0 && motors.every((m) => sim?.playing && (!sim.running || sim.running.has(m.id)));
+      const allMotors = asm.data?.motors ?? [];
       return [
         { id: "pickup", label: "拿起", run: () => pickupPlacedRef.current(target) },
+        ...(ownMotors.length
+          ? [{
+            id: "motion",
+            label: `${motorOn(ownMotors) ? "停止动作" : "启动动作"}（${ownMotors.map((m) => m.name || m.id).join("、")}）`,
+            run: () => toggleAssemblyMotors(target, ownMotors),
+          }]
+          : []),
+        ...(target.partIndex != null && asm.data?.motors.length
+          ? [{
+            id: "parent",
+            label: `选中父级：${assemblyParentLabel(target)}（动作 ${parentMotors.length || allMotors.length}）`,
+            run: () => { setObjectStage("assembly"); setObjectIndex(0); },
+          }]
+          : []),
+        ...(target.partIndex == null && allMotors.length
+          ? [{
+            id: "assembly-motion",
+            label: `${motorOn(allMotors) ? "停止装配动作" : "启动装配动作"}（${allMotors.length}）`,
+            run: () => toggleAssemblyMotors(target, allMotors),
+          }]
+          : []),
         {
           id: "del",
           label: "删除",
@@ -2818,6 +3185,31 @@ export default function EndfieldPage() {
         ...(target.key === "eng-elevator"
           ? [{ id: "recall", label: "降到我位置", run: () => { liftRecallFlag.current = target.id; setItemMode("normal"); } }]
           : []),
+      ];
+    }
+    if (st.objectStage === "assembly") {
+      const asm = assemblyInfoFor(target);
+      const data = asm.data;
+      const motors = motorsForParentScope(data, target);
+      const sim = data ? assemblySimsRef.current.get(asm.key) : undefined;
+      const oneOn = (motor: AssemblyMotor) => Boolean(sim?.playing && (!sim.running || sim.running.has(motor.id)));
+      const allOn = motors.length > 0 && motors.every(oneOn);
+      if (!data || !motors.length) {
+        return [{ id: "asm-back", label: "返回（这个父级没有电机）", run: () => { setObjectStage("actions"); setObjectIndex(0); } }];
+      }
+      return [
+        {
+          id: "asm-all",
+          label: `${allOn ? "停止父级动作" : "启动父级动作"}（${motors.length} 个电机）`,
+          run: () => toggleAssemblyMotors(target, motors),
+        },
+        ...motors.map((motor) => ({
+          id: `asm-motor-${motor.id}`,
+          label: `${oneOn(motor) ? "停止" : "启动"}：${motor.name || motor.id}${motorSpeedText([motor])}`,
+          run: () => toggleAssemblyMotors(target, [motor]),
+        })),
+        { id: "asm-reset", label: "复位动作", run: () => resetAssemblyMotion(target) },
+        { id: "asm-back", label: "返回零件", run: () => { setObjectStage("actions"); setObjectIndex(0); } },
       ];
     }
     if (st.objectStage === "size") {
@@ -2920,6 +3312,9 @@ export default function EndfieldPage() {
     if (st.objectStage === "part") {
       setObjectStage("parts");
       setObjectIndex(st.objectPart);
+    } else if (st.objectStage === "assembly") {
+      setObjectStage("actions");
+      setObjectIndex(0);
     } else if (st.objectStage === "size") {
       setObjectStage("actions");
       setObjectIndex(0);
@@ -2936,6 +3331,14 @@ export default function EndfieldPage() {
   };
   const objectBackRef = useRef(objectBack);
   objectBackRef.current = objectBack;
+
+  const objectSubtitle = () => {
+    const target = placedItems.find((it) => it.id === objectTargetId);
+    if (!target) return undefined;
+    if (objectStage === "assembly") return `父级：${assemblyParentLabel(target)}`;
+    if (objectStage === "part") return target.subParts?.[objectPart]?.name;
+    return target.name;
+  };
 
   /** 框选多拿：所选物品成组拿到手上（rel=相对组心偏移，放下逐件还原，原朝向保留） */
   const pickupSelection = () => {
@@ -2963,6 +3366,9 @@ export default function EndfieldPage() {
       boardL: it.boardL,
       partIndex: it.partIndex,
       partKey: it.partKey,
+      assemblyId: it.assemblyId,
+      componentId: it.componentId,
+      assembly: it.assembly,
       geomOffset: it.geomOffset,
       partVis: it.partVis,
       rel: [it.position[0] - cx, it.posY ?? 0, it.position[1] - cz],
@@ -4078,6 +4484,7 @@ export default function EndfieldPage() {
             playing={playing}
             onPadChange={setPadConnected}
             placedItems={[...placedItems, ...critters]}
+            assemblySims={assemblySimsRef.current}
             selectedItemId={selectedItemId}
             selectedIds={selIdSet}
             nearItemId={nearItemId}
@@ -4170,12 +4577,8 @@ export default function EndfieldPage() {
             />
           ) : (
             <ObjectWindow
-              title={objectStage === "parts" || objectStage === "part" ? "零件" : "物体"}
-              subtitle={
-                objectStage === "part"
-                  ? placedItems.find((it) => it.id === objectTargetId)?.subParts?.[objectPart]?.name
-                  : placedItems.find((it) => it.id === objectTargetId)?.name
-              }
+              title={objectStage === "assembly" ? "父级" : objectStage === "parts" || objectStage === "part" ? "零件" : "物体"}
+              subtitle={objectSubtitle()}
               rows={objectMenuRows()}
               index={objectIndex}
               onHover={setObjectIndex}
