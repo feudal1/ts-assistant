@@ -26,6 +26,7 @@ const POLL_MS = 30 * 60 * 1000;
 const PUSH_MAX = 12; // 一天最多投几条，超出折叠成一条「还有 N 条」
 
 let taskbarNotifyHook = null;
+let taskbarListHook = null;
 
 function loadConf() {
   try {
@@ -159,23 +160,40 @@ async function dailyTick() {
   saveState(st);
   const tasks = remote.tasks;
   if (!tasks.length || !taskbarNotifyHook) return;
-  for (const line of tasks.slice(0, PUSH_MAX)) {
+  // 去重：铃铛队列里还没消掉的同款待办不再重复投。
+  // 用户不点消的话，没这层会每天复制一份，队列越堆越长（2026-11-27 反馈）。
+  let existingTexts = new Set();
+  if (typeof taskbarListHook === "function") {
+    try {
+      const items = await taskbarListHook();
+      existingTexts = new Set(
+        (Array.isArray(items) ? items : []).map((i) => String(i?.text || "")),
+      );
+    } catch { /* 拿不到就当没有，照常投 */ }
+  }
+  const fresh = tasks.filter((line) => !existingTexts.has(`待办：${line}`));
+  const skipped = tasks.length - fresh.length;
+  for (const line of fresh.slice(0, PUSH_MAX)) {
     try {
       await taskbarNotifyHook(`待办：${line}`);
     } catch (e) {
       console.log(`[ifree-todo] 投递失败: ${e?.message || e}`);
     }
   }
-  if (tasks.length > PUSH_MAX) {
+  if (fresh.length > PUSH_MAX) {
     try {
-      await taskbarNotifyHook(`待办：……还有 ${tasks.length - PUSH_MAX} 条，见待办页`);
+      await taskbarNotifyHook(`待办：……还有 ${fresh.length - PUSH_MAX} 条，见待办页`);
     } catch { /* 上面记过了 */ }
   }
-  console.log(`[ifree-todo] 已投 ${tasks.length} 条待办进任务栏提示`);
+  console.log(
+    `[ifree-todo] 已投 ${fresh.length} 条待办进任务栏提示` +
+      (skipped ? `（跳过 ${skipped} 条队列里已有的）` : ""),
+  );
 }
 
 export function startIfreeTodoWatcher(opts = {}) {
   taskbarNotifyHook = typeof opts.onTaskbarNotice === "function" ? opts.onTaskbarNotice : null;
+  taskbarListHook = typeof opts.listTaskbarNotices === "function" ? opts.listTaskbarNotices : null;
   void dailyTick();
   const t = setInterval(() => void dailyTick(), POLL_MS);
   t.unref();

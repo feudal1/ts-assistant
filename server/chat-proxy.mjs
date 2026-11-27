@@ -10122,7 +10122,10 @@ server.listen(PORT, HOST, () => {
   // 同时投任务栏铃铛队列（onTaskbarNotice → /api/taskbar-notify）
   startBiliMsgWatcher({ onTaskbarNotice: appendTaskbarNotice });
   // ifree 待办页：每天 FTP 读一次 feudal.ifree.page/todo，有内容投任务栏铃铛
-  startIfreeTodoWatcher({ onTaskbarNotice: appendTaskbarNotice });
+  startIfreeTodoWatcher({
+    onTaskbarNotice: appendTaskbarNotice,
+    listTaskbarNotices: readTaskbarNotices,
+  });
   // dist-web（公网隧道/iPad 的打包页）：启动查一遍，之后每 5 分钟巡检，源码更新就后台重打
   void ensureDistWebFresh("startup");
   setInterval(() => void ensureDistWebFresh("interval"), 300_000).unref();
