@@ -72,6 +72,7 @@ const SupervisorAgentPage = lazy(() => import("./SupervisorAgentPage"));
 const SketchPage = lazy(() => import("./SketchPage"));
 const KaoyanQuizPage = lazy(() => import("./KaoyanQuizPage"));
 const MusicRoomPage = lazy(() => import("./MusicRoomPage"));
+const CoursePickerPage = lazy(() => import("./CoursePickerPage"));
 const AiMonitorRoomPage = lazy(() => import("./AiMonitorRoomPage"));
 const MathVideosPage = lazy(() => import("./MathVideosPage"));
 const DailyQuizPage = lazy(() => import("./DailyQuizPage"));
@@ -672,6 +673,8 @@ export default function App() {
       <KaoyanQuizPage subject="english" />
     ) : tab === "kaoyanMechanical" ? (
       <KaoyanQuizPage subject="mechanical" />
+    ) : tab === "coursePicker" ? (
+      <CoursePickerPage />
     ) : tab === "aiMonitor" ? (
       <AiMonitorRoomPage />
     ) : tab === "mathVideos" ? (

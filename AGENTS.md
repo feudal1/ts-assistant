@@ -164,6 +164,12 @@
 - **ffmpeg**：本机 PATH 里没有，`server/ffmpegPath.mjs` 统一解析（env `FFMPEG_PATH` → `E:\my_data\bin\ffmpeg.exe` [2026-10-30 从 npmmirror 下的静态版 6.1.1，github 直连不通] → ffmpeg-static 包 → PATH）；监督代理截图也改走这个解析。PowerShell 探窗口标题别写 `Get-Process A,B,C`：进程不存在时退出码变 1，Node execFile 会当失败，要用 `Get-Process | Where ProcessName -match ...` 过滤。
 - 2026-10-30 实测：全屏游戏 ddagrab 出图（400~550KB/张）、页内按钮截图/自动截图开关/对话列表与气泡渲染全通过（Playwright 在 IAB 里对按钮 click 会超时，evaluate el.click() 能点，不是页面 bug）。
 
+## AI 选课（名校课程视频）
+
+- 页面「AI 选课」= `src/CoursePickerPage.tsx`；前端 API `src/coursePickerApi.ts`；服务端 `server/coursePicker.mjs`（chat-proxy 挂 `/api/course-picker/recommend`）。
+- 链路像 AI 选歌但不让 AI 编视频名：LLM 只规划 3~5 条 B 站检索词（MIT/斯坦福/西安交大 + 机械/AI/机器人结构/机械原理），服务端复用 musicRoom 的 wbi B 站搜索验证真实视频；本地再按方向硬过滤（防「同校思政/物理/考研攻略」混入）、按课程号/学科+学校去重、每个检索方向先出代表作，一次返回 5~10 个。
+- 前端点卡片用 `player.bilibili.com` 嵌入播放，封面仍走 `/api/proxy?u=` 防 hdslb 防盗链；`localStorage course-picker-shown-v1` 记最近推荐过的 bvid，「换一批」避免重复，页内可清空。
+
 ## 听歌房（B站音乐室）
 
 - 页面「B 站听歌房」= `src/MusicRoomPage.tsx`；`App.tsx` 首次打开后常驻挂载（隐藏不卸），切页签不打断 `<video>` 播放。服务端 `server/musicRoom.mjs`（chat-proxy 挂 `/api/music-room/*`），状态/歌单历史存 `C:\my_data\music_room\`（`state.json` + `history.jsonl`）。

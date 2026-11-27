@@ -78,6 +78,7 @@ export const PAGE_ICON_FILE_BY_TAB: Record<RootTab, string> = {
   kaoyanEnglish: "chr_1066.png", // 双涡轮
   kaoyanMechanical: "chr_1067.png", // 里见光钻
   musicRoom: "chr_1068.png", // 北部玄驹
+  coursePicker: "chr_1067.png", // 里见光钻（复用：机械/课程学习）
   aiMonitor: "chr_1069.png", // 樱花千代王
   devinCli: "chr_1070.png",
   hexabot: "chr_1007.png", // 补登：此前遗漏导致 Record<RootTab> 类型报错
@@ -86,6 +87,7 @@ export const PAGE_ICON_FILE_BY_TAB: Record<RootTab, string> = {
   modMonitor: "chr_1069.png", // 樱花千代王（复用：同为监控类页面）
   fileBrowser: "file-browser.svg", // 文件浏览器（SVG 图标）
   aiModelPrice: "chr_1070.png", // 复用：AI 价格对比页
+  quadTrain: "chr_1063.png", // 生野狄杜斯（复用：训练监控类页面）
 };
 
 /** 页面图标完整 URL：兼容 Vite 开发（http 路径式地址）与 Electron 打包（file:// 相对路径） */
