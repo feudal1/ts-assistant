@@ -28,12 +28,16 @@ export const quadControl = {
   selLeg: -1,
   /** 手柄当前驱动的关节：-1=全关节（摇杆三轴分管偏航/髋/膝），0..2=单关节（只左摇杆Y驱动那一路电机） */
   selJoint: -1,
+  /** 步行模式（selLeg<0 && selJoint<0）：体坐标速度指令 [前进m/s, 侧移m/s, 转rad/s]，仿真端跑爬行步态 */
+  walk: [0, 0, 0] as number[],
+  /** quadPad 每帧维护：true=全腿全关节=步行模式 */
+  walking: false,
 };
 
 export function setQuadSelfMode(on: boolean) {
   if (quadControl.selfMode === on) return;
   quadControl.selfMode = on;
-  if (on) quadControl.selLeg = -1;
+  if (on) { quadControl.selLeg = -1; quadControl.selJoint = -1; }
   quadNotify();
 }
 export function setQuadSelLeg(leg: number) {

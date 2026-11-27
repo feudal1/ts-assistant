@@ -22,7 +22,7 @@ export class QuadPhysics {
   private terrain: ReturnType<typeof physicsTerrain>;
   private jointCount: number;
   constructor(readonly root: THREE.Object3D, readonly rig: HexapodRig, world: WorldCollision | undefined,
-    readonly command: () => number[], readonly onStatus: (text: string) => void) {
+    readonly command: () => number[], readonly walk: () => readonly number[], readonly onStatus: (text: string) => void) {
     this.jointCount = rig.joints.length * 3;
     this.resetPose = root.position.clone(); this.terrain = physicsTerrain(world);
     root.visible = false;
@@ -58,7 +58,8 @@ export class QuadPhysics {
     try {
       const now = performance.now(), seconds = Math.min(.2, (now - this.last) / 1000); this.last = now;
       const targets = document.hidden ? this.angles : this.command();
-      this.accept(await this.rpc({ op: "step", seconds, targets }));
+      const walk = document.hidden ? [0, 0, 0] : this.walk();
+      this.accept(await this.rpc({ op: "step", seconds, targets, walk }));
       if (!this.stopped) this.timer = setTimeout(() => void this.tick(), 100);
     } catch (error) {
       if (!this.stopped) { this.onStatus(`四足仿真已暂停：${String(error)}`); this.root.userData.physicsError = String(error); }

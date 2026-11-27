@@ -146,13 +146,37 @@ try {
   assert.equal(after[3], before[3]); assert.equal(after[6], before[6]); assert.equal(after[9], before[9]);
   console.log("single motor: only LF yaw moves, other legs hold");
 
-  // RS 复位后十字上按住 = 膝目标角全腿增大（右摇杆已让给视角）
+  // RS 复位回全腿+全关节 = 步行模式：左摇杆Y = 前进速度指令，仿真端跑爬行步态，机器人真的位移
   await page.evaluate(() => { window.__testButtons[10].pressed = true; });
   await page.waitForFunction(() => window.__feudalQuadControl.selJoint === -1 && window.__feudalQuadControl.selLeg === -1, null, { timeout: 5000 });
-  await page.evaluate(() => { window.__testButtons[10].pressed = false; window.__testButtons[12].pressed = true; });
-  await page.waitForFunction(() => window.__feudalQuadControl.targets[2] > 0.15 && window.__feudalQuadControl.targets[11] > 0.15, null, { timeout: 5000 });
+  await page.evaluate(() => { window.__testButtons[10].pressed = false; });
+  await page.waitForFunction(() => window.__feudalQuadControl.walking === true, null, { timeout: 5000 });
+  const posBefore = await page.evaluate(() => window.__feudalQuad.userData.physics.position.slice());
+  await page.evaluate(() => { window.__testAxes[1] = -1; });
+  await page.waitForFunction((b) => {
+    const p = window.__feudalQuad.userData.physics.position;
+    return window.__feudalQuadControl.walk[0] > 0.05 && Math.hypot(p[0] - b[0], p[1] - b[1]) > 0.03;
+  }, posBefore, { timeout: 20000 });
+  await page.evaluate(() => { window.__testAxes[1] = 0; });
+  const walked = await page.evaluate((b) => {
+    const p = window.__feudalQuad.userData.physics.position;
+    return Math.hypot(p[0] - b[0], p[1] - b[1]);
+  }, posBefore);
+  console.log(`walk mode: trot gait moved quad ${walked.toFixed(3)}m`);
+  await page.waitForFunction(() => window.__feudalQuadControl.walk[0] === 0, null, { timeout: 5000 });
+
+  // RB 回直控（左前腿+全关节）：步行中目标角已同步实际关节，接管不弹跳
+  await page.evaluate(() => { window.__testButtons[5].pressed = true; });
+  await page.waitForFunction(() => window.__feudalQuadControl.selLeg === 0 && window.__feudalQuadControl.walking === false, null, { timeout: 5000 });
+  await page.evaluate(() => { window.__testButtons[5].pressed = false; });
+  // 十字上按住 = 膝目标角增大（仅选中腿，右摇杆已让给视角）
+  const kneeBase0 = await page.evaluate(() => window.__feudalQuadControl.targets[2]);
+  const kneeHold = await page.evaluate(() => window.__feudalQuadControl.targets[5]);
+  await page.evaluate(() => { window.__testButtons[12].pressed = true; });
+  await page.waitForFunction((b) => window.__feudalQuadControl.targets[2] > b + 0.1, kneeBase0, { timeout: 5000 });
   await page.evaluate(() => { window.__testButtons[12].pressed = false; });
-  console.log("d-pad U drives knee on all legs");
+  assert.equal(await page.evaluate(() => window.__feudalQuadControl.targets[5]), kneeHold);
+  console.log("d-pad U drives knee on selected leg only");
 
   // 右摇杆 = 视角环绕：相机位置绕四足转
   const camBefore = await page.evaluate(() => { const c = window.__endfieldCam.position; return [c.x, c.z]; });
@@ -164,10 +188,9 @@ try {
   await page.evaluate(() => { window.__testAxes[2] = 0; });
   console.log("right stick orbits camera");
 
-  // 左摇杆X = 偏航绝对位 ±45°：满杆 → 全腿偏航逼近 0.785rad
+  // 左摇杆X = 偏航绝对位 ±45°：满杆 → 选中腿偏航逼近 0.785rad
   await page.evaluate(() => { window.__testAxes[0] = 1; });
-  await page.waitForFunction(() => window.__feudalQuadControl.targets[0] > 0.7
-    && window.__feudalQuadControl.targets[9] > 0.7, null, { timeout: 5000 });
+  await page.waitForFunction(() => Math.abs(window.__feudalQuadControl.targets[0]) > 0.7, null, { timeout: 5000 });
   await page.evaluate(() => { window.__testAxes[0] = 0; });
   console.log("left stick X = yaw absolute ±45°");
 
@@ -176,9 +199,10 @@ try {
   await page.evaluate(() => { window.__testButtons[7].value = 1; });
   await page.waitForFunction((b) => window.__feudalQuadControl.targets[2] > b + 0.1, kneeBase, { timeout: 5000 });
   await page.evaluate(() => { window.__testButtons[7].value = 0; });
+  const kneeUp = await page.evaluate(() => window.__feudalQuadControl.targets[2]);
   console.log("RT = knee up");
   await page.evaluate(() => { window.__testButtons[6].value = 1; });
-  await page.waitForFunction(() => window.__feudalQuadControl.targets[2] < 0.05, null, { timeout: 5000 });
+  await page.waitForFunction((b) => window.__feudalQuadControl.targets[2] < b - 0.1, kneeUp, { timeout: 5000 });
   await page.evaluate(() => { window.__testButtons[6].value = 0; });
   console.log("LT = knee down");
 

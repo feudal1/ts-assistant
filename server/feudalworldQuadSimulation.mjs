@@ -51,6 +51,7 @@ export async function handleQuadSimulation(req, res) {
     if (!['reset', 'step', 'close'].includes(data.op) || typeof data.session !== 'string' || data.session.length > 80) throw new Error('无效仿真请求');
     if (data.op === 'reset' && (!Array.isArray(data.terrain) || data.terrain.length > 5000 || !Array.isArray(data.start) || data.start.length !== 3 || !data.start.every(Number.isFinite))) throw new Error('无效仿真地形：需要有限起点和不超过5000个碰撞体');
     if (data.op === 'step' && data.targets !== undefined && (!Array.isArray(data.targets) || data.targets.length !== 12 || !data.targets.every(Number.isFinite))) throw new Error('无效舵机目标：需要12个有限弧度');
+    if (data.op === 'step' && data.walk !== undefined && (!Array.isArray(data.walk) || data.walk.length !== 3 || !data.walk.every(Number.isFinite))) throw new Error('无效步行指令：需要3个有限速度');
     const state = await simulationRequest(data);
     res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' }); res.end(JSON.stringify(state));
   } catch (error) {

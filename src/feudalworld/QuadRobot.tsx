@@ -34,7 +34,8 @@ export function QuadRobot({ player, stage, onStatus }: {
       quadControl.legNames = data.definition.legs.map((leg: { name: string }) => leg.name);
       quadControl.limits = data.definition.actuators.limitsRad;
       setQuadTargets(new Array(JOINT_COUNT).fill(0));
-      body.physics = new QuadPhysics(body.root, loaded, stage?.userData.feudalworldCollision, () => quadControl.targets,
+      body.physics = new QuadPhysics(body.root, loaded, stage?.userData.feudalworldCollision,
+        () => quadControl.targets, () => quadControl.walk,
         text => { setQuadStatus(text); onStatus(text); });
       quadControl.requestReset = () => {
         setQuadTargets(new Array(JOINT_COUNT).fill(0));
@@ -73,6 +74,9 @@ export function QuadRobot({ player, stage, onStatus }: {
   useFrame((_, delta) => {
     body.physics?.update(delta);
     stepQuadPad(delta);
+    // 步行中把目标角同步成实际关节角：退回舵机直控时从当前姿态接管，不弹回旧目标
+    const joints = body.physics?.state?.joints;
+    if (quadControl.walking && joints) quadControl.targets = joints.slice(0, JOINT_COUNT);
     const pad = Array.from(navigator.getGamepads?.() ?? []).find((item) => item?.connected);
     const padX = Boolean(pad?.buttons[2]?.pressed);
     const rNow = enterKeyRef.current;
@@ -147,13 +151,15 @@ export function QuadPanel() {
       </div>
       {quadControl.selfMode && (() => {
         const effLeg = quadControl.selJoint >= 0 && quadControl.selLeg < 0 ? 0 : quadControl.selLeg;
+        const walking = quadControl.selLeg < 0 && quadControl.selJoint < 0;
         return <p style={{ margin: "0 0 8px", color: "#9dc7f0", lineHeight: 1.5 }}>
-          手柄直控 · 当前：<strong>{effLeg < 0 ? "全腿" : `${quadControl.legNames[effLeg]}腿`}
-          {quadControl.selJoint >= 0 ? `·${JOINT_LABELS[quadControl.selJoint]}` : "·全关节"}</strong>
-          （LB/RB 换腿，十字左右换关节，RS按下=全腿全关节）<br />
-          {quadControl.selJoint >= 0
-            ? "左摇杆Y/LT·RT=这一个电机 · 十字上下=膝 · 右摇杆=视角 · Back=复位 B退出"
-            : "左摇杆=偏航±45°+髋 · 十字上下/LT·RT=膝 · 右摇杆=视角 · Back=复位 · A站姿 X伏低 Y高抬腿 B退出"}
+          {walking ? "步行模式" : "手柄直控"} · 当前：<strong>{walking ? "爬行步态" : `${effLeg < 0 ? "全腿" : `${quadControl.legNames[effLeg]}腿`}${quadControl.selJoint >= 0 ? `·${JOINT_LABELS[quadControl.selJoint]}` : "·全关节"}`}</strong>
+          （LB/RB 换腿进直控，十字左右换关节，RS按下回步行）<br />
+          {walking
+            ? "左摇杆Y=前进 · 左摇杆X=转向 · 右摇杆=视角 · Back=复位 B退出"
+            : quadControl.selJoint >= 0
+              ? "左摇杆Y/LT·RT=这一个电机 · 十字上下=膝 · 右摇杆=视角 · Back=复位 B退出"
+              : "左摇杆=偏航±45°+髋 · 十字上下/LT·RT=膝 · 右摇杆=视角 · Back=复位 · A站姿 X伏低 Y高抬腿 B退出"}
         </p>;
       })()}
       {quadControl.legNames.map((leg, li) => (

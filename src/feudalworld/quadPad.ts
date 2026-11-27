@@ -58,9 +58,19 @@ function cycleJoint(dir: 1 | -1) {
 
 /** QuadRobot 每帧调用；非自机模式时只清边沿记录直接返回。 */
 export function stepQuadPad(dt: number) {
-  if (!quadControl.selfMode) { prev.length = 0; return; }
+  if (!quadControl.selfMode) {
+    prev.length = 0;
+    quadControl.walking = false;
+    quadControl.walk[0] = quadControl.walk[1] = quadControl.walk[2] = 0;
+    return;
+  }
   const pad = connectedPad();
-  if (!pad) { prev.length = 0; return; }
+  if (!pad) {
+    prev.length = 0;
+    quadControl.walking = false;
+    quadControl.walk[0] = quadControl.walk[1] = quadControl.walk[2] = 0;
+    return;
+  }
   const edge = (i: number) => {
     const v = (pad.buttons[i]?.pressed ?? false) || (pad.buttons[i]?.value ?? 0) > TRIGGER;
     const e = v && !prev[i];
@@ -81,6 +91,16 @@ export function stepQuadPad(dt: number) {
   // 摇杆 → 目标角比率控制（右摇杆留给相机环绕，归 CharacterController 管）
   const ax = shape(pad.axes[0] ?? 0);
   const ay = shape(pad.axes[1] ?? 0);
+  // 全腿+全关节 = 步行模式：左摇杆变速度指令（Y前进/X转向），仿真端跑爬行步态；
+  // 选中任何腿或关节就退回舵机直控
+  quadControl.walking = quadControl.selLeg < 0 && quadControl.selJoint < 0;
+  if (quadControl.walking) {
+    quadControl.walk[0] = -ay * 0.12;
+    quadControl.walk[1] = 0;
+    quadControl.walk[2] = ax * 0.6;
+    return;
+  }
+  quadControl.walk[0] = quadControl.walk[1] = quadControl.walk[2] = 0;
   // LT/RT 模拟量上下：LT压=减 RT压=增，按压力变速
   const lt = pad.buttons[6]?.value ?? 0;
   const rt = pad.buttons[7]?.value ?? 0;
