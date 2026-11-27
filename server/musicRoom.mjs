@@ -629,6 +629,12 @@ function normalizeIncomingSong(raw) {
   };
 }
 
+function normalizeIncomingSongList(raw) {
+  const items = Array.isArray(raw) ? raw : [];
+  if (!items.length) throw new Error("播放列表是空的");
+  return items.slice(0, 100).map((s) => normalizeIncomingSong(s));
+}
+
 export async function handleMusicRoom(req, res) {
   const url = new URL(req.url || "", "http://127.0.0.1");
   const pathname = url.pathname;
@@ -675,6 +681,51 @@ export async function handleMusicRoom(req, res) {
         durationSec: stream.durationSec,
         quality: stream.quality,
       });
+      return true;
+    }
+
+    if (req.method === "POST" && pathname === "/api/music-room/playlist") {
+      const body = await readBodyJson(req);
+      const action = String(body?.action || "").trim().toLowerCase();
+      const st = await readState();
+      const current = Array.isArray(st?.playlist) ? st.playlist : [];
+
+      if (action === "clear") {
+        await writeState({ ...st, playlist: [], playlistName: undefined });
+        await appendEvent({ type: "playlist-clear" });
+        sendJson(res, 200, { ok: true, playlist: [] });
+        return true;
+      }
+
+      if (!["set", "add"].includes(action)) {
+        sendJson(res, 400, { ok: false, message: "播放列表 action 只能是 set/add/clear" });
+        return true;
+      }
+
+      let songs;
+      try {
+        songs = normalizeIncomingSongList(body?.songs ?? (body?.song ? [body.song] : []));
+      } catch (e) {
+        sendJson(res, 400, { ok: false, message: e instanceof Error ? e.message : String(e) });
+        return true;
+      }
+
+      let playlist = action === "set" ? songs : [...current, ...songs].slice(0, 100);
+      const playlistName = stripSnippet(body?.name, 60) || (action === "set" ? undefined : st?.playlistName);
+      let first = null;
+      if (action === "set" && body?.play && playlist.length) {
+        first = playlist.shift();
+        pendingCmd = { action: "play", ts: Date.now(), by: stripSnippet(body?.by, 40) || "playlist", song: first };
+      }
+      await writeState({ ...st, playlist, playlistName });
+      await appendEvent({
+        type: action === "set" ? "playlist-set" : "playlist-add",
+        name: playlistName,
+        count: songs.length,
+        titles: songs.slice(0, 12).map((s) => s.songName || s.title),
+        playFirst: Boolean(first),
+      });
+      sendJson(res, 200, { ok: true, playlist, playlistName, playing: first });
       return true;
     }
 
@@ -768,7 +819,24 @@ export async function handleMusicRoom(req, res) {
       const playedSec = Math.max(0, Math.round(Number(body?.playedSec) || 0));
       await appendEvent({ type: "song-end", bvid, title, playedSec });
       let next = null;
-      if (body?.autoNext) {
+      const latest = await readState();
+      const playlist = Array.isArray(latest?.playlist) ? [...latest.playlist] : [];
+      if (playlist.length) {
+        // 明确排进列表的歌优先于 GLM 自动选歌；就算 autoNext 没开，列表本身也表示要连播
+        next = playlist.shift() || null;
+        if (next) {
+          await appendEvent({
+            type: "pick",
+            mode: "playlist",
+            occasion: "song-end",
+            query: next.query,
+            title: next.songName || next.title,
+            reason: next.reason,
+            auto: true,
+            remaining: playlist.length,
+          });
+        }
+      } else if (body?.autoNext) {
         try {
           const picked = await pickSingleSong("song-end");
           next = picked.song;
@@ -783,7 +851,7 @@ export async function handleMusicRoom(req, res) {
           });
         } catch (pickErr) {
           // 自动接歌失败：歌已记完，错误带回前端提示
-          await writeState({ ...st, nowPlaying: null });
+          await writeState({ ...(await readState()), nowPlaying: null });
           sendJson(res, 200, {
             ok: false,
             message: `自动接歌失败：${pickErr instanceof Error ? pickErr.message : String(pickErr)}`,
@@ -792,7 +860,7 @@ export async function handleMusicRoom(req, res) {
           return true;
         }
       }
-      await writeState({ ...(await readState()), nowPlaying: null });
+      await writeState({ ...(await readState()), nowPlaying: null, playlist });
       sendJson(res, 200, { ok: true, next });
       return true;
     }

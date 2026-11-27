@@ -9,6 +9,7 @@ import {
   musicRoomEnded,
   musicRoomPick,
   musicRoomPlay,
+  musicRoomPlaylist,
   musicRoomRate,
   musicRoomSendMessage,
   musicRoomSetAutoNext,
@@ -249,18 +250,16 @@ export default function MusicRoomPage() {
       const session = ++pickSessionRef.current;
       updatePopup({ phase: autoNextRef.current ? "pick-single" : "pick-candidates" });
       try {
-        if (autoNextRef.current) {
-          const res = await musicRoomEnded(song.bvid, playedSec, true);
-          if (session !== pickSessionRef.current) return;
-          if (res.next) {
-            startPlay(res.next, "ai");
-            updatePopup({ phase: "single", song: res.next });
-            schedulePopupDismiss();
-          } else {
-            updatePopup({ phase: "error", message: res.message || "自动接歌失败" });
-          }
+        const endRes = await musicRoomEnded(song.bvid, playedSec, autoNextRef.current);
+        if (session !== pickSessionRef.current) return;
+        if (endRes.next) {
+          // 服务器排的播放列表优先；没有列表时 autoNext 才会返回 GLM 选的歌
+          startPlay(endRes.next, "ai");
+          updatePopup({ phase: "single", song: endRes.next });
+          schedulePopupDismiss();
+        } else if (autoNextRef.current) {
+          updatePopup({ phase: "error", message: endRes.message || "自动接歌失败" });
         } else {
-          void musicRoomEnded(song.bvid, playedSec, false);
           const res = await musicRoomPick("candidates");
           if (session !== pickSessionRef.current) return;
           if (res.ok && res.candidates?.length) {
@@ -561,6 +560,13 @@ export default function MusicRoomPage() {
     await musicRoomSetAutoNext(enabled);
   }
 
+  async function clearPlaylist() {
+    setSnapshot((s) => (s ? { ...s, state: { ...s.state, playlist: [] } } : s));
+    const res = await musicRoomPlaylist({ action: "clear" });
+    if (!res.ok) setError(res.message || "清空播放列表失败");
+    void refresh();
+  }
+
   const events = snapshot?.events ?? [];
   const latestSupervisor = events.find(
     (e) => e.type === "supervisor" && Date.now() - Date.parse(e.ts) < 45 * 60_000,
@@ -569,6 +575,7 @@ export default function MusicRoomPage() {
     (e) => e.type === "message-user" || e.type === "message-ai",
   ) as (MusicRoomEvent & { text: string })[];
   const recentSongs = snapshot?.recentSongs ?? [];
+  const playlist = snapshot?.state?.playlist ?? [];
   // 进度直接来自 <video> 的 currentTime，每秒 tick 重渲染时读取
   const elapsedSec = playing ? Math.min(videoRef.current?.currentTime ?? 0, playing.durationSec) : 0;
 
@@ -838,6 +845,57 @@ export default function MusicRoomPage() {
           </label>
         </div>
       </div>
+
+      {/* 待播列表：服务端持久保存，页面关着无头播放器也会按这个顺序接歌 */}
+      {playlist.length ? (
+        <div
+          style={{
+            background: "#fff",
+            border: "1px solid #e8d3dd",
+            borderRadius: 14,
+            padding: "12px 16px",
+            marginTop: 12,
+          }}
+        >
+          <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 8 }}>
+            <span style={{ fontWeight: 650, color: "#3c4658" }}>
+              接下来播放{snapshot?.state?.playlistName ? ` · ${snapshot.state.playlistName}` : ""}
+            </span>
+            <span style={{ color: "#8a94a4", fontSize: "0.8rem" }}>{playlist.length} 首</span>
+            <span style={{ flex: 1 }} />
+            <button type="button" onClick={() => void clearPlaylist()} style={{ ...btn(ACCENT, false), padding: "4px 10px", fontSize: "0.78rem" }}>
+              清空列表
+            </button>
+          </div>
+          <ol style={{ listStyle: "none", padding: 0, margin: 0 }}>
+            {playlist.slice(0, 12).map((s, i) => (
+              <li
+                key={`${s.bvid}-${i}`}
+                style={{
+                  display: "flex",
+                  gap: 8,
+                  alignItems: "center",
+                  padding: "6px 0",
+                  borderTop: i ? "1px solid #f4e7ed" : "none",
+                  color: "#2f3a4a",
+                  fontSize: "0.86rem",
+                }}
+              >
+                <span style={{ color: ACCENT, width: 22, textAlign: "right" }}>{i + 1}.</span>
+                <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                  {s.songName || s.title}
+                </span>
+                <span style={{ color: "#8a94a4", fontSize: "0.78rem", flexShrink: 0 }}>
+                  {fmtDuration(s.durationSec)}{s.author ? ` · ${s.author}` : ""}
+                </span>
+              </li>
+            ))}
+          </ol>
+          {playlist.length > 12 ? (
+            <div style={{ color: "#8a94a4", fontSize: "0.78rem", marginTop: 4 }}>还有 {playlist.length - 12} 首没展开</div>
+          ) : null}
+        </div>
+      ) : null}
 
       {error ? <p style={{ color: "#9b2c2c", marginTop: 12 }}>{error}</p> : null}
 

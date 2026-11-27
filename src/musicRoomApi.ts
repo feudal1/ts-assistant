@@ -21,7 +21,17 @@ export type MusicRoomCandidate = {
 export type MusicRoomEvent = {
   id: string;
   ts: string;
-  type: "pick" | "song-start" | "song-end" | "quiz-check" | "supervisor" | "message-user" | "message-ai";
+  type:
+    | "pick"
+    | "song-start"
+    | "song-end"
+    | "quiz-check"
+    | "supervisor"
+    | "message-user"
+    | "message-ai"
+    | "playlist-set"
+    | "playlist-add"
+    | "playlist-clear";
   [key: string]: unknown;
 };
 
@@ -29,6 +39,8 @@ export type MusicRoomState = {
   nowPlaying?: (MusicRoomSong & { chosenBy: string; startedAt: string }) | null;
   autoNext?: boolean;
   candidates?: MusicRoomCandidate[] | null;
+  playlist?: MusicRoomSong[];
+  playlistName?: string;
   updatedAt?: string;
 };
 
@@ -147,6 +159,20 @@ export async function musicRoomSetAutoNext(enabled: boolean): Promise<void> {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ enabled }),
   }).catch(() => {});
+}
+
+export async function musicRoomPlaylist(body: {
+  action: "set" | "add" | "clear";
+  name?: string;
+  songs?: MusicRoomSong[];
+  play?: boolean;
+}): Promise<{ ok?: boolean; message?: string; playlist?: MusicRoomSong[]; playing?: MusicRoomSong | null }> {
+  return (await postAndParse("/api/music-room/playlist", body)) as {
+    ok?: boolean;
+    message?: string;
+    playlist?: MusicRoomSong[];
+    playing?: MusicRoomSong | null;
+  };
 }
 
 export async function musicRoomSendMessage(text: string): Promise<{ ok?: boolean; message?: string; reply?: string; model?: string }> {
