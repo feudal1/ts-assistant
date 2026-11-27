@@ -723,11 +723,11 @@ function assemblyParentLabel(item: PlacedItem): string {
   return assemblyParentComponent(item)?.name ?? assemblyDisplayName(item.key);
 }
 
-/** 父级组件作用域内的电机；没有父级（总装）就是全部。子装配内的电机也算进去。 */
-function motorsForParentScope(data: Feudal3dAssemblyData | undefined, item: PlacedItem): AssemblyMotor[] {
-  if (!data) return [];
+/** 父级组件及其全部后代组件 id；没有父级（总装）返回 null，表示作用域是整套装配。 */
+function assemblyParentScopeComponentIds(data: Feudal3dAssemblyData | undefined, item: PlacedItem): Set<string> | null {
+  if (!data) return null;
   const parent = assemblyParentComponent(item);
-  if (!parent) return data.motors;
+  if (!parent) return null;
   const ids = new Set<string>([parent.id]);
   let grew = true;
   while (grew) {
@@ -739,6 +739,14 @@ function motorsForParentScope(data: Feudal3dAssemblyData | undefined, item: Plac
       }
     }
   }
+  return ids;
+}
+
+/** 父级组件作用域内的电机；没有父级（总装）就是全部。子装配内的电机也算进去。 */
+function motorsForParentScope(data: Feudal3dAssemblyData | undefined, item: PlacedItem): AssemblyMotor[] {
+  if (!data) return [];
+  const ids = assemblyParentScopeComponentIds(data, item);
+  if (!ids) return data.motors;
   return data.motors.filter((motor) => ids.has(motor.componentId) || Boolean(motor.componentIds?.some((id) => ids.has(id))));
 }
 
@@ -3110,6 +3118,29 @@ export default function EndfieldPage() {
     setStatus({ kind: "idle", message: "装配动作已复位" });
   };
 
+  /** 当前父级作用域里的已放置零件：真子装配只含其后代；顶层父级是整组装配。 */
+  const assemblyParentItems = (target: PlacedItem, asm = assemblyInfoFor(target)) => {
+    const scopeIds = assemblyParentScopeComponentIds(asm.data, target);
+    const scoped = scopeIds
+      ? asm.group.filter((it) => it.componentId && scopeIds.has(it.componentId))
+      : asm.group;
+    return scoped.length ? scoped : asm.group;
+  };
+
+  /** 删除当前父级作用域：真子装配只删其后代零件；顶层父级则删除整组装配。 */
+  const deleteAssemblyParent = (target: PlacedItem) => {
+    const asm = assemblyInfoFor(target);
+    const victims = assemblyParentItems(target, asm);
+    const ids = new Set(victims.map((it) => it.id));
+    const label = assemblyParentLabel(target);
+    assemblySimsRef.current.delete(asm.key);
+    setPlacedItems((list) => list.filter((it) => !ids.has(it.id)));
+    setObjectTargetId(null);
+    setItemMode("normal");
+    setAssemblyMotionRev((v) => v + 1);
+    setStatus({ kind: "idle", message: `已删除父级：${label}（${victims.length} 个零件）` });
+  };
+
   /** 对象菜单当前阶段的行定义（手柄轮询和鼠标点击共用同一份） */
   const objectMenuRows = (): { id: string; label: string; run: () => void }[] => {
     const st = invStateRef.current;
@@ -3134,7 +3165,6 @@ export default function EndfieldPage() {
       const asm = assemblyInfoFor(target);
       const sim = asm.data ? assemblySimsRef.current.get(asm.key) : undefined;
       const ownMotors = motorsForComponent(asm.data, target.componentId);
-      const parentMotors = motorsForParentScope(asm.data, target);
       const motorOn = (motors: AssemblyMotor[]) => motors.length > 0 && motors.every((m) => sim?.playing && (!sim.running || sim.running.has(m.id)));
       const allMotors = asm.data?.motors ?? [];
       return [
@@ -3146,10 +3176,10 @@ export default function EndfieldPage() {
             run: () => toggleAssemblyMotors(target, ownMotors),
           }]
           : []),
-        ...(target.partIndex != null && asm.data?.motors.length
+        ...(target.partIndex != null
           ? [{
             id: "parent",
-            label: `选中父级：${assemblyParentLabel(target)}（动作 ${parentMotors.length || allMotors.length}）`,
+            label: `选中父级：${assemblyParentLabel(target)}（零件 ${assemblyParentItems(target, asm).length}）`,
             run: () => { setObjectStage("assembly"); setObjectIndex(0); },
           }]
           : []),
@@ -3194,21 +3224,28 @@ export default function EndfieldPage() {
       const sim = data ? assemblySimsRef.current.get(asm.key) : undefined;
       const oneOn = (motor: AssemblyMotor) => Boolean(sim?.playing && (!sim.running || sim.running.has(motor.id)));
       const allOn = motors.length > 0 && motors.every(oneOn);
-      if (!data || !motors.length) {
-        return [{ id: "asm-back", label: "返回（这个父级没有电机）", run: () => { setObjectStage("actions"); setObjectIndex(0); } }];
-      }
+      const parentItems = assemblyParentItems(target, asm);
       return [
+        ...(motors.length
+          ? [
+            {
+              id: "asm-all",
+              label: `${allOn ? "停止父级动作" : "启动父级动作"}（${motors.length} 个电机）`,
+              run: () => toggleAssemblyMotors(target, motors),
+            },
+            ...motors.map((motor) => ({
+              id: `asm-motor-${motor.id}`,
+              label: `${oneOn(motor) ? "停止" : "启动"}：${motor.name || motor.id}${motorSpeedText([motor])}`,
+              run: () => toggleAssemblyMotors(target, [motor]),
+            })),
+            { id: "asm-reset", label: "复位动作", run: () => resetAssemblyMotion(target) },
+          ]
+          : []),
         {
-          id: "asm-all",
-          label: `${allOn ? "停止父级动作" : "启动父级动作"}（${motors.length} 个电机）`,
-          run: () => toggleAssemblyMotors(target, motors),
+          id: "asm-delete",
+          label: `删除父级（${parentItems.length} 个零件）`,
+          run: () => deleteAssemblyParent(target),
         },
-        ...motors.map((motor) => ({
-          id: `asm-motor-${motor.id}`,
-          label: `${oneOn(motor) ? "停止" : "启动"}：${motor.name || motor.id}${motorSpeedText([motor])}`,
-          run: () => toggleAssemblyMotors(target, [motor]),
-        })),
-        { id: "asm-reset", label: "复位动作", run: () => resetAssemblyMotion(target) },
         { id: "asm-back", label: "返回零件", run: () => { setObjectStage("actions"); setObjectIndex(0); } },
       ];
     }
