@@ -21,6 +21,9 @@ const DEADZONE = 0.18;
 /** MMD 模型身高约 20 units，跑速取真人慢跑的观感值 */
 const BASE_SPEED = 12;
 const RUN_MULT = 3.0;
+const WALK_ANIM_SPEED = 10;
+const RUN_ANIM_SPEED = 32;
+const RUN_SPEED_THRESHOLD = 28;
 const TURN_SMOOTH = 10;
 const FOLLOW_SMOOTH = 8;
 /** 四号谷地整张约 2km，对角一半留一点余量（场景单位：1.6m 角色 ≈ 20） */
@@ -411,9 +414,9 @@ export function CharacterController({
     const moving = characterMoving;
     const locomotion = object.userData.feudalLocomotion as LocomotionRuntime | undefined;
     if (locomotion) {
-      const state = riding || driving ? "idle" : jump.time >= 0 ? "jump" : moving ? (running ? "run" : "walk") : playing ? "walk" : "idle";
-      const baseSpeed = (worldCollision ? 85 : BASE_SPEED) * (state === "run" ? RUN_MULT : 1);
-      updateLocomotion(locomotion, state, moving ? actualSpeed / baseSpeed : 0.5);
+      const state = riding || driving ? "idle" : jump.time >= 0 ? "jump" : moving ? (running || actualSpeed > RUN_SPEED_THRESHOLD ? "run" : "walk") : playing ? "walk" : "idle";
+      const animSpeed = state === "run" ? RUN_ANIM_SPEED : WALK_ANIM_SPEED;
+      updateLocomotion(locomotion, state, moving ? actualSpeed / animSpeed : 0.5);
       if (helper?.objects.has(object)) {
         helper.enable?.("ik", Boolean(locomotion.ik[state]));
         helper.update(dt);
@@ -433,7 +436,7 @@ export function CharacterController({
             action.fadeIn(0.15);
           }
           stopBlendRef.current = 0;
-          mixer.timeScale = actualSpeed / (worldCollision ? 85 : BASE_SPEED);
+          mixer.timeScale = actualSpeed / (running || actualSpeed > RUN_SPEED_THRESHOLD ? RUN_ANIM_SPEED : WALK_ANIM_SPEED);
         } else if (playing) {
           if (action && !action.isRunning()) action.reset().fadeIn(0.15).play();
           mixer.timeScale = 0.25;
