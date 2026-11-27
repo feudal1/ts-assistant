@@ -33,6 +33,23 @@ type NextPopup =
   | { phase: "candidates"; candidates: MusicRoomCandidate[] }
   | { phase: "error"; message: string };
 
+/** 点中候选列表中间一首时，剩余歌按“后面的先接、前面的最后补回”的顺序排队；
+ *  这样整组候选都能按列表播完，又不会漏掉排在前面的歌。 */
+function candidateQueueOrder(candidates: MusicRoomCandidate[], selectedBvid: string): MusicRoomSong[] {
+  const idx = candidates.findIndex((c) => c.song.bvid === selectedBvid);
+  const rest = idx < 0
+    ? candidates.filter((c) => c.song.bvid !== selectedBvid)
+    : [...candidates.slice(idx + 1), ...candidates.slice(0, idx)];
+  const seen = new Set([selectedBvid]);
+  return rest
+    .map((c) => c.song)
+    .filter((song) => {
+      if (!song?.bvid || seen.has(song.bvid)) return false;
+      seen.add(song.bvid);
+      return true;
+    });
+}
+
 /** B 站听歌房：GLM 选歌、直链 <video> 播放、听完自动接下一首，附留言板 */
 export default function MusicRoomPage() {
   const [snapshot, setSnapshot] = useState<MusicRoomSnapshot | null>(null);
@@ -328,6 +345,33 @@ export default function MusicRoomPage() {
       (np.chosenBy as "ai" | "user" | "manual") || "manual",
       Number.isFinite(startedAtMs) ? startedAtMs : Date.now(),
     );
+  }
+
+  /** 点 AI 候选卡：先开播点中的那首，其余候选追加进持久播放列表。
+   *  列表追加完成后再 startPlay，避免 /play 与 /playlist 并发写 state.json 互相覆盖。 */
+  async function playCandidateWithList(choice: MusicRoomCandidate, list: MusicRoomCandidate[]) {
+    let playlistMessage = "";
+    try {
+      const fresh = await fetchMusicRoomState().catch(() => null);
+      const existing = fresh?.state?.playlist ?? snapshot?.state?.playlist ?? [];
+      const seen = new Set(existing.map((s) => s.bvid));
+      const nowPlayingBvid = fresh?.state?.nowPlaying?.bvid;
+      if (nowPlayingBvid) seen.add(nowPlayingBvid);
+      const songs = candidateQueueOrder(list, choice.song.bvid).filter((song) => !seen.has(song.bvid));
+      if (songs.length) {
+        const res = await musicRoomPlaylist({
+          action: "add",
+          name: existing.length ? undefined : "GLM 候选歌单",
+          songs,
+        });
+        if (!res.ok) playlistMessage = res.message || "候选歌单进播放列表失败";
+      }
+    } catch (e) {
+      playlistMessage = `候选歌单进播放列表失败：${e instanceof Error ? e.message : String(e)}`;
+    }
+    if (playlistMessage) setError(playlistMessage);
+    startPlay(choice.song, "user");
+    void refresh();
   }
 
   /** 暂停/继续：直接控制 <video>；真正的暂停状态以元素 pause/play 事件回填 UI */
@@ -974,14 +1018,14 @@ export default function MusicRoomPage() {
       {candidates?.length ? (
         <div style={{ marginTop: 16 }}>
           <div style={{ fontWeight: 650, marginBottom: 8, color: "#3c4658" }}>
-            GLM 的候选歌单（点一张卡开始听）
+            GLM 的候选歌单（点一张卡开始听，其余进列表）
           </div>
           <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(240px, 1fr))", gap: 10 }}>
             {candidates.map((c) => (
               <button
                 key={c.song.bvid}
                 type="button"
-                onClick={() => startPlay(c.song, "user")}
+                onClick={() => void playCandidateWithList(c, candidates)}
                 style={{
                   textAlign: "left",
                   cursor: "pointer",
@@ -1026,9 +1070,18 @@ export default function MusicRoomPage() {
               </button>
             ))}
           </div>
-          <button type="button" onClick={() => setCandidates(null)} style={{ ...btn(ACCENT, false), marginTop: 8 }}>
-            收起候选
-          </button>
+          <div style={{ display: "flex", gap: 8, marginTop: 8, flexWrap: "wrap" }}>
+            <button
+              type="button"
+              onClick={() => void playCandidateWithList(candidates[0], candidates)}
+              style={btn(ACCENT, true)}
+            >
+              按列表从第一首放
+            </button>
+            <button type="button" onClick={() => setCandidates(null)} style={btn(ACCENT, false)}>
+              收起候选
+            </button>
+          </div>
         </div>
       ) : null}
 
@@ -1217,12 +1270,12 @@ export default function MusicRoomPage() {
               ) : null}
               {popup.phase === "candidates" ? (
                 <>
-                  <p style={{ ...popupMuted, marginBottom: 6 }}>AI 挑了几首，点一首开始：</p>
+                  <p style={{ ...popupMuted, marginBottom: 6 }}>AI 挑了几首，点一首开始；其余会进播放列表：</p>
                   {popup.candidates.map((c) => (
                     <button
                       key={c.song.bvid}
                       type="button"
-                      onClick={() => startPlay(c.song, "user")}
+                      onClick={() => void playCandidateWithList(c, popup.candidates)}
                       style={popupSongBtn}
                       title={c.reason}
                     >
