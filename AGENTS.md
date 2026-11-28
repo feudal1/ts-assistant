@@ -179,6 +179,7 @@
 - **显式播放列表（2026-11-27）**：`state.json` 里 `playlist` = 接下来要播的队列（不含 nowPlaying）、`playlistName` = 列表名。`POST /api/music-room/playlist`：`{action:"set",name?,songs:[song...],play?:true}` 覆盖列表（play=true 时第一首进单槽 cmd 立刻开播，剩余进 playlist）、`{action:"add",songs:[...]}` 追加、`{action:"clear"}` 清空。`/ended` 时 playlist 优先于 GLM autoNext——只要队列非空，即使 autoNext 关着也按列表连播；页面和无头播放器都走 `/ended` 所以两端通用。页面在控制区下面显示「接下来播放」+清空按钮。GLM 候选歌单点一张卡会先播点中的歌，其余候选按「后面的先接、前面的最后补回」顺序 `add` 进持久 playlist（不覆盖已有队列；候选区也有「按列表从第一首放」按钮）。
 - **AI 选歌口味与封面（2026-11-27）**：GLM DJ 提示词已按用户要求改成英文/日语优先轮换、韩语也行、近半年到两年的新歌/近期热门优先，候选歌单要求至少一首英文+一首日语；上下文给完整日期让「新歌」按当前日期理解。B 站 hdslb 封面带 localhost Referer 直引会 403，页面显示封面/海报必须用 `musicRoomCoverSrc()` 走 chat-proxy `/api/proxy?u=` 代取（代理会给 B站 CDN 补正确 Referer）。
 - 「最近在听」默认只显示 5 行，点「更多在听」展开 `/state` 返回的最多 15 首，再点「收起在听」收回（2026-11-27 用户要求）。
+- 「30首新歌（在线）」= `MusicRoomPage.tsx` 顶部 `ONLINE_LIBRARY` 静态清单（真实 B 站 BV 号，按英语/国风/日语分组），播放走原有 `/api/music-room/stream` 在线解析，不依赖 W 盘/U 盘；维护曲目直接改这个数组。后端本地曲库扫描接口仍保留，但页面已不再扫描或展示本地曲库。
 - 出题页/草稿纸的音乐浮窗已移除：`MusicFloatWidget.tsx` 删除，`KaoyanScratchPaper` 的音乐 chip/`music-room:pause-state` 事件链一并删除，音乐控制统一归 game-buddy。
 
 ## 改完验收 → 自动 git push

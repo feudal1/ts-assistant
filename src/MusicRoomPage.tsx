@@ -3,7 +3,6 @@ import { createPortal } from "react-dom";
 import {
   eventTime,
   fetchMusicRoomCmd,
-  fetchMusicRoomLocalLibrary,
   fetchMusicRoomState,
   fmtDuration,
   musicRoomBiliSearch,
@@ -19,7 +18,6 @@ import {
   musicRoomStream,
   type MusicRoomCandidate,
   type MusicRoomEvent,
-  type MusicRoomLocalCategory,
   type MusicRoomSnapshot,
   type MusicRoomSong,
 } from "./musicRoomApi";
@@ -62,6 +60,69 @@ function shuffleSongs<T>(items: T[]): T[] {
   return arr;
 }
 
+function onlineSong(category: string, artist: string, songName: string, bvid: string, durationSec: number): MusicRoomSong {
+  return {
+    bvid,
+    title: `${artist} - ${songName}`,
+    songName,
+    author: artist,
+    durationSec,
+    category,
+    query: `${artist} ${songName}`,
+  };
+}
+
+const ONLINE_LIBRARY: { name: string; count: number; songs: MusicRoomSong[] }[] = [
+  {
+    name: "英语",
+    count: 10,
+    songs: [
+      onlineSong("英语", "Ella Langley", "Choosin' Texas", "BV1fY1JznEcG", 236),
+      onlineSong("英语", "Stella Lefty", "Boston", "BV1xpYT6jEYm", 171),
+      onlineSong("英语", "Tame Impala JENNIE", "Dracula", "BV1VHFpzqE3W", 210),
+      onlineSong("英语", "Tate McRae", "Housewife", "BV11UHK6JEVC", 213),
+      onlineSong("英语", "Olivia Rodrigo", "stupid song", "BV1tKEy6QE1L", 217),
+      onlineSong("英语", "ADELA", "Nicole Kidman", "BV1dnpk6MELb", 183),
+      onlineSong("英语", "Ashe", "Stop The Wedding", "BV1Wfn46gErR", 200),
+      onlineSong("英语", "Taylor Swift", "Patient Zero", "BV15Daq61ExY", 349),
+      onlineSong("英语", "Ariana Grande", "hate that i made you love me", "BV1diVf6fEvX", 301),
+      onlineSong("英语", "Koe Wetzel Ella Langley", "Jaded", "BV1Nq4h6YELY", 186),
+    ],
+  },
+  {
+    name: "国风",
+    count: 10,
+    songs: [
+      onlineSong("国风", "蒲熠星", "月下签", "BV1hgxz6FE3Y", 204),
+      onlineSong("国风", "刘宇", "沙痕", "BV1nt1JzREWz", 224),
+      onlineSong("国风", "浅影阿", "牡丹亭", "BV12peP6kEJV", 181),
+      onlineSong("国风", "唐伯虎Annie", "借雨叙平生", "BV11PsV65ETt", 204),
+      onlineSong("国风", "王菲", "主角", "BV1qgRhBEEFs", 300),
+      onlineSong("国风", "邹沛沛", "游梦", "BV1i7xK6LEkM", 257),
+      onlineSong("国风", "黄龄", "水为媒", "BV1srWA6LEFG", 264),
+      onlineSong("国风", "周深", "月亮桥", "BV1Vxeq6SEkp", 256),
+      onlineSong("国风", "谭维维", "以我之见", "BV1PKWj62EdJ", 261),
+      onlineSong("国风", "张靓颖", "心湖", "BV1uGWf6kE8o", 278),
+    ],
+  },
+  {
+    name: "日语",
+    count: 10,
+    songs: [
+      onlineSong("日语", "JO1", "IGNITE", "BV1ZAnd6gEc8", 215),
+      onlineSong("日语", "Ayumu Imazu", "結び", "BV1Wap16tEaC", 228),
+      onlineSong("日语", "Vaundy", "しわあわせ", "BV1oLNczfEqD", 339),
+      onlineSong("日语", "桑田佳祐", "神々の襷", "BV1nc1xzqEwq", 283),
+      onlineSong("日语", "M!LK", "ザッツ 超常", "BV1AinZ64EyS", 208),
+      onlineSong("日语", "Eve", "AIYOU", "BV1mFam68EWm", 165),
+      onlineSong("日语", "米津玄師", "烏 Raven", "BV1A3gV6zEir", 249),
+      onlineSong("日语", "YOASOBI", "KILLA", "BV1mGW16NEmb", 185),
+      onlineSong("日语", "Ado", "Shinka", "BV19B17zuEkM", 207),
+      onlineSong("日语", "僕が見たかった青空", "僕は味方だ", "BV1San86sESy", 230),
+    ],
+  },
+];
+
 /** B 站听歌房：GLM 选歌、直链 <video> 播放、听完自动接下一首，附留言板 */
 export default function MusicRoomPage() {
   const [snapshot, setSnapshot] = useState<MusicRoomSnapshot | null>(null);
@@ -83,9 +144,7 @@ export default function MusicRoomPage() {
   const [rated, setRated] = useState<number | null>(null);
   // 最近在听默认只放几行，点「更多在听」再展开完整列表
   const [showAllRecent, setShowAllRecent] = useState(false);
-  // U 盘本地曲库：按种类分组显示；播放时洗进服务端持久列表，页面关了也能连播
-  const [localCategories, setLocalCategories] = useState<MusicRoomLocalCategory[]>([]);
-  const [localLibraryMessage, setLocalLibraryMessage] = useState("");
+  // 在线 30 首分组歌单：整组播放时洗进服务端持久列表，页面关了也能连播
   const [localBusy, setLocalBusy] = useState("");
 
   async function rate(stars: number) {
@@ -419,16 +478,6 @@ export default function MusicRoomPage() {
     }
   }
 
-  async function refreshLocalLibrary() {
-    try {
-      const res = await fetchMusicRoomLocalLibrary(true);
-      setLocalCategories(res.categories ?? []);
-      setLocalLibraryMessage(res.message || "");
-    } catch (e) {
-      setLocalLibraryMessage(`本地曲库读取失败：${e instanceof Error ? e.message : String(e)}`);
-    }
-  }
-
   /** 暂停/继续：直接控制 <video>；真正的暂停状态以元素 pause/play 事件回填 UI */
   const setPaused = useCallback((next: boolean) => {
     const el = videoRef.current;
@@ -501,26 +550,6 @@ export default function MusicRoomPage() {
         });
       }
     })();
-  }, []);
-
-  // 本地曲库首扫：U 盘拔掉时后端回空列表 + 提示，不挡在线 B 站听歌
-  useEffect(() => {
-    let alive = true;
-    void (async () => {
-      try {
-        const res = await fetchMusicRoomLocalLibrary();
-        if (!alive) return;
-        setLocalCategories(res.categories ?? []);
-        setLocalLibraryMessage(res.message || "");
-      } catch (e) {
-        if (!alive) return;
-        setLocalCategories([]);
-        setLocalLibraryMessage(`本地曲库读取失败：${e instanceof Error ? e.message : String(e)}`);
-      }
-    })();
-    return () => {
-      alive = false;
-    };
   }, []);
 
   // 状态轮询 + 播放进度秒级刷新（顺带广播实时状态给浮窗/草稿纸）
@@ -729,8 +758,8 @@ export default function MusicRoomPage() {
   const hiddenRecentCount = Math.max(0, recentSongs.length - RECENT_COLLAPSED_COUNT);
   const playlist = snapshot?.state?.playlist ?? [];
   const serverNowPlaying = snapshot?.state?.nowPlaying ?? null;
-  const allLocalSongs = localCategories.flatMap((c) => c.songs);
-  const localSongCount = allLocalSongs.length;
+  const allOnlineSongs = ONLINE_LIBRARY.flatMap((c) => c.songs);
+  const onlineSongCount = allOnlineSongs.length;
   // 进度直接来自 <video> 的 currentTime，每秒 tick 重渲染时读取
   const elapsedSec = playing ? Math.min(videoRef.current?.currentTime ?? 0, playing.durationSec) : 0;
 
@@ -738,7 +767,7 @@ export default function MusicRoomPage() {
     <div style={{ maxWidth: 860, margin: "0 auto", padding: "20px 16px 48px" }}>
       <h1 style={{ margin: "0 0 6px", fontSize: "1.35rem", color: ACCENT }}>听歌房</h1>
       <p style={{ margin: "0 0 16px", color: "#5c6b7a", fontSize: "0.85rem" }}>
-        GLM 当 DJ 帮你选 B 站歌，U 盘本地曲库按英语/国风/日语分组连播；听完自动接下一首。切到别的页面音乐照常播，做完回来歌还在。
+        GLM 当 DJ 帮你选 B 站歌，30 首在线新歌按英语/国风/日语分组连播；听完自动接下一首。切到别的页面音乐照常播，做完回来歌还在。
       </p>
 
       {/* 播放器 */}
@@ -1077,7 +1106,7 @@ export default function MusicRoomPage() {
         </div>
       ) : null}
 
-      {/* 本地曲库：W 盘 30 首，按种类分组；跨种类随机会洗成一份服务端待播列表 */}
+      {/* 在线 30 首：不依赖 U 盘，按种类分组；跨种类随机会洗成一份服务端待播列表 */}
       <div
         style={{
           background: "#fff",
@@ -1088,41 +1117,30 @@ export default function MusicRoomPage() {
         }}
       >
         <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", marginBottom: 8 }}>
-          <span style={{ fontWeight: 650, color: "#3c4658" }}>本地曲库</span>
+          <span style={{ fontWeight: 650, color: "#3c4658" }}>30首新歌（在线）</span>
           <span style={{ color: "#8a94a4", fontSize: "0.8rem" }}>
-            {localSongCount ? `${localSongCount} 首 · ${localCategories.length} 类` : "未读到"}
+            {onlineSongCount} 首 · {ONLINE_LIBRARY.length} 类 · B站在线播放
           </span>
           <span style={{ flex: 1 }} />
           <button
             type="button"
-            onClick={() => void playLocalQueue(allLocalSongs, "本地跨种类随机", true)}
-            disabled={!localSongCount || Boolean(localBusy)}
+            onClick={() => void playLocalQueue(allOnlineSongs, "在线跨种类随机", true)}
+            disabled={Boolean(localBusy)}
             style={{ ...btn(ACCENT, true), padding: "5px 12px", fontSize: "0.8rem" }}
             title="把英语/国风/日语全部洗在一起随机连播"
           >
-            {localBusy === "本地跨种类随机-shuffle" ? "洗牌中…" : "跨种类随机播放"}
+            {localBusy === "在线跨种类随机-shuffle" ? "洗牌中…" : "跨种类随机播放"}
           </button>
           <button
             type="button"
-            onClick={() => void playLocalQueue(allLocalSongs, "本地全部歌曲", false)}
-            disabled={!localSongCount || Boolean(localBusy)}
+            onClick={() => void playLocalQueue(allOnlineSongs, "在线全部歌曲", false)}
+            disabled={Boolean(localBusy)}
             style={{ ...btn(ACCENT, false), padding: "5px 12px", fontSize: "0.8rem" }}
           >
             全部顺序播放
           </button>
-          <button
-            type="button"
-            onClick={() => void refreshLocalLibrary()}
-            style={{ ...btn(ACCENT, false), padding: "5px 10px", fontSize: "0.78rem" }}
-            title="重新扫描 U 盘本地曲库"
-          >
-            刷新
-          </button>
         </div>
-        {localLibraryMessage ? (
-          <div style={{ color: "#9a6a2f", fontSize: "0.8rem", marginBottom: 8 }}>{localLibraryMessage}</div>
-        ) : null}
-        {localCategories.map((cat) => (
+        {ONLINE_LIBRARY.map((cat) => (
           <details
             key={cat.name}
             open
@@ -1134,7 +1152,7 @@ export default function MusicRoomPage() {
             <div style={{ display: "flex", gap: 8, margin: "8px 0 4px", flexWrap: "wrap" }}>
               <button
                 type="button"
-                onClick={() => void playLocalQueue(cat.songs, `本地${cat.name}`, false)}
+                onClick={() => void playLocalQueue(cat.songs, `在线${cat.name}`, false)}
                 disabled={Boolean(localBusy)}
                 style={{ ...btn(ACCENT, false), padding: "3px 10px", fontSize: "0.76rem" }}
               >
@@ -1142,7 +1160,7 @@ export default function MusicRoomPage() {
               </button>
               <button
                 type="button"
-                onClick={() => void playLocalQueue(cat.songs, `本地${cat.name}随机`, true)}
+                onClick={() => void playLocalQueue(cat.songs, `在线${cat.name}随机`, true)}
                 disabled={Boolean(localBusy)}
                 style={{ ...btn(ACCENT, false), padding: "3px 10px", fontSize: "0.76rem" }}
               >
