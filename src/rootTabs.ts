@@ -341,6 +341,13 @@ export const ROOT_NAV_ITEMS: readonly RootNavItem[] = [
             icon: "lazystones.ico",
           },
           {
+            id: "aplaybox",
+            label: "模之屋 PlayBox",
+            url: "https://www.aplaybox.com/",
+            title: "专业模型创作分享社区_模之屋_PlayBox（aplaybox.com）",
+            icon: "aplaybox.svg",
+          },
+          {
             id: "lazy3d-web",
             label: "懒石3D",
             title: "本地懒石3D阅读器（列表+3D视图右键拖拽缩放）：打开 http://127.0.0.1:8897；服务未启动时先启动再打开",
