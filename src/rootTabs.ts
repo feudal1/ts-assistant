@@ -431,6 +431,7 @@ export const ROOT_NAV_ITEMS: readonly RootNavItem[] = [
           },
         ],
       },
+      { label: "学习", tabs: ["dailyQuiz", "musicRoom", "coursePicker", "aiMonitor", "mathVideos"] },
       {
         label: "常用",
         tabs: [
@@ -478,7 +479,6 @@ export const ROOT_NAV_ITEMS: readonly RootNavItem[] = [
           },
         ],
       },
-      { label: "学习", tabs: ["dailyQuiz", "musicRoom", "coursePicker", "aiMonitor", "mathVideos"] },
       {
         label: "工作流",
         tabs: ["workflowHall", "aiWorkflow", "modelingWorkflow", "chili3d", "feudal3d", "simpleRobot", "radarTeach", "hexabot", "endfield", "skyrimAi", "gtaBuddy"],
