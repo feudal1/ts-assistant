@@ -1,0 +1,73 @@
+{
+  "date": "2026-11-28",
+  "questions": [
+    {
+      "id": "kq_mx08j6gq_9k16_qnvp",
+      "date": "2026-11-28",
+      "generatedAt": "2026-11-28T09:55:58.970Z",
+      "source": "import",
+      "origin": "每日两题 2026-11-28",
+      "folder": "fd_mwn06ahn_ko7u",
+      "subject": "math",
+      "stem": "设随机变量 \\(X\\sim U(0,2)\\)，令 \\(Y=\\min(X,1)\\)，则方差 \\(D(Y)=\\)（ ）",
+      "answer": "A",
+      "analysis": "由均匀分布得 \\(E(Y)=\\int_0^1 \\dfrac{x}{2}\\,dx+\\int_1^2 \\dfrac{1}{2}\\,dx=\\dfrac34\\)，\\(E(Y^2)=\\int_0^1 \\dfrac{x^2}{2}\\,dx+\\int_1^2 \\dfrac{1}{2}\\,dx=\\dfrac23\\)，故 \\(D(Y)=\\dfrac23-\\left(\\dfrac34\\right)^2=\\dfrac{5}{48}\\)。",
+      "copyText": "设随机变量 \\(X\\sim U(0,2)\\)，令 \\(Y=\\min(X,1)\\)，则方差 \\(D(Y)=\\)（ ）",
+      "choices": [
+        {
+          "key": "A",
+          "text": "\\(\\dfrac{5}{48}\\)"
+        },
+        {
+          "key": "B",
+          "text": "\\(\\dfrac{7}{48}\\)"
+        },
+        {
+          "key": "C",
+          "text": "\\(\\dfrac{1}{6}\\)"
+        },
+        {
+          "key": "D",
+          "text": "\\(\\dfrac{1}{8}\\)"
+        }
+      ],
+      "difficulty": "中等",
+      "model": "",
+      "req": ""
+    },
+    {
+      "id": "kq_mx08j6gq_i8br_2bqh",
+      "date": "2026-11-28",
+      "generatedAt": "2026-11-28T09:55:58.970Z",
+      "source": "import",
+      "origin": "每日两题 2026-11-28",
+      "folder": "fd_mwn06ahn_ko7u",
+      "subject": "math",
+      "stem": "设二次型 \\(f(x_1,x_2,x_3)=x_1^2+2x_2^2+x_3^2+2t x_1x_2+2x_2x_3\\)，若 \\(f\\) 正定，则 \\(t\\) 的取值范围是（ ）",
+      "answer": "A",
+      "analysis": "二次型对应矩阵的顺序主子式为 \\(1\\)，\\(2-t^2\\)，\\(1-t^2\\)。二次型正定当且仅当各阶顺序主子式均为正，因此需 \\(2-t^2>0\\) 且 \\(1-t^2>0\\)。由 \\(1-t^2>0\\) 得 \\(-1<t<1\\)，此时 \\(2-t^2>0\\) 自动成立，所以 \\(t\\in(-1,1)\\)。",
+      "copyText": "设二次型 \\(f(x_1,x_2,x_3)=x_1^2+2x_2^2+x_3^2+2t x_1x_2+2x_2x_3\\)，若 \\(f\\) 正定，则 \\(t\\) 的取值范围是（ ）",
+      "choices": [
+        {
+          "key": "A",
+          "text": "\\((-1,1)\\)"
+        },
+        {
+          "key": "B",
+          "text": "\\([-1,1]\\)"
+        },
+        {
+          "key": "C",
+          "text": "\\((-\\sqrt{2},\\sqrt{2})\\)"
+        },
+        {
+          "key": "D",
+          "text": "\\((-1,0]\\)"
+        }
+      ],
+      "difficulty": "中等",
+      "model": "",
+      "req": ""
+    }
+  ]
+}
