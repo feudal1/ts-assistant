@@ -296,8 +296,30 @@ async function resolveBiliStream(bvid) {
  * music_player.py 会把 / 开头地址补成 http://127.0.0.1:8787 再喂 ffmpeg。 */
 const LOCAL_MUSIC_ROOT = process.env.MUSIC_ROOM_LOCAL_ROOT || "W:\\music";
 const LOCAL_CATEGORY_ORDER = ["英语", "国风", "日语"];
+let localMusicRoot = LOCAL_MUSIC_ROOT;
 let localLibraryCache = { ts: 0, categories: [], message: "" };
 const localDurationCache = new Map();
+
+/** U 盘盘符可能被 Windows 重排：优先 W:\music；不在时在 D:~Z: 找带 manifest/种类目录的 music 文件夹。 */
+async function resolveLocalMusicRoot() {
+  if (process.env.MUSIC_ROOM_LOCAL_ROOT) return LOCAL_MUSIC_ROOT;
+  const looksLikeLibrary = async (root) => {
+    try {
+      const entries = await fs.promises.readdir(root, { withFileTypes: true });
+      if (entries.some((d) => d.isFile() && d.name === "manifest.json")) return true;
+      return entries.some((d) => d.isDirectory() && LOCAL_CATEGORY_ORDER.includes(d.name));
+    } catch {
+      return false;
+    }
+  };
+  if (await looksLikeLibrary(LOCAL_MUSIC_ROOT)) return LOCAL_MUSIC_ROOT;
+  for (const letter of "DEFGHIJKLMNOPQRSTUVWXYZ") {
+    const root = `${letter}:\\music`;
+    if (root === LOCAL_MUSIC_ROOT) continue;
+    if (await looksLikeLibrary(root)) return root;
+  }
+  return LOCAL_MUSIC_ROOT;
+}
 
 function localSongId(relPath) {
   const hash = crypto.createHash("sha1").update(String(relPath).replace(/\\/g, "/")).digest("hex").toUpperCase();
@@ -307,7 +329,7 @@ function localSongId(relPath) {
 function safeLocalPath(relPath) {
   const rel = String(relPath || "").replace(/\\/g, "/").replace(/^\/+/, "");
   if (!rel || rel.includes("..")) throw new Error("本地歌路径不合法");
-  const root = path.resolve(LOCAL_MUSIC_ROOT);
+  const root = path.resolve(localMusicRoot);
   const full = path.resolve(root, rel);
   if (full !== root && !full.startsWith(root + path.sep)) throw new Error("本地歌路径越界");
   return full;
@@ -369,16 +391,17 @@ async function scanLocalMusicDir(force = false) {
   const categories = [];
   let message = "";
   try {
-    const rootStat = await fs.promises.stat(LOCAL_MUSIC_ROOT);
+    localMusicRoot = await resolveLocalMusicRoot();
+    const rootStat = await fs.promises.stat(localMusicRoot);
     if (!rootStat.isDirectory()) throw new Error("不是目录");
-    const dirents = await fs.promises.readdir(LOCAL_MUSIC_ROOT, { withFileTypes: true });
+    const dirents = await fs.promises.readdir(localMusicRoot, { withFileTypes: true });
     const dirs = dirents.filter((d) => d.isDirectory()).map((d) => d.name);
     const ordered = [
       ...LOCAL_CATEGORY_ORDER.filter((name) => dirs.includes(name)),
       ...dirs.filter((name) => !LOCAL_CATEGORY_ORDER.includes(name)).sort((a, b) => a.localeCompare(b, "zh-CN")),
     ];
     for (const category of ordered) {
-      const dir = path.join(LOCAL_MUSIC_ROOT, category);
+      const dir = path.join(localMusicRoot, category);
       const files = (await fs.promises.readdir(dir, { withFileTypes: true }))
         .filter((d) => d.isFile() && /\.(m4a|mp3|aac|flac|wav|ogg|mp4)$/i.test(d.name))
         .map((d) => d.name)
@@ -411,9 +434,9 @@ async function scanLocalMusicDir(force = false) {
       }
       if (songs.length) categories.push({ name: category, count: songs.length, songs });
     }
-    if (!categories.length) message = `${LOCAL_MUSIC_ROOT} 里没有按种类分文件夹的音频`;
+    if (!categories.length) message = `${localMusicRoot} 里没有按种类分文件夹的音频`;
   } catch {
-    message = `本地曲库 ${LOCAL_MUSIC_ROOT} 现在读不到（U 盘可能没插上）`;
+    message = `本地曲库 ${LOCAL_MUSIC_ROOT} 现在读不到（U 盘可能没插上；插上后点刷新，盘符变了也会自动找）`;
   }
   localLibraryCache = { ts: Date.now(), categories, message };
   return localLibraryCache;
@@ -868,7 +891,7 @@ export async function handleMusicRoom(req, res) {
       const lib = await scanLocalMusicDir(url.searchParams.get("refresh") === "1");
       sendJson(res, 200, {
         ok: true,
-        root: LOCAL_MUSIC_ROOT,
+        root: localMusicRoot,
         categories: lib.categories,
         count: lib.categories.reduce((sum, c) => sum + c.songs.length, 0),
         message: lib.message || undefined,
