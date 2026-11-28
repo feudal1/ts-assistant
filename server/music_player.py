@@ -221,6 +221,9 @@ class Player:
         try:
             st = self._resolve_stream(bvid)
             url = str(st.get("url") or "")
+            if url.startswith("/"):
+                # 本地曲库接口回相对地址（浏览器可用）；ffmpeg 必须吃绝对 URL
+                url = BASE + url
             if not url:
                 raise RuntimeError("直链是空的")
         except Exception as e:
@@ -518,7 +521,7 @@ def tick() -> None:
         elapsed = time.time() - _iso_ts_to_epoch(np.get("startedAt") or "")
         dur = float(np.get("durationSec") or 300)
         if 0 <= elapsed < dur + 90:
-            song = {k: np.get(k) for k in ("bvid", "title", "songName", "author", "durationSec", "cover", "query", "reason")}
+            song = {k: np.get(k) for k in ("bvid", "title", "songName", "author", "durationSec", "cover", "query", "reason", "source", "category", "fileName")}
             pos = PLAYER._saved_pos_for(np["bvid"]) or min(elapsed, max(0.0, dur - 5))
             log(f"自动续播 {np.get('songName') or np.get('title')} @ {pos:.0f}s")
             PLAYER.start(song, pos=pos)

@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import {
   eventTime,
   fetchMusicRoomCmd,
+  fetchMusicRoomLocalLibrary,
   fetchMusicRoomState,
   fmtDuration,
   musicRoomBiliSearch,
@@ -18,6 +19,7 @@ import {
   musicRoomStream,
   type MusicRoomCandidate,
   type MusicRoomEvent,
+  type MusicRoomLocalCategory,
   type MusicRoomSnapshot,
   type MusicRoomSong,
 } from "./musicRoomApi";
@@ -51,6 +53,15 @@ function candidateQueueOrder(candidates: MusicRoomCandidate[], selectedBvid: str
     });
 }
 
+function shuffleSongs<T>(items: T[]): T[] {
+  const arr = [...items];
+  for (let i = arr.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [arr[i], arr[j]] = [arr[j], arr[i]];
+  }
+  return arr;
+}
+
 /** B 站听歌房：GLM 选歌、直链 <video> 播放、听完自动接下一首，附留言板 */
 export default function MusicRoomPage() {
   const [snapshot, setSnapshot] = useState<MusicRoomSnapshot | null>(null);
@@ -72,6 +83,10 @@ export default function MusicRoomPage() {
   const [rated, setRated] = useState<number | null>(null);
   // 最近在听默认只放几行，点「更多在听」再展开完整列表
   const [showAllRecent, setShowAllRecent] = useState(false);
+  // U 盘本地曲库：按种类分组显示；播放时洗进服务端持久列表，页面关了也能连播
+  const [localCategories, setLocalCategories] = useState<MusicRoomLocalCategory[]>([]);
+  const [localLibraryMessage, setLocalLibraryMessage] = useState("");
+  const [localBusy, setLocalBusy] = useState("");
 
   async function rate(stars: number) {
     const song = playingRef.current;
@@ -344,6 +359,9 @@ export default function MusicRoomPage() {
         cover: np.cover,
         query: np.query,
         reason: np.reason,
+        source: np.source,
+        category: np.category,
+        fileName: np.fileName,
       },
       (np.chosenBy as "ai" | "user" | "manual") || "manual",
       Number.isFinite(startedAtMs) ? startedAtMs : Date.now(),
@@ -375,6 +393,40 @@ export default function MusicRoomPage() {
     if (playlistMessage) setError(playlistMessage);
     startPlay(choice.song, "user");
     void refresh();
+  }
+
+  /** 本地曲库整组播放：第一首立即播，剩余按顺序/随机后的顺序写入服务端待播列表。
+   *  不依赖 autoNext——服务器看到列表非空就会一直接歌，页面关了无头播放器也接着放。 */
+  async function playLocalQueue(songs: MusicRoomSong[], name: string, shuffle = false) {
+    if (!songs.length || localBusy) return;
+    const key = `${name}${shuffle ? "-shuffle" : ""}`;
+    setLocalBusy(key);
+    setError("");
+    try {
+      const ordered = shuffle ? shuffleSongs(songs) : songs;
+      const [first, ...rest] = ordered;
+      if (!first) throw new Error("这一组没有歌");
+      const res = rest.length
+        ? await musicRoomPlaylist({ action: "set", name, songs: rest })
+        : await musicRoomPlaylist({ action: "clear" });
+      if (!res.ok) throw new Error(res.message || "本地歌单进播放列表失败");
+      startPlay(first, "user");
+      void refresh();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setLocalBusy("");
+    }
+  }
+
+  async function refreshLocalLibrary() {
+    try {
+      const res = await fetchMusicRoomLocalLibrary(true);
+      setLocalCategories(res.categories ?? []);
+      setLocalLibraryMessage(res.message || "");
+    } catch (e) {
+      setLocalLibraryMessage(`本地曲库读取失败：${e instanceof Error ? e.message : String(e)}`);
+    }
   }
 
   /** 暂停/继续：直接控制 <video>；真正的暂停状态以元素 pause/play 事件回填 UI */
@@ -440,12 +492,35 @@ export default function MusicRoomPage() {
             cover: np.cover,
             query: np.query,
             reason: np.reason,
+            source: np.source,
+            category: np.category,
+            fileName: np.fileName,
           },
           startedAtMs: Number.isFinite(startedAtMs) ? startedAtMs : Date.now(),
           chosenBy: (np.chosenBy as "ai" | "user" | "manual") || "manual",
         });
       }
     })();
+  }, []);
+
+  // 本地曲库首扫：U 盘拔掉时后端回空列表 + 提示，不挡在线 B 站听歌
+  useEffect(() => {
+    let alive = true;
+    void (async () => {
+      try {
+        const res = await fetchMusicRoomLocalLibrary();
+        if (!alive) return;
+        setLocalCategories(res.categories ?? []);
+        setLocalLibraryMessage(res.message || "");
+      } catch (e) {
+        if (!alive) return;
+        setLocalCategories([]);
+        setLocalLibraryMessage(`本地曲库读取失败：${e instanceof Error ? e.message : String(e)}`);
+      }
+    })();
+    return () => {
+      alive = false;
+    };
   }, []);
 
   // 状态轮询 + 播放进度秒级刷新（顺带广播实时状态给浮窗/草稿纸）
@@ -654,14 +729,16 @@ export default function MusicRoomPage() {
   const hiddenRecentCount = Math.max(0, recentSongs.length - RECENT_COLLAPSED_COUNT);
   const playlist = snapshot?.state?.playlist ?? [];
   const serverNowPlaying = snapshot?.state?.nowPlaying ?? null;
+  const allLocalSongs = localCategories.flatMap((c) => c.songs);
+  const localSongCount = allLocalSongs.length;
   // 进度直接来自 <video> 的 currentTime，每秒 tick 重渲染时读取
   const elapsedSec = playing ? Math.min(videoRef.current?.currentTime ?? 0, playing.durationSec) : 0;
 
   return (
     <div style={{ maxWidth: 860, margin: "0 auto", padding: "20px 16px 48px" }}>
-      <h1 style={{ margin: "0 0 6px", fontSize: "1.35rem", color: ACCENT }}>B 站听歌房</h1>
+      <h1 style={{ margin: "0 0 6px", fontSize: "1.35rem", color: ACCENT }}>听歌房</h1>
       <p style={{ margin: "0 0 16px", color: "#5c6b7a", fontSize: "0.85rem" }}>
-        GLM 当 DJ 帮你选歌，B 站直链视频播放；听完自动接下一首。切到别的页面（比如去做题）音乐照常播、自动连播不断，做完回来歌还在。
+        GLM 当 DJ 帮你选 B 站歌，U 盘本地曲库按英语/国风/日语分组连播；听完自动接下一首。切到别的页面音乐照常播，做完回来歌还在。
       </p>
 
       {/* 播放器 */}
@@ -719,7 +796,7 @@ export default function MusicRoomPage() {
                 fontSize: "0.95rem",
               }}
             >
-              {streamBusy ? "正在解析 B 站直链…" : "直链还没就位…"}
+              {streamBusy ? (playing.source === "local" ? "正在读取本地音频…" : "正在解析 B 站直链…") : "音频还没就位…"}
             </div>
           )}
           {playBlocked ? (
@@ -857,7 +934,7 @@ export default function MusicRoomPage() {
               ))}
             </span>
           ) : null}
-          {playing ? (
+          {playing && playing.source !== "local" ? (
             <a
               href={`https://www.bilibili.com/video/${playing.bvid}`}
               target="_blank"
@@ -866,6 +943,9 @@ export default function MusicRoomPage() {
             >
               B 站原页 ↗
             </a>
+          ) : null}
+          {playing?.source === "local" ? (
+            <span style={{ color: "#8a94a4", fontSize: "0.8rem" }}>本地 · {playing.category || "U盘"}</span>
           ) : null}
         </div>
         {playing ? (
@@ -996,6 +1076,115 @@ export default function MusicRoomPage() {
           ) : null}
         </div>
       ) : null}
+
+      {/* 本地曲库：W 盘 30 首，按种类分组；跨种类随机会洗成一份服务端待播列表 */}
+      <div
+        style={{
+          background: "#fff",
+          border: "1px solid #e8d3dd",
+          borderRadius: 14,
+          padding: "12px 16px",
+          marginTop: 12,
+        }}
+      >
+        <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", marginBottom: 8 }}>
+          <span style={{ fontWeight: 650, color: "#3c4658" }}>本地曲库</span>
+          <span style={{ color: "#8a94a4", fontSize: "0.8rem" }}>
+            {localSongCount ? `${localSongCount} 首 · ${localCategories.length} 类` : "未读到"}
+          </span>
+          <span style={{ flex: 1 }} />
+          <button
+            type="button"
+            onClick={() => void playLocalQueue(allLocalSongs, "本地跨种类随机", true)}
+            disabled={!localSongCount || Boolean(localBusy)}
+            style={{ ...btn(ACCENT, true), padding: "5px 12px", fontSize: "0.8rem" }}
+            title="把英语/国风/日语全部洗在一起随机连播"
+          >
+            {localBusy === "本地跨种类随机-shuffle" ? "洗牌中…" : "跨种类随机播放"}
+          </button>
+          <button
+            type="button"
+            onClick={() => void playLocalQueue(allLocalSongs, "本地全部歌曲", false)}
+            disabled={!localSongCount || Boolean(localBusy)}
+            style={{ ...btn(ACCENT, false), padding: "5px 12px", fontSize: "0.8rem" }}
+          >
+            全部顺序播放
+          </button>
+          <button
+            type="button"
+            onClick={() => void refreshLocalLibrary()}
+            style={{ ...btn(ACCENT, false), padding: "5px 10px", fontSize: "0.78rem" }}
+            title="重新扫描 U 盘本地曲库"
+          >
+            刷新
+          </button>
+        </div>
+        {localLibraryMessage ? (
+          <div style={{ color: "#9a6a2f", fontSize: "0.8rem", marginBottom: 8 }}>{localLibraryMessage}</div>
+        ) : null}
+        {localCategories.map((cat) => (
+          <details
+            key={cat.name}
+            open
+            style={{ borderTop: "1px solid #f4e7ed", padding: "8px 0 4px" }}
+          >
+            <summary style={{ cursor: "pointer", listStylePosition: "inside", color: "#3c4658", fontWeight: 620 }}>
+              {cat.name} <span style={{ color: "#8a94a4", fontWeight: 400, fontSize: "0.78rem" }}>{cat.count} 首</span>
+            </summary>
+            <div style={{ display: "flex", gap: 8, margin: "8px 0 4px", flexWrap: "wrap" }}>
+              <button
+                type="button"
+                onClick={() => void playLocalQueue(cat.songs, `本地${cat.name}`, false)}
+                disabled={Boolean(localBusy)}
+                style={{ ...btn(ACCENT, false), padding: "3px 10px", fontSize: "0.76rem" }}
+              >
+                顺序播放本类
+              </button>
+              <button
+                type="button"
+                onClick={() => void playLocalQueue(cat.songs, `本地${cat.name}随机`, true)}
+                disabled={Boolean(localBusy)}
+                style={{ ...btn(ACCENT, false), padding: "3px 10px", fontSize: "0.76rem" }}
+              >
+                随机播放本类
+              </button>
+            </div>
+            <ol style={{ listStyle: "none", padding: 0, margin: 0 }}>
+              {cat.songs.map((s, i) => (
+                <li key={s.bvid} style={{ borderTop: i ? "1px solid #f8edf2" : "none" }}>
+                  <button
+                    type="button"
+                    onClick={() => startPlay(s, "user")}
+                    title={`${s.author || ""} ${s.fileName || ""}`.trim() || s.title}
+                    style={{
+                      width: "100%",
+                      display: "flex",
+                      alignItems: "center",
+                      gap: 8,
+                      padding: "6px 2px",
+                      border: "none",
+                      background: "transparent",
+                      color: playing?.bvid === s.bvid ? ACCENT : "#2f3a4a",
+                      font: "inherit",
+                      fontSize: "0.84rem",
+                      cursor: "pointer",
+                      textAlign: "left",
+                    }}
+                  >
+                    <span style={{ color: "#b2a0aa", width: 22, textAlign: "right", flexShrink: 0 }}>{i + 1}.</span>
+                    <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                      {s.songName || s.title}
+                    </span>
+                    <span style={{ color: "#8a94a4", fontSize: "0.76rem", flexShrink: 0 }}>
+                      {fmtDuration(s.durationSec)}{s.author ? ` · ${s.author}` : ""}
+                    </span>
+                  </button>
+                </li>
+              ))}
+            </ol>
+          </details>
+        ))}
+      </div>
 
       {error ? <p style={{ color: "#9b2c2c", marginTop: 12 }}>{error}</p> : null}
 

@@ -289,6 +289,204 @@ async function resolveBiliStream(bvid) {
   return stream;
 }
 
+/* ---------- 本地曲库（W:\music，U 盘 30 首缓存歌） ----------
+ * 本地歌也塞进 MusicRoomSong 结构：bvid 用 BVL+sha1 的伪 BV 号（兼容现有
+ * 播放列表/历史/评分/无头播放器），source="local"、category 标识种类。
+ * /stream 遇到伪 BV 号时回本地音频接口的相对地址；浏览器直接播，
+ * music_player.py 会把 / 开头地址补成 http://127.0.0.1:8787 再喂 ffmpeg。 */
+const LOCAL_MUSIC_ROOT = process.env.MUSIC_ROOM_LOCAL_ROOT || "W:\\music";
+const LOCAL_CATEGORY_ORDER = ["英语", "国风", "日语"];
+let localLibraryCache = { ts: 0, categories: [], message: "" };
+const localDurationCache = new Map();
+
+function localSongId(relPath) {
+  const hash = crypto.createHash("sha1").update(String(relPath).replace(/\\/g, "/")).digest("hex").toUpperCase();
+  return `BVL${hash.slice(0, 10)}`;
+}
+
+function safeLocalPath(relPath) {
+  const rel = String(relPath || "").replace(/\\/g, "/").replace(/^\/+/, "");
+  if (!rel || rel.includes("..")) throw new Error("本地歌路径不合法");
+  const root = path.resolve(LOCAL_MUSIC_ROOT);
+  const full = path.resolve(root, rel);
+  if (full !== root && !full.startsWith(root + path.sep)) throw new Error("本地歌路径越界");
+  return full;
+}
+
+function parseLocalFilename(fileName) {
+  const base = String(fileName || "").replace(/\.[^.]+$/, "").trim();
+  const parts = base.split(/\s+-\s+/).map((x) => x.trim()).filter(Boolean);
+  if (parts.length >= 2) return { author: parts[0].replace(/^\d+\.\s*/, ""), songName: parts.slice(1).join(" - ") };
+  return { author: "本地音乐", songName: base || "未命名" };
+}
+
+/** m4a/mp4 真实时长：扫 moov/mvhd。失败返回 null，不让曲库扫描被单文件拖死。 */
+async function mp4DurationSec(file) {
+  try {
+    const buf = await fs.promises.readFile(file);
+    const scanBoxes = (start, end, depth) => {
+      let pos = start;
+      while (pos + 8 <= end) {
+        let size = buf.readUInt32BE(pos);
+        const type = buf.toString("ascii", pos + 4, pos + 8);
+        let header = 8;
+        if (size === 1 && pos + 16 <= end) {
+          size = Number(buf.readBigUInt64BE(pos + 8));
+          header = 16;
+        } else if (size === 0) {
+          size = end - pos;
+        }
+        if (!Number.isFinite(size) || size < header || pos + size > end) break;
+        const content = pos + header;
+        if (type === "mvhd" && content + 28 <= pos + size) {
+          const version = buf.readUInt8(content);
+          if (version === 1) {
+            const timescale = buf.readUInt32BE(content + 20);
+            const duration = Number(buf.readBigUInt64BE(content + 24));
+            return timescale ? duration / timescale : null;
+          }
+          const timescale = buf.readUInt32BE(content + 12);
+          const duration = buf.readUInt32BE(content + 16);
+          return timescale ? duration / timescale : null;
+        }
+        if ((type === "moov" || type === "trak" || type === "mdia") && depth < 6) {
+          const found = scanBoxes(content, pos + size, depth + 1);
+          if (found) return found;
+        }
+        pos += size;
+      }
+      return null;
+    };
+    const sec = scanBoxes(0, buf.length, 0);
+    return sec && sec > 0.5 && sec < 7200 ? Math.round(sec) : null;
+  } catch {
+    return null;
+  }
+}
+
+async function scanLocalMusicDir(force = false) {
+  if (!force && localLibraryCache.ts && Date.now() - localLibraryCache.ts < 10_000) return localLibraryCache;
+  const categories = [];
+  let message = "";
+  try {
+    const rootStat = await fs.promises.stat(LOCAL_MUSIC_ROOT);
+    if (!rootStat.isDirectory()) throw new Error("不是目录");
+    const dirents = await fs.promises.readdir(LOCAL_MUSIC_ROOT, { withFileTypes: true });
+    const dirs = dirents.filter((d) => d.isDirectory()).map((d) => d.name);
+    const ordered = [
+      ...LOCAL_CATEGORY_ORDER.filter((name) => dirs.includes(name)),
+      ...dirs.filter((name) => !LOCAL_CATEGORY_ORDER.includes(name)).sort((a, b) => a.localeCompare(b, "zh-CN")),
+    ];
+    for (const category of ordered) {
+      const dir = path.join(LOCAL_MUSIC_ROOT, category);
+      const files = (await fs.promises.readdir(dir, { withFileTypes: true }))
+        .filter((d) => d.isFile() && /\.(m4a|mp3|aac|flac|wav|ogg|mp4)$/i.test(d.name))
+        .map((d) => d.name)
+        .sort((a, b) => a.localeCompare(b, "zh-CN"));
+      const songs = [];
+      for (const fileName of files) {
+        const rel = `${category}/${fileName}`;
+        const full = safeLocalPath(rel);
+        const st = await fs.promises.stat(full);
+        const parsed = parseLocalFilename(fileName);
+        const id = localSongId(rel);
+        const durationKey = `${full}:${st.size}:${Math.round(st.mtimeMs)}`;
+        let durationSec = localDurationCache.get(durationKey);
+        if (!durationSec) {
+          durationSec = await mp4DurationSec(full);
+          if (durationSec) localDurationCache.set(durationKey, durationSec);
+        }
+        songs.push({
+          bvid: id,
+          title: parsed.author && parsed.author !== "本地音乐" ? `${parsed.author} - ${parsed.songName}` : parsed.songName,
+          songName: parsed.songName,
+          author: parsed.author,
+          durationSec: durationSec || 240,
+          cover: `/api/music-room/local-cover?id=${encodeURIComponent(id)}`,
+          source: "local",
+          category,
+          fileName,
+          localSize: st.size,
+        });
+      }
+      if (songs.length) categories.push({ name: category, count: songs.length, songs });
+    }
+    if (!categories.length) message = `${LOCAL_MUSIC_ROOT} 里没有按种类分文件夹的音频`;
+  } catch {
+    message = `本地曲库 ${LOCAL_MUSIC_ROOT} 现在读不到（U 盘可能没插上）`;
+  }
+  localLibraryCache = { ts: Date.now(), categories, message };
+  return localLibraryCache;
+}
+
+async function findLocalSong(id) {
+  const want = String(id || "").trim();
+  if (!/^BVL[0-9A-F]{10}$/.test(want)) return null;
+  const lib = await scanLocalMusicDir();
+  for (const cat of lib.categories) {
+    for (const song of cat.songs) {
+      if (song.bvid === want && song.fileName) {
+        return { song, file: safeLocalPath(`${cat.name}/${song.fileName}`) };
+      }
+    }
+  }
+  return null;
+}
+
+async function sendLocalAudio(req, res, id) {
+  const hit = await findLocalSong(id);
+  if (!hit) {
+    sendJson(res, 404, { ok: false, message: "本地曲库里没有这首歌（U 盘可能没插上或文件被移动）" });
+    return;
+  }
+  const st = await fs.promises.stat(hit.file);
+  const ext = path.extname(hit.file).toLowerCase();
+  const mime = ext === ".mp3" ? "audio/mpeg" : ext === ".flac" ? "audio/flac" : ext === ".wav" ? "audio/wav" : ext === ".ogg" ? "audio/ogg" : "audio/mp4";
+  const range = String(req.headers.range || "");
+  const common = {
+    "Content-Type": mime,
+    "Accept-Ranges": "bytes",
+    "Cache-Control": "no-cache",
+    "Access-Control-Allow-Origin": "*",
+  };
+  const rangeMatch = range.match(/^bytes=(\d*)-(\d*)$/);
+  if (rangeMatch) {
+    let start;
+    let end;
+    if (rangeMatch[1] === "") {
+      const suffix = Number.parseInt(rangeMatch[2], 10) || 0;
+      start = Math.max(0, st.size - suffix);
+      end = st.size - 1;
+    } else {
+      start = Math.max(0, Number.parseInt(rangeMatch[1], 10) || 0);
+      end = Math.min(st.size - 1, rangeMatch[2] === "" ? st.size - 1 : Number.parseInt(rangeMatch[2], 10));
+    }
+    if (start >= st.size || end < start) {
+      res.writeHead(416, { ...common, "Content-Range": `bytes */${st.size}` });
+      res.end();
+      return;
+    }
+    res.writeHead(206, {
+      ...common,
+      "Content-Range": `bytes ${start}-${end}/${st.size}`,
+      "Content-Length": end - start + 1,
+    });
+    fs.createReadStream(hit.file, { start, end }).pipe(res);
+    return;
+  }
+  res.writeHead(200, { ...common, "Content-Length": st.size });
+  fs.createReadStream(hit.file).pipe(res);
+}
+
+function localCoverSvg(id) {
+  const palette = { 英语: ["#2563eb", "#60a5fa"], 国风: ["#b91c1c", "#f59e0b"], 日语: ["#db2777", "#a78bfa"] };
+  const hit = localLibraryCache.categories.find((c) => c.songs.some((s) => s.bvid === id));
+  const cat = hit?.name || "本地";
+  const [c1, c2] = palette[cat] || ["#475569", "#94a3b8"];
+  const label = String(cat.slice(0, 1) || "本").replace(/[&<>"]/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[ch]);
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="640" height="360" viewBox="0 0 640 360"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop stop-color="${c1}"/><stop offset="1" stop-color="${c2}"/></linearGradient></defs><rect width="640" height="360" fill="url(#g)"/><circle cx="320" cy="160" r="86" fill="rgba(255,255,255,.18)"/><circle cx="320" cy="160" r="54" fill="rgba(0,0,0,.22)"/><circle cx="320" cy="160" r="13" fill="rgba(255,255,255,.85)"/><text x="320" y="308" text-anchor="middle" font-family="Microsoft YaHei, sans-serif" font-size="42" font-weight="700" fill="white">${label}·本地</text></svg>`;
+}
+
 /* ---------- 外部播放控制（game-buddy AI / skill 等页面外发起的命令） ----------
  * 播放实体是浏览器听歌房页的 <video>：命令先进内存单槽，MusicRoomPage 约每 1.5s
  * 轮询 GET /api/music-room/cmd 取走执行（取走即清，避免重复执行）。
@@ -622,15 +820,19 @@ function readBodyJson(req, limit = 2_000_000) {
 function normalizeIncomingSong(raw) {
   const bvid = String(raw?.bvid || "").trim();
   if (!/^BV[0-9A-Za-z]{8,12}$/.test(bvid)) throw new Error("歌的 bvid 不合法");
+  const coverRaw = String(raw?.cover || "");
   return {
     bvid,
     title: stripSnippet(raw?.title, 120) || bvid,
     songName: stripSnippet(raw?.songName, 80) || undefined,
     author: stripSnippet(raw?.author, 60) || undefined,
     durationSec: Math.min(7200, Math.max(30, Math.round(Number(raw?.durationSec) || 300))),
-    cover: /^https?:\/\//.test(String(raw?.cover || "")) ? String(raw.cover) : undefined,
+    cover: /^https?:\/\//.test(coverRaw) || coverRaw.startsWith("/api/music-room/local-cover") ? coverRaw : undefined,
     query: stripSnippet(raw?.query, 80) || undefined,
     reason: stripSnippet(raw?.reason, 200) || undefined,
+    source: raw?.source === "local" ? "local" : undefined,
+    category: stripSnippet(raw?.category, 30) || undefined,
+    fileName: raw?.source === "local" ? stripSnippet(raw?.fileName, 160) || undefined : undefined,
   };
 }
 
@@ -662,6 +864,36 @@ export async function handleMusicRoom(req, res) {
       return true;
     }
 
+    if (req.method === "GET" && pathname === "/api/music-room/local-library") {
+      const lib = await scanLocalMusicDir(url.searchParams.get("refresh") === "1");
+      sendJson(res, 200, {
+        ok: true,
+        root: LOCAL_MUSIC_ROOT,
+        categories: lib.categories,
+        count: lib.categories.reduce((sum, c) => sum + c.songs.length, 0),
+        message: lib.message || undefined,
+      });
+      return true;
+    }
+
+    if (req.method === "GET" && pathname === "/api/music-room/local-audio") {
+      await sendLocalAudio(req, res, url.searchParams.get("id"));
+      return true;
+    }
+
+    if (req.method === "GET" && pathname === "/api/music-room/local-cover") {
+      const id = String(url.searchParams.get("id") || "").trim();
+      await scanLocalMusicDir();
+      const svg = localCoverSvg(id);
+      res.writeHead(200, {
+        "Content-Type": "image/svg+xml; charset=utf-8",
+        "Cache-Control": "public, max-age=300",
+        "Access-Control-Allow-Origin": "*",
+      });
+      res.end(svg);
+      return true;
+    }
+
     if (req.method === "GET" && pathname === "/api/music-room/bili-search") {
       const q = String(url.searchParams.get("q") || "").trim().slice(0, 80);
       if (!q) {
@@ -677,6 +909,20 @@ export async function handleMusicRoom(req, res) {
       const bvid = String(url.searchParams.get("bvid") || "").trim();
       if (!/^BV[0-9A-Za-z]{8,12}$/.test(bvid)) {
         sendJson(res, 400, { ok: false, message: "bvid 不合法" });
+        return true;
+      }
+      const local = await findLocalSong(bvid);
+      if (local) {
+        sendJson(res, 200, {
+          ok: true,
+          url: `/api/music-room/local-audio?id=${encodeURIComponent(bvid)}`,
+          durationSec: local.song.durationSec,
+          quality: "local",
+        });
+        return true;
+      }
+      if (/^BVL[0-9A-F]{10}$/.test(bvid)) {
+        sendJson(res, 404, { ok: false, message: "本地曲库现在读不到这首歌（U 盘可能没插上）" });
         return true;
       }
       const stream = await resolveBiliStream(bvid);

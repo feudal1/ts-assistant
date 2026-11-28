@@ -9,6 +9,11 @@ export type MusicRoomSong = {
   cover?: string;
   query?: string;
   reason?: string;
+  /** local = 本地曲库（U 盘 W:\music）；缺省 = B 站在线视频 */
+  source?: "local";
+  /** 本地曲库种类：英语 / 国风 / 日语 等 */
+  category?: string;
+  fileName?: string;
 };
 
 export type MusicRoomCandidate = {
@@ -216,6 +221,29 @@ export async function musicRoomSupervisorSay(): Promise<{ ok?: boolean; message?
 export async function musicRoomBiliSearch(q: string): Promise<{ ok?: boolean; message?: string; list?: MusicRoomSong[] }> {
   const res = await fetch(`/api/music-room/bili-search?q=${encodeURIComponent(q)}`);
   return (await res.json()) as { ok?: boolean; message?: string; list?: MusicRoomSong[] };
+}
+
+export type MusicRoomLocalCategory = {
+  name: string;
+  count: number;
+  songs: MusicRoomSong[];
+};
+
+export async function fetchMusicRoomLocalLibrary(refresh = false): Promise<{
+  ok?: boolean;
+  message?: string;
+  root?: string;
+  count?: number;
+  categories?: MusicRoomLocalCategory[];
+}> {
+  const res = await fetch(`/api/music-room/local-library${refresh ? "?refresh=1" : ""}`);
+  return (await res.json()) as {
+    ok?: boolean;
+    message?: string;
+    root?: string;
+    count?: number;
+    categories?: MusicRoomLocalCategory[];
+  };
 }
 
 /** 页面外发起的播放命令：POST /api/music-room/cmd 入队（单槽、60s 有效），
