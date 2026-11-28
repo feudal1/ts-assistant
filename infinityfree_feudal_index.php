@@ -457,7 +457,17 @@ function showDirectHome(): void
 *{box-sizing:border-box}
 html,body{margin:0;min-height:100dvh;background:#f0f2f5}
 .menu-home{max-width:1080px;margin:0 auto;padding:20px 24px 40px}
-.menu-home-hint{margin:0 2px 0;color:#86909c;font-size:12px}
+.menu-home-websearch{margin:0 0 8px}
+.menu-home-engines{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 8px}
+.menu-home-engine{padding:6px 12px;border-radius:8px;border:1px solid #e5e6eb;background:#fff;font:inherit;font-size:13px;color:#1d2129;cursor:pointer}
+.menu-home-engine:hover{background:#e8f3ff;border-color:#94bfff}
+.menu-home-engine.is-active{background:#e8f3ff;border-color:#4080ff;color:#165dff;font-weight:600}
+.menu-home-search-row{display:flex;gap:8px;align-items:stretch}
+.menu-home-search{width:100%;box-sizing:border-box;padding:10px 14px;border:1px solid #e5e6eb;border-radius:8px;font:inherit;font-size:15px;background:#fff;color:#1d2129;flex:1;min-width:0}
+.menu-home-search:focus{outline:none;border-color:#4080ff}
+.menu-home-search-btn{flex:0 0 auto;padding:10px 16px;border-radius:8px;border:1px solid #4080ff;background:#165dff;color:#fff;font:inherit;font-size:14px;font-weight:600;cursor:pointer;white-space:nowrap}
+.menu-home-search-btn:active{transform:scale(.98)}
+.menu-home-hint{margin:8px 2px 0;color:#86909c;font-size:12px}
 .menu-home-sections{margin-top:18px;display:flex;flex-direction:column;gap:18px}
 .menu-home-section{background:#fff;border:1px solid #e5e6eb;border-radius:10px;padding:14px 16px 16px}
 .menu-home-head{margin:0 0 10px;font-size:13px;font-weight:600;color:#4e5969}
@@ -467,11 +477,24 @@ html,body{margin:0;min-height:100dvh;background:#f0f2f5}
 .menu-home-item-icon{width:20px;height:22px;object-fit:cover;border-radius:5px;flex:0 0 auto}
 @media (pointer:coarse){
   .menu-home-item{padding:10px 14px;min-height:40px}
+  .menu-home-engine{min-height:36px}
+  .menu-home-search-btn{min-height:40px}
 }
 @media (max-width:767px){
   .menu-home{padding:16px 12px 32px}
 }
 </style></head><body><div class="menu-home">';
+    echo '<form id="webSearchForm" class="menu-home-websearch" action="https://www.bing.com/search" method="get" target="_blank">';
+    echo '<div class="menu-home-engines" role="group" aria-label="搜索引擎">';
+    echo '<button type="button" class="menu-home-engine is-active" data-engine="bing" aria-pressed="true">Bing</button>';
+    echo '<button type="button" class="menu-home-engine" data-engine="google" aria-pressed="false">Google</button>';
+    echo '<button type="button" class="menu-home-engine" data-engine="duckduckgo" aria-pressed="false">DuckDuckGo</button>';
+    echo '<button type="button" class="menu-home-engine" data-engine="yandex" aria-pressed="false">Yandex</button>';
+    echo '</div>';
+    echo '<div class="menu-home-search-row">';
+    echo '<input type="search" class="menu-home-search" id="webSearchQ" name="q" placeholder="必应搜索…（回车新标签页打开）" enterkeyhint="search" autocomplete="off">';
+    echo '<button type="submit" class="menu-home-search-btn">搜索</button>';
+    echo '</div></form>';
     echo '<p class="menu-home-hint">用本地网络打开。直连不经过组网；其余条目走组网/本机地址，可在已开 Tailscale 的设备上打开。</p>';
     echo '<div class="menu-home-sections">';
     foreach ($sections as $sec) {
@@ -491,7 +514,34 @@ html,body{margin:0;min-height:100dvh;background:#f0f2f5}
         }
         echo '</div></section>';
     }
-    echo '</div></div></body></html>';
+    echo '</div></div>';
+    echo '<script>';
+    echo '(function(){';
+    echo 'var KEY="ifree-hub-search-engine";';
+    echo 'var engines={';
+    echo 'bing:{action:"https://www.bing.com/search",param:"q",ph:"必应搜索…（回车新标签页打开）"},';
+    echo 'google:{action:"https://www.google.com/search",param:"q",ph:"Google 搜索…（回车新标签页打开）"},';
+    echo 'duckduckgo:{action:"https://duckduckgo.com/",param:"q",ph:"DuckDuckGo 搜索…（回车新标签页打开）"},';
+    echo 'yandex:{action:"https://yandex.com/search/",param:"text",ph:"Yandex 搜索…（回车新标签页打开）"}';
+    echo '};';
+    echo 'var form=document.getElementById("webSearchForm");';
+    echo 'var input=document.getElementById("webSearchQ");';
+    echo 'if(!form||!input)return;';
+    echo 'var btns=form.querySelectorAll(".menu-home-engine");';
+    echo 'function apply(id){var e=engines[id]||engines.bing;form.action=e.action;input.name=e.param;input.placeholder=e.ph;';
+    echo 'btns.forEach(function(b){var on=b.getAttribute("data-engine")===id;b.classList.toggle("is-active",on);b.setAttribute("aria-pressed",on?"true":"false");});';
+    echo 'try{localStorage.setItem(KEY,id);}catch(err){}}';
+    echo 'var saved=null;try{saved=localStorage.getItem(KEY);}catch(err){}';
+    echo 'apply(saved&&engines[saved]?saved:"bing");';
+    echo 'btns.forEach(function(b){b.addEventListener("click",function(){apply(b.getAttribute("data-engine"));input.focus();});});';
+    echo 'form.addEventListener("submit",function(ev){var q=input.value.trim();if(!q){ev.preventDefault();return;}';
+    echo 'var id="bing";btns.forEach(function(b){if(b.classList.contains("is-active"))id=b.getAttribute("data-engine");});';
+    echo 'var e=engines[id]||engines.bing;ev.preventDefault();';
+    echo 'var sep=e.action.indexOf("?")>=0?"&":"?";';
+    echo 'window.open(e.action+sep+e.param+"="+encodeURIComponent(q),"_blank","noopener");});';
+    echo '})();';
+    echo '</script></body></html>';
+
 }
 
 // HTML 主页不再走组网续连 UI（含 ?reconnect=1 / ?go=mesh）。机读 JSON 仍走后面的逻辑。
