@@ -369,6 +369,13 @@ export const ROOT_NAV_ITEMS: readonly RootNavItem[] = [
             icon: "bilibili.ico",
           },
           {
+            id: "bilibili-watchlater",
+            label: "稍后再看",
+            url: "https://www.bilibili.com/watchlater/list?spm_id_from=333.1007.0.0",
+            title: "哔哩哔哩稍后再看",
+            icon: "bilibili.ico",
+          },
+          {
             id: "deepseek",
             label: "DeepSeek",
             url: "https://chat.deepseek.com/",
