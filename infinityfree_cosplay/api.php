@@ -177,6 +177,7 @@ function card_item($source, $id, $title, $thumb, $pages, $url, $posted = "") {
 /* ---- Neko ---- */
 function list_neko($page, $search) {
   $q = trim($search);
+  $rawCount = 0;
   $url = $q !== ""
     ? "https://nekocosplay.net/search?q=" . rawurlencode($q) . "&page=" . ($page + 1)
     : "https://nekocosplay.net/?page=" . ($page + 1);
@@ -208,14 +209,17 @@ function list_neko($page, $search) {
       if ($thumb === "") $thumb = "https://static.nekocosplay.net/thumbnails/{$slug}.webp?width=256&quality=75";
       $pages = null;
       if (preg_match('/(\d+)\s*photos?/i', $title, $pm)) $pages = (int)$pm[1];
+      $rawCount++;
       $rec = card_item("nekocosplay", $slug, $title, $thumb, $pages, "https://nekocosplay.net/post/{$slug}");
       if ($rec) $galleries[] = $rec;
     }
   }
   $last = 0;
   if (preg_match_all('/[?&]page=(\d+)/', $body, $pm)) $last = max(array_map("intval", $pm[1]));
-  $pageCount = $last ?: (count($galleries) ? $page + 2 : $page + 1);
-  return [$galleries, $pageCount];
+  if ($last) $pageCount = $last;
+  elseif ($rawCount > 0) $pageCount = $page + 2;
+  else $pageCount = $page + 1;
+  return [$galleries, $pageCount, $rawCount];
 }
 
 function detail_neko($id) {
@@ -254,12 +258,13 @@ function list_wp($source, $origin, $page, $search) {
   if ($search !== "") $params["search"] = $search;
   $url = $origin . "/wp-json/wp/v2/posts?" . http_build_query($params);
   [$ok, $status, $body, $headers] = http_get_headers_body($url);
-  if ($status === 400 && $page > 0) return [[], $page];
+  if ($status === 400 && $page > 0) return [[], $page, 0];
   if (!$ok || $status >= 400) fail(502, "$source HTTP $status");
   $posts = json_decode($body, true);
   if (!is_array($posts)) fail(502, "$source returned non-JSON");
   $totalPages = isset($headers["x-wp-totalpages"]) ? (int)$headers["x-wp-totalpages"] : 0;
   $galleries = [];
+  $rawCount = is_array($posts) ? count($posts) : 0;
   foreach ($posts as $p) {
     $title = decode_ent($p["title"]["rendered"] ?? ($p["slug"] ?? (string)$p["id"]));
     $imgs = extract_images($p["content"]["rendered"] ?? "");
@@ -267,8 +272,10 @@ function list_wp($source, $origin, $page, $search) {
     $rec = card_item($source, (string)$p["id"], $title, $thumb, $imgs ? count($imgs) : null, $p["link"] ?? ($origin . "/?p=" . $p["id"]), $p["date"] ?? "");
     if ($rec) $galleries[] = $rec;
   }
-  $pageCount = $totalPages ?: (count($galleries) ? $page + 2 : $page + 1);
-  return [$galleries, $pageCount];
+  if ($totalPages) $pageCount = $totalPages;
+  elseif ($rawCount > 0) $pageCount = $page + 2;
+  else $pageCount = $page + 1;
+  return [$galleries, $pageCount, $rawCount];
 }
 
 function detail_wp($source, $origin, $id) {
@@ -291,6 +298,7 @@ function detail_wp($source, $origin, $id) {
 /* ---- XXX ---- */
 function list_xxx($page, $search) {
   $q = trim($search);
+  $rawCount = 0;
   if ($q !== "") {
     $slug = rawurlencode($q);
     $url = $page > 0
@@ -313,14 +321,17 @@ function list_xxx($page, $search) {
       $thumb = strpos($m[3], "//") === 0 ? "https:" . $m[3] : $m[3];
       $title = decode_ent($m[4]);
       $pages = preg_match('/(\d+)\s*photos?/i', $title, $pm) ? (int)$pm[1] : null;
+      $rawCount++;
       $rec = card_item("hentaicosplay", $slug, $title, $thumb, $pages, "https://hentai-cosplay-xxx.com/image/{$slug}/");
       if ($rec) $galleries[] = $rec;
     }
   }
   $last = 0;
   if (preg_match_all('/\/page\/(\d+)\//', $body, $pm)) $last = max(array_map("intval", $pm[1]));
-  $pageCount = $last ?: (count($galleries) ? $page + 2 : $page + 1);
-  return [$galleries, $pageCount];
+  if ($last) $pageCount = $last;
+  elseif ($rawCount > 0) $pageCount = $page + 2;
+  else $pageCount = $page + 1;
+  return [$galleries, $pageCount, $rawCount];
 }
 
 function detail_xxx($id) {
@@ -360,9 +371,11 @@ $allowed = ["nekocosplay","cosplaytele","hentaicosplay","nicegirl4u","nudebird"]
 if (!in_array($source, $allowed, true)) fail(400, "unknown source");
 
 if ($action === "list") {
-  if ($source === "nekocosplay") [$galleries, $pageCount] = list_neko($page, $search);
-  elseif ($source === "hentaicosplay") [$galleries, $pageCount] = list_xxx($page, $search);
-  else [$galleries, $pageCount] = list_wp($source, $WP[$source], $page, $search);
+  if ($source === "nekocosplay") [$galleries, $pageCount, $rawCount] = list_neko($page, $search);
+  elseif ($source === "hentaicosplay") [$galleries, $pageCount, $rawCount] = list_xxx($page, $search);
+  else [$galleries, $pageCount, $rawCount] = list_wp($source, $WP[$source], $page, $search);
+  $rawCount = (int)$rawCount;
+  $pageCount = (int)$pageCount;
   echo json_encode([
     "ok" => true,
     "source" => $source,
@@ -371,6 +384,8 @@ if ($action === "list") {
     "pageCount" => $pageCount,
     "lastPage" => max(0, $pageCount - 1),
     "count" => count($galleries),
+    "rawCount" => $rawCount,
+    "hasMore" => ($page + 1) < $pageCount,
     "galleries" => $galleries,
   ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
   exit;

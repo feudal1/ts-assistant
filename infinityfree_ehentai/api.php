@@ -1,14 +1,36 @@
 <?php
 /**
  * Direct-connect E-Hentai API for feudal.ifree.page/ehentai/.
- * Doujinshi-only. Does not touch /eh/ (mesh PWA) or /cosplay/.
+ * Category switch via official f_cats bitmask (default Doujinshi). Does not touch /eh/ or /cosplay/.
  * e-hentai.org often replies HTTP 451 but still returns the gallery HTML.
  */
 @ini_set("display_errors", "0");
 @set_time_limit(55);
+if (!defined("EH_DIRECT_API")) define("EH_DIRECT_API", true);
 
 $UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36";
+$EH_SOURCE = "eh";
 $EH = "https://e-hentai.org";
+// Official EH/ExHentai f_cats: bits are categories to HIDE.
+// Live homepage cat_* ids (2026-11-23): Misc 1, Doujinshi 2, Manga 4,
+// Artist CG 8, Game CG 16, Image Set 32, Cosplay 64, Asian Porn 128,
+// Non-H 256, Western 512. Sum of all bits = 1023 (not 2046; Misc is not 1024).
+// Category-only mask = 1023 - bit. Doujinshi-only is 1021. Invalid masks
+// such as 2044 are ignored by EH (reset to 0 / all categories).
+$EH_CATS = [
+  "doujinshi" => ["bit" => 2, "label" => "Doujinshi", "pattern" => "/^doujinshi$/i"],
+  "manga" => ["bit" => 4, "label" => "Manga", "pattern" => "/^manga$/i"],
+  "artistcg" => ["bit" => 8, "label" => "Artist CG", "pattern" => "/^artist\s*cg/i"],
+  "gamecg" => ["bit" => 16, "label" => "Game CG", "pattern" => "/^game\s*cg/i"],
+  "imageset" => ["bit" => 32, "label" => "Image Set", "pattern" => "/^image\s*set/i"],
+  "cosplay" => ["bit" => 64, "label" => "Cosplay", "pattern" => "/^cosplay$/i"],
+  "asianporn" => ["bit" => 128, "label" => "Asian Porn", "pattern" => "/^asian\s*porn/i"],
+  "non-h" => ["bit" => 256, "label" => "Non-H", "pattern" => "/^non-?h$/i"],
+  "western" => ["bit" => 512, "label" => "Western", "pattern" => "/^western$/i"],
+  "misc" => ["bit" => 1, "label" => "Misc", "pattern" => "/^misc$/i"],
+];
+$EH_CATS_ALL = 1023;
+$EH_CATEGORY = "doujinshi";
 $F_CATS = "1021";
 $AI_SEARCH_EXCLUDES = [
   '-other:"ai generated"$',
@@ -19,7 +41,18 @@ $GAY_SEARCH_EXCLUDES = [
 ];
 $MAX_GALLERY_THUMB_PAGES = 40;
 
+init_eh_source();
+
 $action = isset($_GET["action"]) ? (string)$_GET["action"] : "";
+if (ex_login_required_for_action($action)) {
+  if ($action === "img" || $action === "thumb" || $action === "imgfile") {
+    header("Content-Type: application/json; charset=utf-8");
+    http_response_code(503);
+    echo json_encode(["ok" => false, "error" => "ExHentai 未配置登录"], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+    exit;
+  }
+  fail(503, "ExHentai 未配置登录");
+}
 if ($action === "img" || $action === "thumb" || $action === "imgfile") {
   handle_image_action($action);
   exit;
@@ -179,6 +212,112 @@ function gallery_hits_exclude_term($g, $term) {
   return false;
 }
 
+function parse_source_query() {
+  $raw = strtolower(trim((string)($_GET["source"] ?? "")));
+  if ($raw === "ex" || $raw === "exhentai") return "ex";
+  return "eh";
+}
+
+function init_eh_source() {
+  global $EH, $EH_SOURCE;
+  $EH_SOURCE = parse_source_query();
+  $EH = $EH_SOURCE === "ex" ? "https://exhentai.org" : "https://e-hentai.org";
+}
+
+function ex_cookie_include_paths() {
+  return [
+    __DIR__ . "/../../ex-eh-cookies.php",
+    __DIR__ . "/ex-eh-cookies.php",
+  ];
+}
+
+function load_ex_cookies() {
+  static $loaded = false;
+  static $cookies = [];
+  if ($loaded) return $cookies;
+  $loaded = true;
+  $allow = ["igneous" => true, "ipb_member_id" => true, "ipb_pass_hash" => true, "sk" => true];
+  foreach (ex_cookie_include_paths() as $path) {
+    $res = @include $path;
+    if (!is_array($res)) continue;
+    $out = [];
+    foreach ($res as $name => $value) {
+      $name = trim((string)$name);
+      $value = trim((string)$value);
+      if ($name === "" || $value === "") continue;
+      if (!isset($allow[$name])) continue;
+      if (preg_match('/[\r\n;]/', $value)) continue;
+      $out[$name] = $value;
+    }
+    if ($out) {
+      $cookies = $out;
+      break;
+    }
+  }
+  return $cookies;
+}
+
+function ex_cookies_configured() {
+  $c = load_ex_cookies();
+  return !empty($c["ipb_member_id"]) && !empty($c["ipb_pass_hash"]) && !empty($c["igneous"]);
+}
+
+function host_is_exhentai($host) {
+  $h = strtolower((string)$host);
+  return (bool)preg_match('/(^|\.)exhentai\.org$/', $h);
+}
+
+function url_is_exhentai($url) {
+  $host = parse_url((string)$url, PHP_URL_HOST);
+  return $host ? host_is_exhentai($host) : false;
+}
+
+function request_cookie_header($url) {
+  $parts = ["nw=1"];
+  if (url_is_exhentai($url)) {
+    foreach (load_ex_cookies() as $name => $value) {
+      $parts[] = $name . "=" . $value;
+    }
+  }
+  return implode("; ", $parts);
+}
+
+function ex_login_required_for_action($action) {
+  global $EH_SOURCE;
+  if ($EH_SOURCE !== "ex") return false;
+  if (ex_cookies_configured()) return false;
+  if ($action === "img" || $action === "thumb") {
+    $url = proxy_url_from_request();
+    return $url !== "" && url_is_exhentai($url);
+  }
+  return true;
+}
+
+function is_exhentai_failure($html, $status, $finalUrl = "") {
+  global $EH_SOURCE;
+  if ($EH_SOURCE !== "ex") return "";
+  $body = (string)$html;
+  $len = strlen(trim($body));
+  $final = (string)$finalUrl;
+  if ($final !== "" && preg_match('#https?://(?:www\.)?e-hentai\.org#i', $final) && !preg_match('#exhentai\.org#i', $final)) {
+    return "ExHentai 未登录，已跳转到 E-Hentai";
+  }
+  if (preg_match('/sad\s*panda|igneous=mystery/i', $body)) {
+    return "ExHentai 返回了 sad panda（登录无效或未授权）";
+  }
+  if (preg_match('/you (?:have )?to (?:log|sign) in|please log in|not logged in/i', $body)) {
+    return "ExHentai 未登录";
+  }
+  $looksOk = (bool)preg_match('/id="(?:searchbox|iw|gd2|gdt|gdc|img)"|class="gl1c|No hits found|Found(?:\s+about)?\s+[\d,]+\s+results/i', $body);
+  if (!$looksOk && $len < 400) {
+    return "ExHentai 返回了空白页（可能是 sad panda 或登录失败）";
+  }
+  if (!$looksOk && $len < 2500 && preg_match('/<img[^>]+/i', $body) && !preg_match('/glink|id="gdt"|id="gd2"/i', $body)) {
+    return "ExHentai 返回了 sad panda 页";
+  }
+  return "";
+}
+
 function is_challenge($html) {
   return (bool)preg_match('/just a moment|cf-browser-verification|attention required|checking your browser/i', (string)$html);
 }
@@ -189,6 +328,7 @@ function http_status_ok($status) {
 
 function http_get($url, $timeout = 20) {
   global $UA;
+  $cookie = request_cookie_header($url);
   if (function_exists("curl_init")) {
     $ch = curl_init($url);
     curl_setopt_array($ch, [
@@ -198,7 +338,7 @@ function http_get($url, $timeout = 20) {
       CURLOPT_TIMEOUT => $timeout,
       CURLOPT_CONNECTTIMEOUT => 10,
       CURLOPT_USERAGENT => $UA,
-      CURLOPT_COOKIE => "nw=1",
+      CURLOPT_COOKIE => $cookie,
       CURLOPT_HTTPHEADER => [
         "Accept: text/html,application/json;q=0.9,*/*;q=0.8",
         "Accept-Language: en-US,en;q=0.9",
@@ -216,7 +356,7 @@ function http_get($url, $timeout = 20) {
   $ctx = stream_context_create([
     "http" => [
       "method" => "GET",
-      "header" => "User-Agent: $UA\r\nAccept: text/html,application/json;q=0.9,*/*;q=0.8\r\nCookie: nw=1\r\n",
+      "header" => "User-Agent: $UA\r\nAccept: text/html,application/json;q=0.9,*/*;q=0.8\r\nCookie: $cookie\r\n",
       "timeout" => $timeout,
       "follow_location" => 1,
       "ignore_errors" => true,
@@ -235,20 +375,26 @@ function is_content_warning($html) {
 }
 
 function eh_fetch($url, $timeout = 20) {
-  [$ok, $status, $body, $err] = http_get($url, $timeout);
+  global $EH_SOURCE;
+  [$ok, $status, $body, $err, $final] = array_pad(http_get($url, $timeout), 5, "");
   if (!$ok) return [false, $status, "", $err ?: "fetch failed", true];
   // Flagged galleries first serve a warning interstitial; Cookie nw=1 should skip it.
   // If it still appears, retry with ?nw=always (302 + Set-Cookie) then the same cookie.
   if (is_content_warning($body)) {
     $retry = $url;
     $retry .= (strpos($url, "?") !== false ? "&" : "?") . "nw=always";
-    [$ok, $status, $body, $err] = http_get($retry, $timeout);
+    [$ok, $status, $body, $err, $final] = array_pad(http_get($retry, $timeout), 5, "");
     if (!$ok) return [false, $status, "", $err ?: "fetch failed", true];
     if (is_content_warning($body)) {
       return [false, 403, $body, "gallery is behind a content warning and could not be opened", true];
     }
   }
-  if (is_challenge($body)) return [false, 503, $body, "e-hentai returned a challenge page (datacenter IP may be blocked)", true];
+  $denied = is_exhentai_failure($body, $status, $final);
+  if ($denied !== "") return [false, 403, $body, $denied, true];
+  $challengeMsg = $EH_SOURCE === "ex"
+    ? "ExHentai 返回了验证页（机房 IP 可能被拦截）"
+    : "e-hentai returned a challenge page (datacenter IP may be blocked)";
+  if (is_challenge($body)) return [false, 503, $body, $challengeMsg, true];
   if (!http_status_ok($status)) {
     return [false, $status, $body, "upstream HTTP $status", $status >= 400];
   }
@@ -275,7 +421,7 @@ function merge_search($user, $opts = []) {
   $lower = strtolower($base);
   $parts = [];
   if ($base !== "") $parts[] = $base;
-  $excludeAi = !array_key_exists("excludeAi", $opts) || $opts["excludeAi"] !== false;
+  $excludeAi = !empty($opts["excludeAi"]);
   $excludeGay = !array_key_exists("excludeGay", $opts) || $opts["excludeGay"] !== false;
   $chineseOnly = !empty($opts["chineseOnly"]);
   $extras = [];
@@ -301,6 +447,7 @@ function merge_search($user, $opts = []) {
 }
 
 function parse_galleries($html) {
+  global $EH, $EH_SOURCE;
   $items = [];
   if (!preg_match_all('/<tr[^>]*>\s*<td class="gl1c[\s\S]*?<\/tr>/i', (string)$html, $rows)) {
     return $items;
@@ -337,7 +484,7 @@ function parse_galleries($html) {
       "gid" => (int)$gid,
       "token" => $token,
       "id" => $gid,
-      "source" => "eh",
+      "source" => $EH_SOURCE === "ex" ? "ex" : "eh",
       "title" => trim($title),
       "category" => trim($cat),
       "rating" => $rating,
@@ -345,7 +492,7 @@ function parse_galleries($html) {
       "posted" => $posted,
       "tags" => $tags,
       "path" => "/g/{$gid}/{$token}/",
-      "url" => "https://e-hentai.org/g/{$gid}/{$token}/",
+      "url" => "{$EH}/g/{$gid}/{$token}/",
       "thumb" => $thumb,
     ];
   }
@@ -354,8 +501,9 @@ function parse_galleries($html) {
 
 function gallery_passes($g, $opts = []) {
   $cat = trim((string)($g["category"] ?? ""));
-  if ($cat !== "" && !preg_match('/doujinshi/i', $cat)) return false;
-  $excludeAi = !array_key_exists("excludeAi", $opts) || $opts["excludeAi"] !== false;
+  $wantCat = $opts["category"] ?? "doujinshi";
+  if ($cat !== "" && !category_matches($cat, $wantCat)) return false;
+  $excludeAi = !empty($opts["excludeAi"]);
   $excludeGay = !array_key_exists("excludeGay", $opts) || $opts["excludeGay"] !== false;
   if ($excludeGay && preg_match('/^gay$/i', $cat)) return false;
   $title = (string)($g["title"] ?? "");
@@ -396,6 +544,27 @@ function gallery_is_chinese($g) {
   return true;
 }
 
+function highest_gid_from($html, $items = []) {
+  $high = 0;
+  foreach ($items as $g) {
+    $n = (int)($g["gid"] ?? 0);
+    if ($n > $high) $high = $n;
+  }
+  if (preg_match_all('#/g/(\d+)/#', (string)$html, $ms)) {
+    foreach ($ms[1] as $id) {
+      $n = (int)$id;
+      if ($n > $high) $high = $n;
+    }
+  }
+  return $high;
+}
+
+function list_has_more($html, $rawCount, $nextGid) {
+  if (preg_match('/id="(?:u|d)?next"[^>]*href=/i', (string)$html)) return $nextGid !== "";
+  if ($nextGid === "") return false;
+  return (int)$rawCount >= 10;
+}
+
 function extract_next_gid($html, $items) {
   if (preg_match('/id="(?:u|d)?next"[^>]*href="([^"]+)"/i', $html, $m)) {
     $href = html_entity_decode($m[1], ENT_QUOTES, "UTF-8");
@@ -408,48 +577,114 @@ function extract_next_gid($html, $items) {
   return "";
 }
 
+function parse_category_query() {
+  global $EH_CATS;
+  $raw = strtolower(trim((string)($_GET["category"] ?? $_GET["cat"] ?? "")));
+  $raw = str_replace(["_", " "], "-", $raw);
+  $aliases = [
+    "artist-cg" => "artistcg",
+    "game-cg" => "gamecg",
+    "image-set" => "imageset",
+    "asian" => "asianporn",
+    "asian-porn" => "asianporn",
+    "nonh" => "non-h",
+    "non_h" => "non-h",
+  ];
+  if (isset($aliases[$raw])) $raw = $aliases[$raw];
+  if ($raw !== "" && isset($EH_CATS[$raw])) return $raw;
+  return "doujinshi";
+}
+
+function f_cats_for_category($slug) {
+  global $EH_CATS, $EH_CATS_ALL;
+  if (!isset($EH_CATS[$slug])) $slug = "doujinshi";
+  $bit = (int)$EH_CATS[$slug]["bit"];
+  return (string)($EH_CATS_ALL - $bit);
+}
+
+function category_matches($catName, $slug) {
+  global $EH_CATS;
+  if (!isset($EH_CATS[$slug])) $slug = "doujinshi";
+  $pat = $EH_CATS[$slug]["pattern"];
+  return (bool)preg_match($pat, trim((string)$catName));
+}
+
 function handle_list() {
-  global $EH, $F_CATS;
+  global $EH, $EH_SOURCE, $F_CATS, $EH_CATS, $EH_CATS_ALL, $EH_CATEGORY;
   $searchRaw = trim((string)($_GET["search"] ?? $_GET["f_search"] ?? ""));
   $minRaw = $_GET["minRating"] ?? $_GET["f_srdd"] ?? "";
   $minRating = is_numeric($minRaw) ? (int)$minRaw : null;
   $next = preg_match('/^\d+$/', (string)($_GET["next"] ?? "")) ? (string)$_GET["next"] : "";
-  $excludeAi = parse_bool_query("excludeAi", true);
+  $wantRandom = parse_bool_query("random", false);
+  $excludeAi = parse_bool_query("excludeAi", false);
   $excludeGay = parse_bool_query("excludeGay", true);
   $chineseOnly = parse_bool_query("chinese", false);
   $customExcludes = parse_custom_excludes();
+  $EH_CATEGORY = parse_category_query();
+  $F_CATS = f_cats_for_category($EH_CATEGORY);
   $filterOpts = [
     "excludeAi" => $excludeAi,
     "excludeGay" => $excludeGay,
     "customExcludes" => $customExcludes,
     "chineseOnly" => $chineseOnly,
+    "category" => $EH_CATEGORY,
   ];
   $search = merge_search($searchRaw, $filterOpts);
 
-  $url = $EH . "/?f_cats=" . rawurlencode($F_CATS);
+  $baseUrl = $EH . "/?f_cats=" . rawurlencode($F_CATS);
   if ($minRating !== null && $minRating >= 2 && $minRating <= 5) {
-    $url .= "&f_srdd=" . $minRating;
+    $baseUrl .= "&f_srdd=" . $minRating;
   }
-  if ($search !== "") $url .= "&f_search=" . rawurlencode($search);
-  if ($next !== "") $url .= "&next=" . rawurlencode($next);
+  if ($search !== "") $baseUrl .= "&f_search=" . rawurlencode($search);
 
-  [$ok, $status, $html, $err] = eh_fetch($url, 25);
-  if (!$ok) fail($status >= 400 ? $status : 502, $err, ["blocked" => $status === 503, "upstream" => $status]);
-
-  $galleries = array_values(array_filter(parse_galleries($html), function ($g) use ($filterOpts) {
-    return gallery_passes($g, $filterOpts);
-  }));
-  if ($minRating !== null && $minRating >= 1) {
-    $galleries = array_values(array_filter($galleries, function ($g) use ($minRating) {
-      return ($g["rating"] ?? 0) + 1e-6 >= $minRating;
+  $applyFilters = function ($html) use ($filterOpts, $minRating) {
+    $galleries = array_values(array_filter(parse_galleries($html), function ($g) use ($filterOpts) {
+      return gallery_passes($g, $filterOpts);
     }));
+    if ($minRating !== null && $minRating >= 1) {
+      $galleries = array_values(array_filter($galleries, function ($g) use ($minRating) {
+        return ($g["rating"] ?? 0) + 1e-6 >= $minRating;
+      }));
+    }
+    return $galleries;
+  };
+
+  $jumpUsed = "";
+  $randomFallback = false;
+  $url = $baseUrl;
+  if ($wantRandom && $next === "") {
+    [$ok, $status, $headHtml, $err] = eh_fetch($baseUrl, 25);
+    if (!$ok) fail($status >= 400 ? $status : 502, $err, ["blocked" => $status === 503, "upstream" => $status]);
+    $high = highest_gid_from($headHtml, parse_galleries($headHtml));
+    $html = $headHtml;
+    if ($high > 1) {
+      $found = false;
+      for ($try = 0; $try < 3; $try++) {
+        $cand = (string)random_int(1, $high - 1);
+        $tryUrl = $baseUrl . "&next=" . rawurlencode($cand);
+        [$ok, $status, $tryHtml, $err] = eh_fetch($tryUrl, 25);
+        if (!$ok) fail($status >= 400 ? $status : 502, $err, ["blocked" => $status === 503, "upstream" => $status]);
+        $html = $tryHtml;
+        $jumpUsed = $cand;
+        $url = $tryUrl;
+        if ($applyFilters($tryHtml)) { $found = true; break; }
+      }
+      if (!$found) {
+        $html = $headHtml;
+        $url = $baseUrl;
+        $jumpUsed = "";
+        $randomFallback = true;
+      }
+    }
+  } else {
+    if ($next !== "") $url .= "&next=" . rawurlencode($next);
+    [$ok, $status, $html, $err] = eh_fetch($url, 25);
+    if (!$ok) fail($status >= 400 ? $status : 502, $err, ["blocked" => $status === 503, "upstream" => $status]);
   }
+
+  $galleries = $applyFilters($html);
   $nextGid = extract_next_gid($html, $galleries);
-  $hasMore = $nextGid !== "" && (count(parse_galleries($html)) > 0);
-  // If the next cursor equals the last item and the next link is missing, still allow a retry once via last gid.
-  if (preg_match('/id="(?:u|d)?next"[^>]*href=/i', $html)) $hasMore = $nextGid !== "";
-  elseif ($nextGid === "") $hasMore = false;
-  else $hasMore = count(parse_galleries($html)) >= 10;
+  $hasMore = list_has_more($html, count(parse_galleries($html)), $nextGid);
 
   $resultCount = null;
   if (preg_match('/Found(?:\s+about)?\s+([\d,]+)\s+results/i', $html, $m)) {
@@ -465,7 +700,7 @@ function handle_list() {
     "searchApplied" => $search,
     "f_cats" => $F_CATS,
     "filters" => [
-      "category" => "Doujinshi",
+      "category" => $EH_CATS[$EH_CATEGORY]["label"],
       "excludeAi" => $excludeAi,
       "excludeGay" => $excludeGay,
       "custom" => $customExcludes,
@@ -473,6 +708,11 @@ function handle_list() {
       "chineseOnly" => $chineseOnly,
     ],
     "resultCount" => $resultCount,
+    "source" => $EH_SOURCE,
+    "category" => $EH_CATEGORY,
+    "random" => $wantRandom,
+    "jump" => $jumpUsed,
+    "randomFallback" => $randomFallback,
   ]);
 }
 
@@ -551,7 +791,7 @@ function parse_gallery_html($html, $gid) {
 
 
 function handle_meta() {
-  global $EH;
+  global $EH, $EH_SOURCE;
   $gid = trim((string)($_GET["gid"] ?? $_GET["id"] ?? ""));
   $token = trim((string)($_GET["token"] ?? ""));
   if (!preg_match('/^\d+$/', $gid) || !preg_match('/^[a-f0-9]+$/i', $token)) {
@@ -567,11 +807,13 @@ function handle_meta() {
     "title" => $head["title"],
     "fileCount" => $head["fileCount"],
     "tags" => $head["tags"],
+    "source" => $EH_SOURCE,
+    "url" => $firstUrl,
   ]);
 }
 
 function handle_detail() {
-  global $EH, $MAX_GALLERY_THUMB_PAGES;
+  global $EH, $EH_SOURCE, $MAX_GALLERY_THUMB_PAGES;
   $gid = trim((string)($_GET["gid"] ?? $_GET["id"] ?? ""));
   $token = trim((string)($_GET["token"] ?? ""));
   if (!preg_match('/^\d+$/', $gid) || !preg_match('/^[a-f0-9]+$/i', $token)) {
@@ -617,6 +859,7 @@ function handle_detail() {
         "thumb" => $p["thumb"],
       ];
     }, $pages),
+    "source" => $EH_SOURCE,
   ]);
 }
 
@@ -679,6 +922,7 @@ function handle_image_json() {
 function allowed_img_host($host) {
   $h = strtolower((string)$host);
   if ($h === "ehgt.org" || $h === "e-hentai.org" || $h === "www.e-hentai.org") return true;
+  if ($h === "exhentai.org" || $h === "www.exhentai.org" || $h === "s.exhentai.org") return true;
   if (preg_match('/^[a-z0-9-]+\.hath\.network$/', $h)) return true;
   return false;
 }
@@ -692,6 +936,69 @@ function allowed_img_url($url) {
   $port = isset($p["port"]) ? (string)$p["port"] : "";
   if ($port !== "" && $port !== "80" && $port !== "443") return false;
   return allowed_img_host($p["host"]);
+}
+
+/** s.exhentai.org list thumbs 403 unless Referer is e-hentai.org or exhentai.org. */
+function image_referer_for($url) {
+  return url_is_exhentai($url) ? "https://exhentai.org/" : "https://e-hentai.org/";
+}
+
+/**
+ * Downscale list previews only (action=thumb). Official /w/*.webp thumbs are ~250px;
+ * the card grid is minmax(160px). Reader img/imgfile is not resized.
+ */
+function resize_list_thumb($body, $ctype) {
+  if (!is_string($body) || $body === "" || !function_exists("imagecreatefromstring")) {
+    return [$body, $ctype];
+  }
+  $src = @imagecreatefromstring($body);
+  if ($src === false) return [$body, $ctype];
+  $w = imagesx($src);
+  $h = imagesy($src);
+  if ($w < 1 || $h < 1) {
+    imagedestroy($src);
+    return [$body, $ctype];
+  }
+  $maxW = 160;
+  $scale = $w > $maxW ? ($maxW / $w) : 1.0;
+  $nw = max(1, (int)round($w * $scale));
+  $nh = max(1, (int)round($h * $scale));
+  $dst = imagecreatetruecolor($nw, $nh);
+  if ($dst === false) {
+    imagedestroy($src);
+    return [$body, $ctype];
+  }
+  imagealphablending($dst, false);
+  imagesavealpha($dst, true);
+  $transparent = imagecolorallocatealpha($dst, 0, 0, 0, 127);
+  imagefilledrectangle($dst, 0, 0, $nw, $nh, $transparent);
+  imagecopyresampled($dst, $src, 0, 0, 0, 0, $nw, $nh, $w, $h);
+
+  $out = "";
+  $outCtype = $ctype;
+  ob_start();
+  $ok = false;
+  if (function_exists("imagewebp")) {
+    $ok = imagewebp($dst, null, 70);
+    $outCtype = "image/webp";
+  }
+  if (!$ok) {
+    if (ob_get_length() !== false) ob_clean();
+    $bg = imagecreatetruecolor($nw, $nh);
+    $white = imagecolorallocate($bg, 255, 255, 255);
+    imagefilledrectangle($bg, 0, 0, $nw, $nh, $white);
+    imagealphablending($bg, true);
+    imagecopy($bg, $dst, 0, 0, 0, 0, $nw, $nh);
+    $ok = imagejpeg($bg, null, 70);
+    $outCtype = "image/jpeg";
+    imagedestroy($bg);
+  }
+  $out = ob_get_clean();
+  imagedestroy($src);
+  imagedestroy($dst);
+  if (!$ok || !is_string($out) || $out === "") return [$body, $ctype];
+  if (strlen($out) >= strlen($body) && $scale >= 0.99) return [$body, $ctype];
+  return [$out, $outCtype];
 }
 
 function proxy_url_from_request() {
@@ -737,13 +1044,19 @@ function handle_image_action($action) {
   while ($hops < 5) {
     $locHeader = "";
     $ch = curl_init($current);
+    $referer = image_referer_for($current);
     curl_setopt_array($ch, [
       CURLOPT_RETURNTRANSFER => true,
       CURLOPT_FOLLOWLOCATION => false,
       CURLOPT_TIMEOUT => 30,
       CURLOPT_CONNECTTIMEOUT => 10,
       CURLOPT_USERAGENT => $UA,
-      CURLOPT_HTTPHEADER => ["Accept: image/avif,image/webp,image/*,*/*;q=0.8"],
+      CURLOPT_COOKIE => request_cookie_header($current),
+      CURLOPT_REFERER => $referer,
+      CURLOPT_HTTPHEADER => [
+        "Accept: image/avif,image/webp,image/*,*/*;q=0.8",
+        "Referer: " . $referer,
+      ],
       CURLOPT_SSL_VERIFYPEER => true,
       CURLOPT_HEADERFUNCTION => function ($ch, $line) use (&$locHeader) {
         if (stripos($line, "Location:") === 0) {
@@ -783,6 +1096,9 @@ function handle_image_action($action) {
     http_response_code(502);
     echo json_encode(["ok" => false, "error" => "upstream did not return an image"], JSON_UNESCAPED_UNICODE);
     return;
+  }
+  if ($action === "thumb") {
+    [$body, $ctype] = resize_list_thumb($body, $ctype);
   }
   header("Content-Type: " . ($ctype ?: "image/jpeg"));
   header("Cache-Control: public, max-age=604800");

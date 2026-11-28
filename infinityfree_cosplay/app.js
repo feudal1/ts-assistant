@@ -52,7 +52,6 @@
   const savedTitle = $("savedTitle");
   const savedMeta = $("savedMeta");
   const historyBtn = $("historyBtn");
-  const favBtn = $("favBtn");
   const koreanBtn = $("koreanBtn");
   const readerEl = $("reader");
   const readerTitle = $("readerTitle");
@@ -127,13 +126,39 @@
     return list;
   }
 
+
+  function markPageTabs(which) {
+    const homeTab = $("homeTab");
+    const favTab = $("favTab");
+    const onHome = which === "home" || which === "list";
+    const onFav = which === "fav" || which === "favorites";
+    if (homeTab) {
+      homeTab.classList.toggle("is-active", onHome);
+      homeTab.setAttribute("aria-selected", onHome ? "true" : "false");
+    }
+    if (favTab) {
+      favTab.classList.toggle("is-active", onFav);
+      favTab.setAttribute("aria-selected", onFav ? "true" : "false");
+    }
+    const back = $("backListBtn");
+    if (back) back.hidden = onFav;
+  }
+  function updateFavTabCount() {
+    const favTab = $("favTab");
+    if (!favTab) return;
+    let n = 0;
+    try { n = readFavorites().length; } catch { n = 0; }
+    favTab.textContent = n ? `收藏 (${n})` : "收藏";
+  }
   function updateSavedButtons() {
     const h = readHistory().length;
     const f = readFavorites().length;
     historyBtn.textContent = h ? `历史 (${h})` : "历史";
-    favBtn.textContent = f ? `收藏 (${f})` : "收藏";
     historyBtn.classList.toggle("is-active", state.view === "history");
-    favBtn.classList.toggle("is-active", state.view === "favorites");
+    updateFavTabCount();
+    if (state.view === "favorites") markPageTabs("fav");
+    else if (state.view === "history") markPageTabs("history");
+    else markPageTabs("home");
     if (koreanBtn) {
       koreanBtn.classList.toggle("is-active", state.koreanOnly);
       koreanBtn.setAttribute("aria-pressed", state.koreanOnly ? "true" : "false");
@@ -235,10 +260,57 @@
     return wrap;
   }
 
+  let listQueuedAppend = false;
+  let retryTimer = 0;
+
+  function sentinelVisible() {
+    if (!sentinel || state.view !== "list" || (listView && listView.hidden)) return false;
+    const rect = sentinel.getBoundingClientRect();
+    const margin = 800;
+    return rect.top < (window.innerHeight || 0) + margin && rect.bottom > -margin;
+  }
+
+  function scheduleRetry(delay) {
+    if (retryTimer) clearTimeout(retryTimer);
+    retryTimer = setTimeout(() => {
+      retryTimer = 0;
+      queueAppendOrContinue();
+    }, Math.max(0, delay || 0));
+  }
+
+  function queueAppendOrContinue() {
+    if (state.view !== "list") return;
+    if (!state.hasMore) return;
+    if (state.loading) {
+      listQueuedAppend = true;
+      return;
+    }
+    if (listQueuedAppend || sentinelVisible()) {
+      listQueuedAppend = false;
+      loadList({ append: true });
+    }
+  }
+
+  function pageIsExhausted(data, page) {
+    if (data && typeof data.hasMore === "boolean") return data.hasMore === false;
+    if (typeof data.lastPage === "number") return page >= data.lastPage;
+    if (typeof data.pageCount === "number") return page >= Math.max(0, data.pageCount - 1);
+    const raw = typeof data.rawCount === "number" ? data.rawCount : (data.galleries || []).length;
+    return raw === 0;
+  }
+
   async function loadList({ append = false } = {}) {
-    if (state.loading) return;
+    if (state.loading) {
+      if (append) listQueuedAppend = true;
+      return;
+    }
+    if (append && state.view !== "list") return;
     if (append && !state.hasMore) return;
-    if (append && Date.now() < state.failUntil) return;
+    if (append && Date.now() < state.failUntil) {
+      listQueuedAppend = true;
+      scheduleRetry(state.failUntil - Date.now() + 50);
+      return;
+    }
     state.loading = true;
     errorEl.textContent = "";
     if (!append) {
@@ -259,8 +331,8 @@
     const startPage = state.page + 1;
     try {
       const fresh = [];
-      let lastRawCount = 0;
       let lastPageFetched = startPage;
+      let endOfCatalog = false;
       for (let step = 0; step < maxPages; step += 1) {
         const page = startPage + step;
         const data = await (await fetch(apiUrl({
@@ -271,7 +343,6 @@
         }))).json();
         if (!data.ok) throw new Error(data.error || "加载失败");
         let list = data.galleries || [];
-        lastRawCount = list.length;
         if (typeof data.lastPage === "number") state.lastPage = data.lastPage;
         else if (typeof data.pageCount === "number") state.lastPage = Math.max(0, data.pageCount - 1);
         if (korean) list = list.filter((g) => hasHangulText(g && g.title));
@@ -284,8 +355,10 @@
           fresh.push(g);
         });
         lastPageFetched = page;
-        const exhausted = lastRawCount === 0 || (state.lastPage != null && page >= state.lastPage);
-        if (exhausted) break;
+        if (pageIsExhausted(data, page)) {
+          endOfCatalog = true;
+          break;
+        }
         if (korean && fresh.length >= KOREAN_FETCH_TARGET) break;
       }
       state.page = lastPageFetched;
@@ -301,22 +374,24 @@
         fresh.forEach((g) => frag.appendChild(cardEl(g)));
         gridEl.appendChild(frag);
       }
-      const noMore = lastRawCount === 0 || (state.lastPage != null && lastPageFetched >= state.lastPage);
-      state.hasMore = !noMore;
+      state.hasMore = !endOfCatalog;
       if (!state.items.length) {
         gridEl.innerHTML = `<p class="empty">${korean ? "没有标题带韩文的条目" : "没有匹配的画廊"}</p>`;
       }
       statusEl.textContent = statusText();
-      moreEl.textContent = state.hasMore ? "" : (state.items.length ? "已全部加载" : "");
+      moreEl.textContent = state.hasMore ? (append ? "" : "") : (state.items.length ? "已全部加载" : "");
+      if (state.hasMore) moreEl.textContent = moreEl.textContent || "下滑加载更多";
     } catch (err) {
       errorEl.textContent = err && err.message ? err.message : String(err);
       statusEl.textContent = "加载失败";
-      moreEl.textContent = append ? "加载失败，稍后再滑可重试" : "";
-      if (!append) state.hasMore = false;
-      else state.failUntil = Date.now() + 2000;
+      moreEl.textContent = "加载失败，稍后将自动重试";
+      state.hasMore = true;
+      state.failUntil = Date.now() + 2000;
+      scheduleRetry(2050);
     } finally {
       state.loading = false;
       statusEl.textContent = statusText();
+      queueAppendOrContinue();
     }
   }
 
@@ -480,7 +555,16 @@
     resetAndLoad();
   });
   historyBtn.addEventListener("click", () => openSaved("history"));
-  favBtn.addEventListener("click", () => openSaved("favorites"));
+
+  const homeTab = $("homeTab");
+  const favTab = $("favTab");
+  if (homeTab) {
+    homeTab.addEventListener("click", () => {
+      if (state.view === "list") return;
+      leaveSaved();
+    });
+  }
+  if (favTab) favTab.addEventListener("click", () => openSaved("favorites"));
   koreanBtn.addEventListener("click", () => {
     state.koreanOnly = !state.koreanOnly;
     persistKoreanOnly(state.koreanOnly);
@@ -511,11 +595,18 @@
   const io = new IntersectionObserver(
     (entries) => {
       if (state.view !== "list") return;
-      if (entries.some((en) => en.isIntersecting)) loadList({ append: true });
+      if (entries.some((en) => en.isIntersecting)) queueAppendOrContinue();
     },
     { rootMargin: "800px 0px" },
   );
   io.observe(sentinel);
+  if (moreEl) {
+    moreEl.style.cursor = "pointer";
+    moreEl.addEventListener("click", () => {
+      if (state.view !== "list" || !state.hasMore || state.loading) return;
+      loadList({ append: true });
+    });
+  }
 
   markSource();
   updateSavedButtons();

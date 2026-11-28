@@ -8,7 +8,7 @@ header("X-Robots-Tag: noindex, nofollow");
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Cosplay 直连图库</title>
-  <link rel="stylesheet" href="style.css?v=20261118-korean">
+  <link rel="stylesheet" href="style.css?v=20261128-favtab">
 </head>
 <body>
   <div class="shell">
@@ -24,12 +24,15 @@ header("X-Robots-Tag: noindex, nofollow");
         <button type="button" id="homeBtn">首页</button>
         <button type="button" id="reloadBtn">刷新</button>
         <button type="button" id="historyBtn">历史</button>
-        <button type="button" id="favBtn">收藏</button>
         <button type="button" id="koreanBtn" title="只显示标题里带韩文的条目，哪怕只有几个字">只要韩文</button>
         <span class="muted" id="status"></span>
       </form>
       <p class="error" id="error"></p>
     </header>
+    <nav class="page-tabs" id="pageTabs" role="tablist" aria-label="页面">
+      <button type="button" class="page-tab is-active" id="homeTab" role="tab" aria-selected="true" aria-controls="listView">首页</button>
+      <button type="button" class="page-tab" id="favTab" role="tab" aria-selected="false" aria-controls="savedView">收藏</button>
+    </nav>
     <section class="saved" id="savedView" hidden>
       <div class="saved-head">
         <button type="button" id="backListBtn">返回列表</button>
@@ -53,6 +56,6 @@ header("X-Robots-Tag: noindex, nofollow");
     </div>
     <div class="reader-scroll" id="readerPages"></div>
   </div>
-  <script src="app.js?v=20261118-korean"></script>
+  <script src="app.js?v=20261128-favtab"></script>
 </body>
 </html>

@@ -37,6 +37,87 @@
     } catch { /* ignore */ }
   }
 
+  const SOURCE_KEY = "ehentai.direct.source.v1";
+  function normalizeSource(v) {
+    const s = String(v || "").toLowerCase();
+    return s === "ex" || s === "exhentai" ? "ex" : "eh";
+  }
+  function readSource() {
+    try {
+      return normalizeSource(localStorage.getItem(SOURCE_KEY));
+    } catch {
+      return "eh";
+    }
+  }
+  function persistSource(v) {
+    try {
+      localStorage.setItem(SOURCE_KEY, normalizeSource(v));
+    } catch { /* ignore */ }
+  }
+  function gallerySource(g) {
+    if (g && g.source) return normalizeSource(g.source);
+    const url = g && g.url ? String(g.url) : "";
+    if (/exhentai\.org/i.test(url)) return "ex";
+    if (/e-hentai\.org/i.test(url)) return "eh";
+    return state && state.source ? normalizeSource(state.source) : "eh";
+  }
+  function galleryHost(source) {
+    return normalizeSource(source) === "ex" ? "https://exhentai.org" : "https://e-hentai.org";
+  }
+  function galleryOriginUrl(g) {
+    const url = g && g.url ? String(g.url) : "";
+    if (/^https?:\/\/(?:www\.)?(?:exhentai|e-hentai)\.org\/g\//i.test(url)) return url;
+    const gid = g && (g.gid || g.id);
+    const token = g && g.token;
+    if (!gid || !token) return "";
+    return `${galleryHost(gallerySource(g))}/g/${gid}/${token}/`;
+  }
+
+  const CATEGORY_KEY = "ehentai.direct.category.v1";
+  const CATEGORIES = [
+    { id: "doujinshi", label: "同人", official: "Doujinshi" },
+    { id: "manga", label: "漫画", official: "Manga" },
+    { id: "artistcg", label: "画师CG", official: "Artist CG" },
+    { id: "gamecg", label: "游戏CG", official: "Game CG" },
+    { id: "western", label: "西方", official: "Western" },
+    { id: "non-h", label: "非H", official: "Non-H" },
+    { id: "imageset", label: "图集", official: "Image Set" },
+    { id: "cosplay", label: "Cosplay", official: "Cosplay" },
+    { id: "asianporn", label: "亚洲", official: "Asian Porn" },
+    { id: "misc", label: "Misc", official: "Misc" },
+  ];
+  const CATEGORY_IDS = new Set(CATEGORIES.map((c) => c.id));
+  function normalizeCategory(v) {
+    let s = String(v || "").toLowerCase().trim();
+    s = s.replace(/[\s_]+/g, "-");
+    const aliases = {
+      "artist-cg": "artistcg",
+      "game-cg": "gamecg",
+      "image-set": "imageset",
+      asian: "asianporn",
+      "asian-porn": "asianporn",
+      nonh: "non-h",
+      "non_h": "non-h",
+    };
+    if (aliases[s]) s = aliases[s];
+    return CATEGORY_IDS.has(s) ? s : "doujinshi";
+  }
+  function readCategory() {
+    try { return normalizeCategory(localStorage.getItem(CATEGORY_KEY)); }
+    catch { return "doujinshi"; }
+  }
+  function persistCategory(v) {
+    try { localStorage.setItem(CATEGORY_KEY, normalizeCategory(v)); } catch { /* ignore */ }
+  }
+  function categoryInfo(id) {
+    const want = normalizeCategory(id);
+    return CATEGORIES.find((c) => c.id === want) || CATEGORIES[0];
+  }
+  function categoryLabel(id) {
+    const c = categoryInfo(id == null ? (state && state.category) : id);
+    return c.official;
+  }
+
   const FILTERS_KEY = "eh.contentFilters.v1";
   const MAX_CUSTOM_TERM_LEN = 80;
   const MAX_CUSTOM_TERMS = 30;
@@ -68,7 +149,7 @@
   function normalizeContentFilters(raw) {
     const src = raw && typeof raw === "object" ? raw : {};
     return {
-      excludeAi: src.excludeAi !== false,
+      excludeAi: src.excludeAi === true,
       excludeGay: src.excludeGay !== false,
       custom: sanitizeCustomTerms(src.custom),
     };
@@ -76,10 +157,10 @@
   function readContentFilters() {
     try {
       const raw = localStorage.getItem(FILTERS_KEY);
-      if (!raw) return { excludeAi: true, excludeGay: true, custom: [] };
+      if (!raw) return { excludeAi: false, excludeGay: true, custom: [] };
       return normalizeContentFilters(JSON.parse(raw));
     } catch {
-      return { excludeAi: true, excludeGay: true, custom: [] };
+      return { excludeAi: false, excludeGay: true, custom: [] };
     }
   }
   function persistContentFilters(filters) {
@@ -105,25 +186,27 @@
   }
   function contentFilterSummary(filters) {
     const parts = [];
-    parts.push(CONTENT_KIND === "manga" ? "仅中文 Manga" : "仅 Doujinshi");
+    parts.push("仅 " + categoryLabel());
     if (filters.excludeAi && filters.excludeGay) parts.push("已排除 AI Generated / Gay（yaoi）");
     else if (filters.excludeAi) parts.push("已排除 AI Generated");
     else if (filters.excludeGay) parts.push("已排除 Gay（yaoi）");
     if (filters.custom.length) parts.push(`已排除 ${filters.custom.length} 项自定义`);
     if (state.chineseOnly) parts.push("仅中文翻译");
+    parts.push(state.source === "ex" ? "图源 ExHentai" : "图源 E-Hentai");
     parts.push("已过滤疑似未成年标签");
     return `用本地网络打开，不经过组网。${parts.join(" · ")}。图片来自原站。`;
   }
   function emptyHint(filters) {
-    const head = CONTENT_KIND === "manga" ? "仅中文 Manga" : "仅 Doujinshi";
+    const head = "仅 " + categoryLabel();
     const excl = [];
     if (filters.excludeAi) excl.push("AI");
     if (filters.excludeGay) excl.push("Gay");
     if (filters.custom.length) excl.push(`${filters.custom.length} 项自定义`);
     if (CONTENT_KIND === "manga") excl.push("疑似未成年标签");
     const zh = state.chineseOnly ? "，仅中文翻译" : "";
-    if (!excl.length) return `没有匹配的画廊（${head}${zh}）`;
-    return `没有匹配的画廊（${head}，已排除 ${excl.join(" / ")}${zh}）`;
+    const src = state.source === "ex" ? "，ExHentai" : "";
+    if (!excl.length) return `没有匹配的画廊（${head}${zh}${src}）`;
+    return `没有匹配的画廊（${head}，已排除 ${excl.join(" / ")}${zh}${src}）`;
   }
   function compactFilterSummary(filters) {
     if (filters.excludeAi || filters.excludeGay || filters.custom.length) {
@@ -140,7 +223,9 @@
     search: "",
     minRating: readMinRating(),
     chineseOnly: readChineseOnly(),
-    contentFilters: { excludeAi: true, excludeGay: true, custom: [] },
+    source: readSource(),
+    category: readCategory(),
+    contentFilters: { excludeAi: false, excludeGay: true, custom: [] },
     next: "",
     loading: false,
     hasMore: true,
@@ -148,6 +233,7 @@
     items: [],
     view: "list",
     readerPushed: false,
+    randomJump: false,
   };
   const seen = new Set();
 
@@ -163,21 +249,34 @@
   const savedTitle = $("savedTitle");
   const savedMeta = $("savedMeta");
   const historyBtn = $("historyBtn");
-  const favBtn = $("favBtn");
   const readerEl = $("reader");
   const readerTitle = $("readerTitle");
   const readerPages = $("readerPages");
+  const readerTags = $("readerTags");
   const readerOrigin = $("readerOrigin");
   const readerMeta = $("readerMeta");
   const readerAuthors = $("readerAuthors");
   const sentinel = $("sentinel");
   const starsEl = $("stars");
+  const catsEl = $("cats");
   const chineseBtn = $("chineseBtn");
+  const exSourceBtn = $("exSourceBtn");
+  const randomBtn = $("randomBtn");
 
 
   function authorOnlyTags(tags) {
     return (Array.isArray(tags) ? tags : []).map((t) => String(t)).filter((t) => /^(artist|group)\s*:/i.test(t.trim()));
   }
+  function parseEhTag(raw) {
+    const m = /^([a-z0-9][a-z0-9_]*)\s*:\s*(.+)$/i.exec(String(raw || "").trim());
+    if (!m) return null;
+    const namespace = m[1].toLowerCase();
+    const name = m[2].trim().replace(/^["']+|["']+$/g, "");
+    if (!name) return null;
+    const query = `${namespace}:"${name.replace(/"/g, "")}"$`;
+    return { namespace, name, query };
+  }
+  const TAG_NS_ORDER = ["reclass", "language", "parody", "character", "group", "artist", "cosplayer", "male", "female", "mixed", "other"];
   function authorTagsFrom(tags) {
     const out = [];
     const seen = new Set();
@@ -187,18 +286,29 @@
       ...list.filter((t) => /^group\s*:/i.test(String(t || ""))),
     ];
     for (const raw of ordered) {
-      const m = /^(artist|group)\s*:\s*(.+)$/i.exec(String(raw || "").trim());
-      if (!m) continue;
-      const namespace = m[1].toLowerCase();
-      const name = m[2].trim().replace(/^"+|"+$/g, "");
-      if (!name) continue;
-      const query = `${namespace}:"${name.replace(/"/g, "")}"`;
-      const key = query.toLowerCase();
+      const parsed = parseEhTag(raw);
+      if (!parsed || (parsed.namespace !== "artist" && parsed.namespace !== "group")) continue;
+      const key = parsed.query.toLowerCase();
       if (seen.has(key)) continue;
       seen.add(key);
-      out.push({ namespace, name, query });
+      out.push(parsed);
     }
     return out.slice(0, 4);
+  }
+  function groupedGalleryTags(tags) {
+    const groups = new Map();
+    const seen = new Set();
+    for (const raw of Array.isArray(tags) ? tags : []) {
+      const parsed = parseEhTag(raw);
+      if (!parsed) continue;
+      const key = parsed.query.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      if (!groups.has(parsed.namespace)) groups.set(parsed.namespace, []);
+      groups.get(parsed.namespace).push(parsed);
+    }
+    const order = [...TAG_NS_ORDER, ...[...groups.keys()].filter((ns) => !TAG_NS_ORDER.includes(ns)).sort()];
+    return order.filter((ns) => groups.has(ns)).map((ns) => ({ namespace: ns, tags: groups.get(ns) }));
   }
   function authorButtonsEl(tags) {
     const authors = authorTagsFrom(tags);
@@ -227,7 +337,65 @@
     if (!row) return;
     [...row.children].forEach((child) => readerAuthors.appendChild(child));
   }
-  function searchByAuthor(query) {
+  function renderReaderTags(tags, g) {
+    if (!readerTags) return;
+    readerTags.innerHTML = "";
+    const gallery = g || readerGallery;
+    const groups = groupedGalleryTags(tags);
+    const head = document.createElement("div");
+    head.className = "reader-tags-head";
+    const heading = document.createElement("div");
+    heading.className = "reader-tags-heading";
+    heading.textContent = "标签";
+    head.appendChild(heading);
+    if (gallery && (gallery.id || gallery.gid) && gallery.token) {
+      const fav = document.createElement("button");
+      fav.type = "button";
+      fav.className = "fav-btn reader-fav-btn";
+      fav.setAttribute("data-key", itemKey(gallery));
+      fav.addEventListener("click", (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        toggleFavorite(gallery);
+      });
+      head.appendChild(fav);
+    }
+    readerTags.appendChild(head);
+    if (!groups.length) {
+      readerTags.hidden = false;
+      refreshStars();
+      return;
+    }
+    groups.forEach((group) => {
+      const row = document.createElement("div");
+      row.className = "reader-tag-ns";
+      const label = document.createElement("div");
+      label.className = "reader-tag-ns-label";
+      label.textContent = group.namespace;
+      row.appendChild(label);
+      const chips = document.createElement("div");
+      chips.className = "reader-tag-ns-tags";
+      group.tags.forEach((tag) => {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "reader-tag-chip";
+        b.textContent = tag.name;
+        b.title = `搜索 ${tag.query}`;
+        b.setAttribute("aria-label", `搜索标签 ${tag.namespace}:${tag.name}`);
+        b.addEventListener("click", (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          searchByTag(tag.query);
+        });
+        chips.appendChild(b);
+      });
+      row.appendChild(chips);
+      readerTags.appendChild(row);
+    });
+    readerTags.hidden = false;
+    refreshStars();
+  }
+  function searchByTag(query) {
     const q = String(query || "").trim();
     if (!q) return;
     if (!readerEl.hidden) hideReader();
@@ -242,6 +410,9 @@
     qEl.value = q;
     state.search = q;
     resetAndLoad();
+  }
+  function searchByAuthor(query) {
+    searchByTag(query);
   }
 
   function itemKey(g) {
@@ -281,7 +452,8 @@
       token: g.token,
       title: g.title || "",
       thumb: g.thumb || "",
-      url: g.url || (g.gid || g.id ? `https://e-hentai.org/g/${g.gid || g.id}/${g.token}/` : ""),
+      source: gallerySource(g),
+      url: galleryOriginUrl(g),
       pages: g.pages ?? g.fileCount ?? null,
       posted: g.posted || "",
     };
@@ -311,13 +483,39 @@
     return list;
   }
 
+
+  function markPageTabs(which) {
+    const homeTab = $("homeTab");
+    const favTab = $("favTab");
+    const onHome = which === "home" || which === "list";
+    const onFav = which === "fav" || which === "favorites";
+    if (homeTab) {
+      homeTab.classList.toggle("is-active", onHome);
+      homeTab.setAttribute("aria-selected", onHome ? "true" : "false");
+    }
+    if (favTab) {
+      favTab.classList.toggle("is-active", onFav);
+      favTab.setAttribute("aria-selected", onFav ? "true" : "false");
+    }
+    const back = $("backListBtn");
+    if (back) back.hidden = onFav;
+  }
+  function updateFavTabCount() {
+    const favTab = $("favTab");
+    if (!favTab) return;
+    let n = 0;
+    try { n = readFavorites().length; } catch { n = 0; }
+    favTab.textContent = n ? `收藏 (${n})` : "收藏";
+  }
   function updateSavedButtons() {
     const h = readHistory().length;
     const f = readFavorites().length;
     historyBtn.textContent = h ? `历史 (${h})` : "历史";
-    favBtn.textContent = f ? `收藏 (${f})` : "收藏";
     historyBtn.classList.toggle("is-active", state.view === "history");
-    favBtn.classList.toggle("is-active", state.view === "favorites");
+    updateFavTabCount();
+    if (state.view === "favorites") markPageTabs("fav");
+    else if (state.view === "history") markPageTabs("history");
+    else markPageTabs("home");
   }
 
   function refreshStars() {
@@ -325,10 +523,12 @@
       const k = btn.getAttribute("data-key");
       const [gid, token] = (k || "").split(":");
       const on = isFavorite({ gid, token });
-      btn.textContent = on ? "★" : "☆";
+      const reader = btn.classList.contains("reader-fav-btn");
+      btn.textContent = reader ? (on ? "★ 已收藏" : "☆ 收藏") : (on ? "★" : "☆");
       btn.classList.toggle("is-active", on);
       btn.title = on ? "取消收藏" : "加入收藏";
       btn.setAttribute("aria-pressed", on ? "true" : "false");
+      btn.setAttribute("aria-label", on ? "取消收藏" : "加入收藏");
     });
   }
 
@@ -341,6 +541,16 @@
     });
   }
 
+  function markCategory() {
+    if (!catsEl) return;
+    const cur = normalizeCategory(state.category);
+    [...catsEl.querySelectorAll("button[data-cat]")].forEach((b) => {
+      const on = normalizeCategory(b.getAttribute("data-cat")) === cur;
+      b.classList.toggle("is-active", on);
+      b.setAttribute("aria-pressed", on ? "true" : "false");
+    });
+  }
+
   function markChinese() {
     if (!chineseBtn) return;
     chineseBtn.classList.toggle("is-active", state.chineseOnly);
@@ -348,9 +558,18 @@
     chineseBtn.title = state.chineseOnly ? "关闭中文筛选（显示全部语言）" : "只显示中文翻译";
   }
 
+  function markSource() {
+    if (!exSourceBtn) return;
+    const on = state.source === "ex";
+    exSourceBtn.classList.toggle("is-active", on);
+    exSourceBtn.setAttribute("aria-pressed", on ? "true" : "false");
+    exSourceBtn.title = on ? "切回 E-Hentai 图源" : "切换到 ExHentai 图源";
+  }
+
   function apiUrl(params) {
     const u = new URL("api.php", window.location.href);
-    Object.entries(params).forEach(([k, v]) => {
+    const merged = { source: state.source || "eh", ...(params || {}) };
+    Object.entries(merged).forEach(([k, v]) => {
       if (k === "exclude" && Array.isArray(v)) {
         v.forEach((term) => {
           if (term) u.searchParams.append("exclude", String(term));
@@ -364,10 +583,9 @@
 
   function thumbSrc(url) {
     if (!url) return "";
-    if (/^https?:\/\/ehgt\.org\//i.test(url) || /^https?:\/\/s\.exhentai\.org\//i.test(url)) {
-      return url;
-    }
-    return url;
+    // Always same-origin proxy. s.exhentai.org 403s without an EH/EX Referer,
+    // and a page Referer from this site is also rejected.
+    return apiUrl({ action: "thumb", u: url });
   }
   function thumbFallback(url) {
     if (!url) return "";
@@ -378,8 +596,11 @@
     const q = state.search ? ` · 搜索「${state.search}」` : "";
     const star = state.minRating != null ? ` · ≥ ${state.minRating}★` : " · 不限星级";
     const zh = state.chineseOnly ? " · 仅中文" : "";
+    const src = state.source === "ex" ? " · ExHentai" : " · E-Hentai";
+    const rnd = state.randomJump ? " · 随机位置" : " · 按时间";
+    const cat = " · " + categoryLabel();
     const tail = state.loading ? " · 加载中…" : state.hasMore ? "" : " · 已全部加载";
-    return `按时间 · 已加载 ${state.items.length} 条${star}${zh}${q}${tail}`;
+    return `${rnd} · 已加载 ${state.items.length} 条${cat}${star}${zh}${src}${q}${tail}`;
   }
 
 
@@ -580,7 +801,7 @@
     return wrap;
   }
 
-  async function loadList({ append = false } = {}) {
+  async function loadList({ append = false, random = false } = {}) {
     if (state.loading) return;
     if (append && !state.hasMore) return;
     if (append && Date.now() < state.failUntil) return;
@@ -592,6 +813,7 @@
       state.items = [];
       seen.clear();
       state.hasMore = true;
+      state.randomJump = false;
       gridEl.innerHTML = "";
       moreEl.textContent = "加载中…";
       window.scrollTo({ top: 0, behavior: "auto" });
@@ -600,6 +822,8 @@
     }
     markStars();
     markChinese();
+    markSource();
+    markCategory();
     try {
       const filters = state.contentFilters;
       const params = {
@@ -608,9 +832,12 @@
         excludeAi: filters.excludeAi ? "1" : "0",
         excludeGay: filters.excludeGay ? "1" : "0",
         chinese: state.chineseOnly ? "1" : "0",
+        source: state.source || "eh",
+        category: state.category || "doujinshi",
         exclude: filters.custom,
       };
       if (state.minRating != null) params.minRating = state.minRating;
+      if (random && !append) params.random = "1";
       if (append && state.next) params.next = state.next;
       const data = await (await fetch(apiUrl(params))).json();
       if (!data.ok) throw new Error(data.error || "加载失败");
@@ -637,6 +864,7 @@
       }
       state.next = data.next || "";
       state.hasMore = Boolean(data.hasMore && state.next);
+      if (!append) state.randomJump = Boolean(random && data.jump);
       if (!state.items.length) {
         gridEl.innerHTML = `<p class="empty">${emptyHint(state.contentFilters)}</p>`;
       }
@@ -668,11 +896,12 @@
   let readerCacheProtectedKey = null;
   let readerObjectUrls = [];
   let readerOpenKey = null;
+  let readerGallery = null;
   let readerEpoch = 0;
   const readerFillInflight = new Map();
 
-  function readerCacheKey(gid, token) {
-    return `${gid}-${token}`;
+  function readerCacheKey(gid, token, source) {
+    return `${normalizeSource(source)}-${gid}-${token}`;
   }
 
   function revokeReaderObjectUrls() {
@@ -701,15 +930,15 @@
     }
   }
 
-  function getReaderCache(gid, token) {
-    const e = readerCache.get(readerCacheKey(gid, token));
+  function getReaderCache(gid, token, source) {
+    const e = readerCache.get(readerCacheKey(gid, token, source));
     if (!e) return null;
     touchReaderCache(e);
     return e;
   }
 
-  function isGalleryFullyCached(gid, token) {
-    const e = getReaderCache(gid, token);
+  function isGalleryFullyCached(gid, token, source) {
+    const e = getReaderCache(gid, token, source);
     return Boolean(e && e.meta.pages.length > 0 && e.images.size >= e.meta.pages.length);
   }
 
@@ -740,8 +969,8 @@
     };
   }
 
-  function putReaderMeta(gid, token, meta) {
-    const key = readerCacheKey(gid, token);
+  function putReaderMeta(gid, token, meta, source) {
+    const key = readerCacheKey(gid, token, source);
     const stored = compactReaderMeta(meta);
     let e = readerCache.get(key);
     if (!e) {
@@ -756,12 +985,12 @@
     return e;
   }
 
-  function getReaderMetaFromSession(gid, token) {
+  function getReaderMetaFromSession(gid, token, source) {
     try {
       const raw = sessionStorage.getItem(READER_META_SS_KEY);
       if (!raw) return null;
       const all = JSON.parse(raw);
-      const meta = all[readerCacheKey(gid, token)];
+      const meta = all[readerCacheKey(gid, token, source)];
       if (!meta || !Array.isArray(meta.pages) || !meta.pages.length) return null;
       return compactReaderMeta(meta);
     } catch {
@@ -769,8 +998,8 @@
     }
   }
 
-  function putReaderImage(gid, token, index, blob) {
-    const key = readerCacheKey(gid, token);
+  function putReaderImage(gid, token, index, blob, source) {
+    const key = readerCacheKey(gid, token, source);
     let e = readerCache.get(key);
     if (!e) {
       e = {
@@ -795,7 +1024,9 @@
   }
 
   async function fetchReaderImageBlob(src) {
-    const res = await fetch(src, { credentials: "omit" });
+    // Same-origin is required: InfinityFree's __test cookie must be sent.
+    // credentials: "omit" gets the JS challenge HTML instead of the image.
+    const res = await fetch(src, { credentials: "same-origin" });
     const ct = (res.headers.get("content-type") || "").toLowerCase();
     if (!res.ok || ct.includes("application/json") || ct.includes("text/html")) {
       throw new Error(`bad image ${res.status}`);
@@ -846,8 +1077,8 @@
     readerOpenKey = key;
   }
 
-  async function fillImagesIntoCache(gid, token, pages) {
-    const key = readerCacheKey(gid, token);
+  async function fillImagesIntoCache(gid, token, pages, source) {
+    const key = readerCacheKey(gid, token, source);
     const prevProtect = readerCacheProtectedKey;
     readerCacheProtectedKey = key;
     try {
@@ -867,8 +1098,8 @@
             continue;
           }
           try {
-            const blob = await fetchReaderImageBlob(apiUrl({ action: "imgfile", view: im.viewPath }));
-            putReaderImage(gid, token, im.index, blob);
+            const blob = await fetchReaderImageBlob(apiUrl({ action: "imgfile", view: im.viewPath, source }));
+            putReaderImage(gid, token, im.index, blob, source);
             applyBlobToOpenReader(key, im.index, blob);
           } catch {
             /* leave placeholder; reopen can retry */
@@ -881,10 +1112,10 @@
     }
   }
 
-  function ensureImagesCached(gid, token, pages) {
-    const key = readerCacheKey(gid, token);
+  function ensureImagesCached(gid, token, pages, source) {
+    const key = readerCacheKey(gid, token, source);
     if (readerFillInflight.has(key)) return readerFillInflight.get(key);
-    const p = fillImagesIntoCache(gid, token, pages).finally(() => {
+    const p = fillImagesIntoCache(gid, token, pages, source).finally(() => {
       if (readerFillInflight.get(key) === p) readerFillInflight.delete(key);
     });
     readerFillInflight.set(key, p);
@@ -894,7 +1125,7 @@
   function applyGalleryChrome(g, meta) {
     if (meta && meta.title) readerTitle.textContent = meta.title;
     else readerTitle.textContent = g.title || "";
-    const url = (meta && meta.url) || g.url || `https://e-hentai.org/g/${g.gid || g.id}/${g.token}/`;
+    const url = (meta && meta.url) || galleryOriginUrl(g);
     readerOrigin.href = url;
     const pages = (meta && meta.pages) || [];
     const extra = meta && meta.truncated ? "（部分页因超时未全部列出）" : "";
@@ -904,7 +1135,9 @@
       g.tags = meta.tags;
       patchStoredTags(g.gid || g.id, g.token, authorOnlyTags(meta.tags));
     }
+    readerGallery = g;
     renderReaderAuthors(tags);
+    renderReaderTags(tags, g);
   }
 
   function showReaderShell(g) {
@@ -924,13 +1157,14 @@
     pushHistory(g);
     const gid = g.gid || g.id;
     const token = g.token;
-    const key = readerCacheKey(gid, token);
+    const source = gallerySource(g);
+    const key = readerCacheKey(gid, token, source);
     const epoch = ++readerEpoch;
     readerOpenKey = key;
     showReaderShell(g);
 
-    if (isGalleryFullyCached(gid, token)) {
-      const e = getReaderCache(gid, token);
+    if (isGalleryFullyCached(gid, token, source)) {
+      const e = getReaderCache(gid, token, source);
       applyGalleryChrome(g, e.meta);
       renderReaderPages(e.meta.pages, e.images, key);
       return;
@@ -939,12 +1173,12 @@
     let meta = null;
     const mem = readerCache.get(key);
     if (mem && mem.meta && mem.meta.pages && mem.meta.pages.length) meta = mem.meta;
-    if (!meta) meta = getReaderMetaFromSession(gid, token);
+    if (!meta) meta = getReaderMetaFromSession(gid, token, source);
     if (meta && meta.pages && meta.pages.length) {
-      const e = putReaderMeta(gid, token, meta);
+      const e = putReaderMeta(gid, token, meta, source);
       applyGalleryChrome(g, e.meta);
       renderReaderPages(e.meta.pages, e.images, key);
-      ensureImagesCached(gid, token, e.meta.pages);
+      ensureImagesCached(gid, token, e.meta.pages, source);
       return;
     }
 
@@ -955,6 +1189,7 @@
         action: "detail",
         gid,
         token,
+        source,
       }))).json();
       if (epoch !== readerEpoch) return;
       if (!data.ok) throw new Error(data.error || "打开失败");
@@ -972,10 +1207,10 @@
         readerPages.innerHTML = '<p class="empty">没有可显示的图片。可用右上角打开原站。</p>';
         return;
       }
-      const e = putReaderMeta(gid, token, detailMeta);
+      const e = putReaderMeta(gid, token, detailMeta, source);
       applyGalleryChrome(g, e.meta);
       renderReaderPages(e.meta.pages, e.images, key);
-      ensureImagesCached(gid, token, e.meta.pages);
+      ensureImagesCached(gid, token, e.meta.pages, source);
     } catch (err) {
       if (epoch !== readerEpoch) return;
       readerPages.innerHTML = `<p class="error">${escapeHtml(err && err.message ? err.message : String(err))}</p>`;
@@ -987,6 +1222,11 @@
     revokeReaderObjectUrls();
     readerPages.innerHTML = "";
     readerAuthors.innerHTML = "";
+    readerGallery = null;
+    if (readerTags) {
+      readerTags.innerHTML = "";
+      readerTags.hidden = true;
+    }
     readerOpenKey = null;
     document.documentElement.style.overflow = "";
   }
@@ -1045,7 +1285,7 @@
         const key = itemKey(item);
         tagAttempted.add(key);
         tagInflight += 1;
-        fetch(apiUrl({ action: "meta", gid: item.gid || item.id, token: item.token }))
+        fetch(apiUrl({ action: "meta", gid: item.gid || item.id, token: item.token, source: gallerySource(item) }))
           .then((r) => r.json())
           .then((data) => {
             if (!data || !data.ok || !Array.isArray(data.tags)) return;
@@ -1136,7 +1376,16 @@
     resetAndLoad();
   });
   historyBtn.addEventListener("click", () => openSaved("history"));
-  favBtn.addEventListener("click", () => openSaved("favorites"));
+
+  const homeTab = $("homeTab");
+  const favTab = $("favTab");
+  if (homeTab) {
+    homeTab.addEventListener("click", () => {
+      if (state.view === "list") return;
+      leaveSaved();
+    });
+  }
+  if (favTab) favTab.addEventListener("click", () => openSaved("favorites"));
   $("backListBtn").addEventListener("click", leaveSaved);
   $("closeReader").addEventListener("click", closeReader);
   starsEl.addEventListener("click", (e) => {
@@ -1150,6 +1399,20 @@
     leaveSaved();
     resetAndLoad();
   });
+  if (catsEl) {
+    catsEl.addEventListener("click", (e) => {
+      const b = e.target.closest("button[data-cat]");
+      if (!b) return;
+      const next = normalizeCategory(b.getAttribute("data-cat"));
+      if (next === state.category) return;
+      state.category = next;
+      persistCategory(state.category);
+      markCategory();
+      updateIntro();
+      leaveSaved();
+      resetAndLoad();
+    });
+  }
   if (chineseBtn) {
     chineseBtn.addEventListener("click", () => {
       state.chineseOnly = !state.chineseOnly;
@@ -1158,6 +1421,22 @@
       updateIntro();
       leaveSaved();
       resetAndLoad();
+    });
+  }
+  if (exSourceBtn) {
+    exSourceBtn.addEventListener("click", () => {
+      state.source = state.source === "ex" ? "eh" : "ex";
+      persistSource(state.source);
+      markSource();
+      updateIntro();
+      leaveSaved();
+      resetAndLoad();
+    });
+  }
+  if (randomBtn) {
+    randomBtn.addEventListener("click", () => {
+      leaveSaved();
+      loadList({ append: false, random: true });
     });
   }
   document.addEventListener("keydown", (e) => {
@@ -1190,6 +1469,8 @@
   updateIntro();
   markStars();
   markChinese();
+  markSource();
+  markCategory();
   updateSavedButtons();
   loadList({ append: false });
 })();
