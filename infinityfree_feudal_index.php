@@ -1,11 +1,8 @@
 <?php
 /**
- * feudal.ifree.page -> Tailscale 组网地址（仅 Tailscale 组网）
- *
- * 优先 GitHub Gist latest.json，其次同目录 latest.json，最后本地缓存。
- * httpsUrl（MagicDNS HTTPS）优先主按钮；httpUrl 为 HTTP 组网备用；Gist 的 url/tailscaleUrl 在有 HTTPS 时也写 HTTPS（兼容旧 PHP）。
- * ?reconnect=1 展示组网续连页；?go=mesh 一键组网。
- * latest.json 含 meshOk/checkedAt，页面醒目显示连通状态并每 20s 刷新。
+ * feudal.ifree.page 静态主页：直连入口（不经过组网）。
+ * 默认页面只展示直连按钮，不再作为组网续连页。
+ * ?format=json 仍返回当前组网地址（机读，供其它入口使用）。
  */
 declare(strict_types=1);
 
@@ -211,27 +208,6 @@ function fetchLatestFromGistRaw(string $gistUser, string $gistId): ?array
     ];
 }
 
-function readWebhookUrl(string $webhookFile): string
-{
-    $fromGet = isset($_GET['webhook']) ? trim((string)$_GET['webhook']) : '';
-    if ($fromGet !== '' && preg_match('#^https://#i', $fromGet)) {
-        return $fromGet;
-    }
-    $fromEnv = getenv('FEUDAL_RECONNECT_WEBHOOK');
-    if (is_string($fromEnv) && preg_match('#^https://#i', trim($fromEnv))) {
-        return trim($fromEnv);
-    }
-    if (!file_exists($webhookFile)) {
-        return '';
-    }
-    $data = json_decode((string) file_get_contents($webhookFile), true);
-    if (!is_array($data) || empty($data['url']) || !is_string($data['url'])) {
-        return '';
-    }
-    $url = trim($data['url']);
-    return preg_match('#^https://#i', $url) ? $url : '';
-}
-
 function buildPathTarget(string $baseUrl, string $pathQuery): string
 {
     $base = rtrim($baseUrl, '/');
@@ -241,392 +217,289 @@ function buildPathTarget(string $baseUrl, string $pathQuery): string
     return $base . '/';
 }
 
-/** Tiny HTML that JS-navigates (for http:// Tailscale targets from HTTPS host). */
-function showJsNavigate(string $url, string $label): void
+function meshBaseUrl(): string
 {
-    http_response_code(200);
-    header('Content-Type: text/html; charset=utf-8');
-    $js = json_encode($url, JSON_UNESCAPED_SLASHES);
-    $safe = htmlspecialchars($url, ENT_QUOTES, 'UTF-8');
-    $lab = htmlspecialchars($label, ENT_QUOTES, 'UTF-8');
-    echo '<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">';
-    echo '<meta name="viewport" content="width=device-width,initial-scale=1">';
-    echo '<title>' . $lab . '</title></head><body style="font:16px system-ui;padding:24px;background:#0f1419;color:#e7ecf1">';
-    echo '<p>' . $lab . '…</p><p><a style="color:#7eb6ff" href="' . $safe . '">' . $safe . '</a></p>';
-    echo '<script>location.href=' . $js . ';</script></body></html>';
+    global $localLatest;
+    $latest = is_string($localLatest ?? null) ? readLatestFromFile($localLatest, 0) : null;
+    if (is_array($latest)) {
+        foreach (['httpsUrl', 'url'] as $key) {
+            $u = $latest[$key] ?? null;
+            if (is_string($u) && isValidTunnelUrl($u) && stripos($u, 'https://') === 0) {
+                return rtrim($u, '/');
+            }
+        }
+        $http = $latest['httpUrl'] ?? null;
+        if (is_string($http) && isValidTunnelUrl($http)) {
+            return rtrim($http, '/');
+        }
+    }
+    return 'https://grok-bot-vm-340248001-3.tailc7a119.ts.net';
 }
 
-function showMeshPage(string $webhookUrl, string $meshUrl, string $pathQuery, string $gistUser, string $gistId, bool $forceReconnect, string $httpsUrl = '', string $httpUrl = '', ?bool $meshOk = null, string $checkedAt = ''): void
+function meshServiceHost(): string
+{
+    global $localLatest;
+    $latest = is_string($localLatest ?? null) ? readLatestFromFile($localLatest, 0) : null;
+    if (is_array($latest)) {
+        $http = $latest['httpUrl'] ?? ($latest['tailscaleUrl'] ?? null);
+        if (is_string($http) && isValidTunnelUrl($http)) {
+            $host = parse_url($http, PHP_URL_HOST);
+            if (is_string($host) && $host !== '') {
+                return $host;
+            }
+        }
+    }
+    return '100.98.16.77';
+}
+
+function meshServiceUrl(int $port, string $path): string
+{
+    $path = $path === '' ? '/' : $path;
+    if ($path[0] !== '/') {
+        $path = '/' . $path;
+    }
+    return 'http://' . meshServiceHost() . ':' . $port . $path;
+}
+
+function resolveHubHref(string $spec, string $kind): string
+{
+    if ($kind === 'public') {
+        return $spec;
+    }
+    if ($kind === 'mesh-tab') {
+        return meshBaseUrl() . $spec;
+    }
+    if ($kind === 'mesh-svc' && str_starts_with($spec, 'svc:')) {
+        $rest = substr($spec, 4);
+        $colon = strpos($rest, ':');
+        if ($colon === false) {
+            return meshBaseUrl() . '/';
+        }
+        $port = (int) substr($rest, 0, $colon);
+        $path = substr($rest, $colon + 1);
+        return meshServiceUrl($port, $path);
+    }
+    return $spec;
+}
+
+function showDirectHome(): void
 {
     http_response_code(200);
-    $hasWebhook = $webhookUrl !== '';
-    $hasHttps = $httpsUrl !== '' && isValidTunnelUrl($httpsUrl);
-    $hasHttp = $httpUrl !== '' && isValidTunnelUrl($httpUrl);
-    if ($hasHttps) {
-        $meshUrl = $httpsUrl;
-    } elseif ($hasHttp) {
-        $meshUrl = $httpUrl;
-    }
-    $hasMesh = $meshUrl !== '' && isValidTunnelUrl($meshUrl);
-    $webhookJs = $hasWebhook ? json_encode($webhookUrl, JSON_UNESCAPED_SLASHES) : '""';
-    $meshJs = json_encode($hasMesh ? $meshUrl : '', JSON_UNESCAPED_SLASHES);
-    $httpsJs = json_encode($hasHttps ? $httpsUrl : '', JSON_UNESCAPED_SLASHES);
-    $httpJs = json_encode($hasHttp ? $httpUrl : '', JSON_UNESCAPED_SLASHES);
-    $pathJs = json_encode($pathQuery, JSON_UNESCAPED_SLASHES);
-    $gistRaw = 'https://gist.githubusercontent.com/' . rawurlencode($gistUser) . '/' . rawurlencode($gistId) . '/raw/latest.json';
-    $gistJs = json_encode($gistRaw, JSON_UNESCAPED_SLASHES);
-    $localLatestJs = json_encode('./latest.json', JSON_UNESCAPED_SLASHES);
-    $meshOkJs = $meshOk === null ? 'null' : ($meshOk ? 'true' : 'false');
-    $checkedJs = json_encode($checkedAt, JSON_UNESCAPED_SLASHES);
-    $refreshHref = './';
-    if ($pathQuery !== '') {
-        $refreshHref .= '?path=' . rawurlencode($pathQuery);
-    }
-    $pageTitle = $forceReconnect ? '组网续连 · feudal.ifree.page' : '打开组网 · feudal.ifree.page';
-    // Only auto-open when we know mesh is up (or unknown legacy without meshOk). Never when meshOk=false.
-    $autoOpen = (!$forceReconnect && $hasMesh && $meshOk !== false) ? 'true' : 'false';
     header('Content-Type: text/html; charset=utf-8');
+    $pageTitle = '工作项目助手';
+    $sections = [
+        [
+            'label' => '直连',
+            'items' => [
+                ['E-Hentai 直连图库', 'https://feudal.ifree.page/ehentai/', '/page-icons/ehentai-direct.svg', '用本地网络打开，不经过组网（feudal.ifree.page/ehentai）', 'public'],
+                ['Cosplay 直连图库', 'https://feudal.ifree.page/cosplay/', '/page-icons/cosplay.svg', '用本地网络打开，不经过组网（feudal.ifree.page/cosplay）', 'public'],
+                ['nHentai 直连图库', 'https://feudal.ifree.page/nhentai/', '/page-icons/nhentai-direct.svg', '用本地网络打开，不经过组网（feudal.ifree.page/nhentai）', 'public'],
+                ['AsmHentai 直连图库', 'https://feudal.ifree.page/asmhentai/', '/page-icons/asmhentai-direct.svg', '用本地网络打开，不经过组网（feudal.ifree.page/asmhentai）', 'public'],
+                ['Safebooru 直连图站', 'https://feudal.ifree.page/safebooru/', '/page-icons/safebooru-direct.svg', '用本地网络打开，不经过组网（feudal.ifree.page/safebooru）', 'public'],
+                ['MangaRaw 直连漫画', 'https://feudal.ifree.page/mangaraw/', '/page-icons/mangaraw-direct.svg', '用本地网络打开，不经过组网（feudal.ifree.page/mangaraw）', 'public'],
+                ['草稿纸', 'https://feudalscratch.infy.click/?v=2026-11-23&q=1', '/page-icons/scratch-paper.svg', '每日两题草稿纸（B站互动视频配套，feudalscratch.infy.click）', 'public'],
+                ['B站', 'https://www.bilibili.com/', '/page-icons/bilibili.ico', '哔哩哔哩', 'public'],
+                ['DeepSeek', 'https://chat.deepseek.com/', '/page-icons/deepseek.ico', 'DeepSeek 官网对话（chat.deepseek.com）', 'public'],
+                ['懒石模型', 'https://www.lazystones.com/project?category_type=mechanical_equipment', '/page-icons/lazystones.ico', '机械设备_模型下载 – 懒石网', 'public'],
+                ['模之屋 PlayBox', 'https://www.aplaybox.com/', '/page-icons/aplaybox.svg', '专业模型创作分享社区_模之屋_PlayBox（aplaybox.com）', 'public'],
+                ['Mod 下载站', 'https://feudalmodmake.ifree.page/', '/page-icons/mod-site.svg', '游戏 mod 自留地（feudalmodmake.ifree.page）', 'public'],
+                ['音频模型站', 'https://feudalmodmake.ifree.page/voice/', '/page-icons/voice-site.svg', 'GPT-SoVITS 角色语音模型下载（feudalmodmake.ifree.page/voice）', 'public'],
+                ['舰娘百科', 'https://zh.kcwiki.cn/wiki/首页', '/page-icons/kcwiki.ico', '舰娘百科（舰队Collection 中文 wiki，zh.kcwiki.cn）', 'public'],
+            ],
+        ],
+        [
+            'label' => '置顶',
+            'items' => [
+                ['考研数学一', '/kaoyan-math', '/page-icons/chr_1065.png', '考研数学一', 'mesh-tab'],
+                ['懒石3D', 'svc:8897:/', '/page-icons/lazystones.ico', '本地懒石3D阅读器（列表+3D视图右键拖拽缩放）：打开 http://127.0.0.1:8897；服务未启动时先启动再打开', 'mesh-svc'],
+            ],
+        ],
+        [
+            'label' => '常用',
+            'items' => [
+                ['AI 聊天', '/chat-lite', '/page-icons/chr_1002.png', 'AI 聊天', 'mesh-tab'],
+                ['Devin', '/devin-cli', '/page-icons/chr_1070.png', 'Devin', 'mesh-tab'],
+                ['手绘', '/sketch', '/page-icons/chr_1064.png', '手绘', 'mesh-tab'],
+                ['待做任务', '/todo-task', '/page-icons/chr_1030.png', '待做任务', 'mesh-tab'],
+                ['日程表', '/daily-schedule', '/page-icons/chr_1031.png', '日程表', 'mesh-tab'],
+                ['订阅套餐', '/plan-cards', '/page-icons/chr_1032.png', '订阅套餐', 'mesh-tab'],
+                ['用量查询', '/plan-quota', '/page-icons/chr_1033.png', '用量查询', 'mesh-tab'],
+                ['AI 能力价格', '/ai-model-price', '/page-icons/chr_1070.png', 'AI 能力价格', 'mesh-tab'],
+                ['零件出图状态', '/part-drawing', '/page-icons/chr_1015.png', '零件出图状态', 'mesh-tab'],
+                ['自选下料（导出BOM）', '/custom-blanking-bom', '/page-icons/chr_1016.png', '自选下料（导出BOM）', 'mesh-tab'],
+                ['出图尺寸记录', '/part-drawing-dimensions', '/page-icons/chr_1017.png', '出图尺寸记录', 'mesh-tab'],
+                ['公差记录', '/drawing-tolerance', '/page-icons/chr_1018.png', '公差记录', 'mesh-tab'],
+                ['可视化', '/benddim-visuals', '/page-icons/chr_1019.png', '可视化', 'mesh-tab'],
+                ['文件浏览器', '/file-browser', '/page-icons/file-browser.svg', '文件浏览器', 'mesh-tab'],
+                ['DeepSeek Harness', 'svc:3080:/', '/page-icons/deepseek.ico', '打开 http://127.0.0.1:3080；服务未启动时先启动再打开', 'mesh-svc'],
+                ['股票模拟', 'svc:5174:/', '/page-icons/stock-web.svg', '打开 http://localhost:5174（stock-sim-qqbot/web）；服务未启动时先启动再打开', 'mesh-svc'],
+                ['舰c魔改筛选页面', 'svc:8934:/', '/page-icons/kancolle-anchor.svg', '舰C魔改立绘筛选（与本机筛选页同步）', 'mesh-svc'],
+                ['SD图库', 'svc:8123:/gallery/', '/page-icons/sd-gallery.svg', 'Stable Diffusion 出图图库（E:\\\\tmp 静态服务 :8123；webui 未跑时先用 python -m http.server 8123 于 E:\\\\tmp 启动）', 'mesh-svc'],
+            ],
+        ],
+        [
+            'label' => '学习',
+            'items' => [
+                ['每日两题', '/daily-quiz', '/page-icons/chr_1030.png', '每日两题', 'mesh-tab'],
+                ['B站听歌', '/music-room', '/page-icons/chr_1068.png', 'B站听歌', 'mesh-tab'],
+                ['AI 选课', '/course-picker', '/page-icons/chr_1067.png', 'AI 选课', 'mesh-tab'],
+                ['AI 监控室', '/ai-monitor', '/page-icons/chr_1069.png', 'AI 监控室', 'mesh-tab'],
+                ['数学视频', '/math-videos', '/page-icons/chr_1030.png', '数学视频', 'mesh-tab'],
+            ],
+        ],
+        [
+            'label' => '工作流',
+            'items' => [
+                ['流程大厅', '/workflow-hall', '/page-icons/chr_1003.png', '流程大厅', 'mesh-tab'],
+                ['AI 工作流程', '/ai-workflow', '/page-icons/chr_1004.png', 'AI 工作流程', 'mesh-tab'],
+                ['建模工作流', '/modeling-workflow', '/page-icons/chr_1005.png', '建模工作流', 'mesh-tab'],
+                ['Chili3D', '/chili3d', '/page-icons/chr_1006.png', 'Chili3D', 'mesh-tab'],
+                ['Feudal3D', '/feudal3d', '/page-icons/chr_1008.png', 'Feudal3D', 'mesh-tab'],
+                ['简易机器人', '/simple-robot', '/page-icons/chr_1009.png', '简易机器人', 'mesh-tab'],
+                ['雷达避让', '/radar-teach', '/page-icons/chr_1010.png', '雷达避让', 'mesh-tab'],
+                ['六足机器人', '/hexabot', '/page-icons/chr_1007.png', '六足机器人', 'mesh-tab'],
+                ['FeudalWorld', '/endfield', '/page-icons/chr_1011.png', 'FeudalWorld', 'mesh-tab'],
+                ['老滚5随从', '/skyrim-ai', '/page-icons/chr_1012.png', '老滚5随从', 'mesh-tab'],
+                ['GTA陪玩', '/gta-buddy', '/page-icons/chr_1013.png', 'GTA陪玩', 'mesh-tab'],
+            ],
+        ],
+        [
+            'label' => '零件',
+            'items' => [
+                ['多做零件清单', '/extra-part-list', '/page-icons/chr_1034.png', '多做零件清单', 'mesh-tab'],
+                ['装配体 BOM', '/assembly-bom', '/page-icons/chr_1014.png', '装配体 BOM', 'mesh-tab'],
+                ['配合模板', '/mate-annotation', '/page-icons/chr_1020.png', '配合模板', 'mesh-tab'],
+                ['配合面核对', '/mate-face-visual', '/page-icons/chr_1021.png', '配合面核对', 'mesh-tab'],
+                ['零件版本树', '/part-version-tree', '/page-icons/chr_1026.png', '零件版本树', 'mesh-tab'],
+                ['零件库存', '/part-inventory', '/page-icons/chr_1050.png', '零件库存', 'mesh-tab'],
+                ['手动备料', '/manual-material-prep', '/page-icons/chr_1051.png', '手动备料', 'mesh-tab'],
+                ['备料计算', '/material-prep-calc', '/page-icons/chr_1052.png', '备料计算', 'mesh-tab'],
+                ['插入整机', '/insert-machine', '/page-icons/chr_1053.png', '插入整机', 'mesh-tab'],
+                ['订单管理', '/orders', '/page-icons/chr_1049.png', '订单管理', 'mesh-tab'],
+            ],
+        ],
+        [
+            'label' => '监控',
+            'items' => [
+                ['电脑监控', '/pc-monitor', '/page-icons/chr_1035.png', '电脑监控', 'mesh-tab'],
+                ['电脑状态', '/fleet-machines', '/page-icons/chr_1036.png', '电脑状态', 'mesh-tab'],
+                ['启动日志', '/t-startup-log', '/page-icons/chr_1037.png', '启动日志', 'mesh-tab'],
+                ['Git 记录', '/git-log', '/page-icons/chr_1038.png', 'Git 记录', 'mesh-tab'],
+                ['监督代理', '/supervisor-agent', '/page-icons/chr_1063.png', '监督代理', 'mesh-tab'],
+                ['Mod 监控', '/mod-monitor', '/page-icons/chr_1069.png', 'Mod 监控', 'mesh-tab'],
+                ['爬楼训练', '/quad-train', '/page-icons/chr_1063.png', '爬楼训练', 'mesh-tab'],
+            ],
+        ],
+        [
+            'label' => '语音',
+            'items' => [
+                ['语音试听', '/tts-audio', '/page-icons/chr_1041.png', '语音试听', 'mesh-tab'],
+            ],
+        ],
+        [
+            'label' => '笔记',
+            'items' => [
+                ['设计笔记', '/knowledge-graph', '/page-icons/chr_1027.png', '设计笔记', 'mesh-tab'],
+                ['一般笔记', '/daily-notes', '/page-icons/chr_1040.png', '一般笔记', 'mesh-tab'],
+                ['待做任务', '/todo-task', '/page-icons/chr_1030.png', '待做任务', 'mesh-tab'],
+            ],
+        ],
+        [
+            'label' => '知识库',
+            'items' => [
+                ['日记', '/diary', '/page-icons/chr_1039.png', '日记', 'mesh-tab'],
+                ['昨日复盘', '/yesterday-review', '/page-icons/chr_1042.png', '昨日复盘', 'mesh-tab'],
+                ['arXiv 阅读', '/arxiv-reader', '/page-icons/chr_1043.png', 'arXiv 阅读', 'mesh-tab'],
+                ['E-Hentai', '/ehentai', '/page-icons/chr_1044.png', 'E-Hentai', 'mesh-tab'],
+                ['中文漫画', '/eh-manga', '/page-icons/eh-manga.svg', '中文漫画', 'mesh-tab'],
+                ['Cosplay', '/cosplay', '/page-icons/cosplay.svg', 'Cosplay', 'mesh-tab'],
+                ['日奈剧情演绎', '/hina-story-tab', '/page-icons/chr_1045.png', '日奈剧情演绎', 'mesh-tab'],
+                ['自定义剧情', '/custom-story', '/page-icons/custom-story.svg', '自定义剧情', 'mesh-tab'],
+                ['神楽大戦', '/kagurataisen', '/page-icons/chr_1046.png', '神楽大戦', 'mesh-tab'],
+                ['GitHub', '/github', '/page-icons/chr_1047.png', 'GitHub', 'mesh-tab'],
+                ['拓扑零件库', '/topology-registry', '/page-icons/chr_1022.png', '拓扑零件库', 'mesh-tab'],
+                ['零件面标注', '/part-face-annotation', '/page-icons/chr_1023.png', '零件面标注', 'mesh-tab'],
+                ['向量标注库', '/vector-labels', '/page-icons/chr_1024.png', '向量标注库', 'mesh-tab'],
+                ['尺寸变更规则', '/dimension-change', '/page-icons/chr_1025.png', '尺寸变更规则', 'mesh-tab'],
+                ['AI 记忆库', '/ai-memory', '/page-icons/chr_1028.png', 'AI 记忆库', 'mesh-tab'],
+                ['代码记忆库', '/code-chat-memory', '/page-icons/chr_1029.png', '代码记忆库', 'mesh-tab'],
+                ['图片向量库', '/image-vector', '/page-icons/chr_1048.png', '图片向量库', 'mesh-tab'],
+                ['考研数学一', '/kaoyan-math', '/page-icons/chr_1065.png', '考研数学一', 'mesh-tab'],
+                ['考研英语一', '/kaoyan-english', '/page-icons/chr_1066.png', '考研英语一', 'mesh-tab'],
+                ['考研机械设计基础', '/kaoyan-mechanical', '/page-icons/chr_1067.png', '考研机械设计基础', 'mesh-tab'],
+            ],
+        ],
+        [
+            'label' => '命令',
+            'items' => [
+                ['Python 命令', '/python-commands', '/page-icons/chr_1054.png', 'Python 命令', 'mesh-tab'],
+                ['Shell 命令', '/shell-commands', '/page-icons/chr_1055.png', 'Shell 命令', 'mesh-tab'],
+                ['CAD 命令', '/cad-commands', '/page-icons/chr_1056.png', 'CAD 命令', 'mesh-tab'],
+                ['CAD 几何标注', '/cad-annotation', '/page-icons/chr_1057.png', 'CAD 几何标注', 'mesh-tab'],
+                ['计算命令', '/calculation-commands', '/page-icons/chr_1058.png', '计算命令', 'mesh-tab'],
+            ],
+        ],
+        [
+            'label' => '设置',
+            'items' => [
+                ['通用设置', '/general-settings', '/page-icons/chr_1062.png', '通用设置', 'mesh-tab'],
+                ['模型设置', '/model-settings', '/page-icons/chr_1061.png', '模型设置', 'mesh-tab'],
+                ['关于', '/about', '/page-icons/chr_1059.png', '关于', 'mesh-tab'],
+            ],
+        ],
+    ];
+
     echo '<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">';
     echo '<meta name="viewport" content="width=device-width,initial-scale=1">';
     echo '<title>' . htmlspecialchars($pageTitle, ENT_QUOTES, 'UTF-8') . '</title>';
     echo '<style>
-body{font:16px/1.55 system-ui,sans-serif;background:#0f1419;color:#e7ecf1;margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px}
-.card{max-width:440px;width:100%;background:#1a222c;border:1px solid #2c3846;border-radius:16px;padding:28px 24px;box-shadow:0 12px 40px rgba(0,0,0,.35)}
-h1{font-size:1.35rem;margin:0 0 8px;font-weight:650}
-.sub{color:#9aa7b5;margin:0 0 16px;font-size:.95rem}
-.hint{color:#9aa7b5;margin:0 0 18px;font-size:.88rem}
-.btn{display:block;width:100%;box-sizing:border-box;border:0;border-radius:12px;padding:16px 18px;font-size:1.05rem;font-weight:650;cursor:pointer;background:#12b886;color:#fff;margin:0 0 10px}
-.btn.secondary{background:#2c3846;color:#e7ecf1;border:1px solid #3d4f63}
-.btn:disabled{opacity:.45;cursor:not-allowed;background:#4a5563}
-.btn:not(:disabled):active{transform:scale(.98)}
-.mesh-state{margin:0 0 16px;padding:14px 16px;border-radius:12px;border:1px solid #3d4f63;background:#141b22;font-size:1.02rem;font-weight:650;line-height:1.45}
-.mesh-state .detail{display:block;margin-top:4px;font-size:.82rem;font-weight:500;opacity:.9}
-.mesh-state.checking{color:#c5d0db;border-color:#3d4f63}
-.mesh-state.up{color:#0b3d2e;background:#b8f0d4;border-color:#5ddea8}
-.mesh-state.down{color:#5c1a1a;background:#f5c2c2;border-color:#e07a7a}
-.mesh-state.stale{color:#4a3b12;background:#f5e6b8;border-color:#e0c35c}
-.status{margin-top:12px;min-height:1.4em;color:#e7ecf1;font-size:1.02rem;font-weight:650;padding:10px 12px;border-radius:10px;background:#141b22;border:1px solid #3d4f63}
-.ok{color:#5ddea8}
-.links{margin-top:18px;display:flex;gap:14px;flex-wrap:wrap}
-.links a{color:#7eb6ff;text-decoration:none;font-size:.9rem}
-.links a:hover{text-decoration:underline}
-code{font-size:.8rem;word-break:break-all;color:#8b9aab}
-</style></head><body><div class="card">';
-    echo '<h1>' . ($forceReconnect ? '组网续连' : '打开组网地址') . '</h1>';
-    echo '<p class="sub">仅 Tailscale 组网。请先在手机打开 Tailscale 并登录同一账号。</p>';
-    echo '<div class="mesh-state checking" id="meshState" role="status" aria-live="polite">检测组网状态中…<span class="detail" id="meshStateDetail"></span></div>';
-    if ($hasMesh) {
-        echo '<button type="button" class="btn" id="btnTailscale">打开组网地址</button>';
-        if ($hasHttps) {
-            echo '<p class="hint">主入口为 HTTPS（需手机 Tailscale 打开 <strong>MagicDNS</strong>）。无 MagicDNS 时用下面 HTTP 备用。</p>';
-            echo '<p class="sub">HTTPS：<code>' . htmlspecialchars($httpsUrl, ENT_QUOTES, 'UTF-8') . '</code></p>';
-            if ($hasHttp) {
-                echo '<button type="button" class="btn secondary" id="btnHttpBackup">HTTP 备用</button>';
-                echo '<p class="sub">HTTP 备用：<code>' . htmlspecialchars($httpUrl, ENT_QUOTES, 'UTF-8') . '</code></p>';
-            }
-        } else {
-            echo '<p class="hint">需手机 Tailscale 已登录同一账号并打开开关。</p>';
-            echo '<p class="sub">组网地址：<code>' . htmlspecialchars($meshUrl, ENT_QUOTES, 'UTF-8') . '</code></p>';
+:root{font-family:"Microsoft YaHei UI","Microsoft YaHei",system-ui,sans-serif;font-size:13px;line-height:1.45;color:#1a1a1a;background:#f0f2f5}
+*{box-sizing:border-box}
+html,body{margin:0;min-height:100dvh;background:#f0f2f5}
+.menu-home{max-width:1080px;margin:0 auto;padding:20px 24px 40px}
+.menu-home-hint{margin:0 2px 0;color:#86909c;font-size:12px}
+.menu-home-sections{margin-top:18px;display:flex;flex-direction:column;gap:18px}
+.menu-home-section{background:#fff;border:1px solid #e5e6eb;border-radius:10px;padding:14px 16px 16px}
+.menu-home-head{margin:0 0 10px;font-size:13px;font-weight:600;color:#4e5969}
+.menu-home-items{display:flex;flex-wrap:wrap;gap:8px}
+.menu-home-item{padding:8px 14px;border-radius:8px;border:1px solid #e5e6eb;background:#f7f8fa;font:inherit;color:#1d2129;text-decoration:none;display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
+.menu-home-item:hover{background:#e8f3ff;border-color:#94bfff}
+.menu-home-item-icon{width:20px;height:22px;object-fit:cover;border-radius:5px;flex:0 0 auto}
+@media (pointer:coarse){
+  .menu-home-item{padding:10px 14px;min-height:40px}
+}
+@media (max-width:767px){
+  .menu-home{padding:16px 12px 32px}
+}
+</style></head><body><div class="menu-home">';
+    echo '<p class="menu-home-hint">用本地网络打开。直连不经过组网；其余条目走组网/本机地址，可在已开 Tailscale 的设备上打开。</p>';
+    echo '<div class="menu-home-sections">';
+    foreach ($sections as $sec) {
+        echo '<section class="menu-home-section">';
+        echo '<h2 class="menu-home-head">' . htmlspecialchars($sec['label'], ENT_QUOTES, 'UTF-8') . '</h2>';
+        echo '<div class="menu-home-items">';
+        foreach ($sec['items'] as $item) {
+            [$label, $spec, $icon, $title, $kind] = $item;
+            $href = htmlspecialchars(resolveHubHref($spec, $kind), ENT_QUOTES, 'UTF-8');
+            $lab = htmlspecialchars($label, ENT_QUOTES, 'UTF-8');
+            $tit = htmlspecialchars($title, ENT_QUOTES, 'UTF-8');
+            $src = htmlspecialchars($icon, ENT_QUOTES, 'UTF-8');
+            echo '<a class="menu-home-item" href="' . $href . '" title="' . $tit . '" target="_blank" rel="noreferrer">';
+            echo '<img class="menu-home-item-icon" src="' . $src . '" alt="">';
+            echo $lab;
+            echo '</a>';
         }
-    } else {
-        echo '<p class="hint">暂无组网地址。请在聊天说「续连」，或点下面刷新。</p>';
+        echo '</div></section>';
     }
-    if ($hasWebhook) {
-        echo '<button type="button" class="btn secondary" id="btnReconnect">点击续连</button>';
-        echo '<form id="reconnectForm" method="post" action="./reconnect-fire.php" target="_blank" style="margin:0 0 10px">';
-        echo '<button type="submit" class="btn secondary" id="btnReconnectForm">续连（表单备用·新标签）</button>';
-        echo '</form>';
-        echo '<p class="hint" id="reconnectHint">点「点击续连」后应弹出提示。若没弹窗，再用「表单备用」；仍不行就在聊天说「续连」。</p>';
-    }
-    echo '<p class="status" id="status"></p>';
-    // APK 下载：发布已迁到 Gitee 发行版（feudal_1/code 的 apks tag，同名覆盖），不再走本站 /apk/
-    $giteeRel = 'https://gitee.com/feudal_1/code/releases/download/apks';
-    echo '<div class="links">';
-    echo '<a href="' . htmlspecialchars($refreshHref, ENT_QUOTES, 'UTF-8') . '" id="linkRefresh">刷新</a>';
-    echo '<a href="?reconnect=1' . ($pathQuery !== '' ? '&path=' . rawurlencode($pathQuery) : '') . '">强制续连页</a>';
-    echo '<a href="' . $giteeRel . '/feudal3d.apk">Feudal3D 安卓 APK 下载</a>';
-    echo '<a href="' . $giteeRel . '/kaoyan.apk">考研数学 安卓 APK 下载</a>';
-    echo '</div></div>';
-    echo '<script>
-(function(){
-  var webhook = ' . $webhookJs . ';
-  var meshUrl = ' . $meshJs . ';
-  var httpsUrl = ' . $httpsJs . ';
-  var httpUrl = ' . $httpJs . ';
-  var pathQ = ' . $pathJs . ';
-  var gistRaw = ' . $gistJs . ';
-  var localLatest = ' . $localLatestJs . ';
-  var initialMeshOk = ' . $meshOkJs . ';
-  var initialCheckedAt = ' . $checkedJs . ';
-  var autoOpen = ' . $autoOpen . ';
-  var btnTailscale = document.getElementById("btnTailscale");
-  var btnHttpBackup = document.getElementById("btnHttpBackup");
-  var btnReconnect = document.getElementById("btnReconnect");
-  var statusEl = document.getElementById("status");
-  var meshStateEl = document.getElementById("meshState");
-  var meshDetailEl = document.getElementById("meshStateDetail");
-  var polling = false;
-  var STALE_MS = 20 * 60 * 1000;
-  var lastMeshOk = initialMeshOk;
-  var lastCheckedAt = initialCheckedAt || "";
+    echo '</div></div></body></html>';
+}
 
-  function setStatus(t, ok){
-    statusEl.textContent = t || "";
-    statusEl.className = "status" + (ok ? " ok" : "");
-  }
-
-  function formatChecked(s){
-    if (!s) return "";
-    // Prefer Asia/Shanghai readable: 2026-10-27T13:43:13+08:00 -> 2026-10-27 13:43:13
-    var m = String(s).match(/^(\\d{4}-\\d{2}-\\d{2})[T ](\\d{2}:\\d{2}:\\d{2})/);
-    if (m) return m[1] + " " + m[2] + "（上海时区）";
-    try {
-      var d = new Date(s);
-      if (!isNaN(d.getTime())) {
-        return d.toLocaleString("zh-CN", { timeZone: "Asia/Shanghai" }) + "（上海时区）";
-      }
-    } catch (e) {}
-    return String(s);
-  }
-
-  function checkedAgeMs(s){
-    if (!s) return null;
-    var t = Date.parse(s);
-    if (isNaN(t)) return null;
-    return Date.now() - t;
-  }
-
-  function renderMeshState(meshOk, checkedAt, source){
-    lastMeshOk = (typeof meshOk === "boolean") ? meshOk : null;
-    lastCheckedAt = checkedAt || lastCheckedAt || "";
-    var age = checkedAgeMs(lastCheckedAt);
-    var stale = age !== null && age > STALE_MS;
-    var label, cls, tip;
-    if (meshOk === true && !stale) {
-      cls = "up";
-      label = "组网已连通";
-      tip = "可直接点「打开组网地址」。检测时间：" + (formatChecked(lastCheckedAt) || "刚刚");
-    } else if (meshOk === false) {
-      cls = "down";
-      label = "组网未连通";
-      tip = "请点「点击续连」，或聊天说「续连」。" + (lastCheckedAt ? "检测时间：" + formatChecked(lastCheckedAt) : "");
-    } else if (stale) {
-      cls = "stale";
-      label = "组网状态超时";
-      tip = "上次检测过久，建议点「点击续连」再开。" + (lastCheckedAt ? "检测时间：" + formatChecked(lastCheckedAt) : "");
-    } else if (meshOk === true && stale) {
-      cls = "stale";
-      label = "组网状态超时";
-      tip = "上次显示已连通，但检测过久。建议点「点击续连」。检测时间：" + formatChecked(lastCheckedAt);
-    } else {
-      cls = "checking";
-      label = "检测组网状态中…";
-      tip = source ? ("来源：" + source) : "正在读取 Gist / latest.json";
-    }
-    meshStateEl.className = "mesh-state " + cls;
-    while (meshStateEl.firstChild) meshStateEl.removeChild(meshStateEl.firstChild);
-    meshStateEl.appendChild(document.createTextNode(label));
-    var detail = document.createElement("span");
-    detail.className = "detail";
-    detail.id = "meshStateDetail";
-    detail.textContent = tip;
-    meshStateEl.appendChild(detail);
-    meshDetailEl = detail;
-  }
-
-  function applyLatest(data, source){
-    if (!data || typeof data !== "object") return false;
-    var nextHttps = "";
-    var nextHttp = "";
-    if (data.httpsUrl) nextHttps = String(data.httpsUrl).replace(/\\/$/, "");
-    if (data.httpUrl) nextHttp = String(data.httpUrl).replace(/\\/$/, "");
-    else if (data.tailscaleUrl && String(data.tailscaleUrl).indexOf("http://") === 0) nextHttp = String(data.tailscaleUrl).replace(/\\/$/, "");
-    else if (data.url && String(data.url).indexOf("http://") === 0) nextHttp = String(data.url).replace(/\\/$/, "");
-    if (nextHttps) { httpsUrl = nextHttps; meshUrl = nextHttps; }
-    if (nextHttp) { httpUrl = nextHttp; if (!httpsUrl) meshUrl = nextHttp; }
-    if (!meshUrl && data.url) meshUrl = String(data.url).replace(/\\/$/, "");
-    if (btnTailscale && meshUrl) btnTailscale.style.display = "";
-    var ok = (typeof data.meshOk === "boolean") ? data.meshOk : null;
-    var checked = data.checkedAt ? String(data.checkedAt) : "";
-    renderMeshState(ok, checked, source);
-    return true;
-  }
-
-  function fetchStatus(){
-    // Prefer本站 latest.json: Gist raw CDN often sticks on an old checkedAt for hours.
-    var urls = [localLatest + "?t=" + Date.now(), gistRaw + "?t=" + Date.now()];
-    var i = 0;
-    function tryNext(){
-      if (i >= urls.length) {
-        if (lastMeshOk === null) renderMeshState(null, lastCheckedAt, "读取失败");
-        return;
-      }
-      var u = urls[i++];
-      fetch(u, { cache: "no-store" })
-        .then(function(r){ if (!r.ok) throw new Error("http "+r.status); return r.json(); })
-        .then(function(data){ if (!applyLatest(data, u.indexOf("gist") >= 0 ? "Gist" : "本站 latest.json")) tryNext(); })
-        .catch(function(){ tryNext(); });
-    }
-    tryNext();
-  }
-
-  function buildTarget(base){
-    var u = (base || "").replace(/\\/$/, "");
-    if (!u) return "";
-    if (pathQ && pathQ.charAt(0) === "/") return u + pathQ;
-    return u + "/";
-  }
-
-  function openMesh(preferHttp){
-    var base = preferHttp ? (httpUrl || meshUrl) : (httpsUrl || meshUrl || httpUrl);
-    if (!base) {
-      setStatus("没有组网地址。请确认手机 Tailscale 已开，或聊天说「续连」。");
-      return;
-    }
-    var target = buildTarget(base);
-    // Keep mesh-state banner; only put progress in #status
-    if (preferHttp) {
-      setStatus("正在打开 HTTP 备用（无需 MagicDNS）…");
-    } else if (httpsUrl && base === httpsUrl) {
-      setStatus("正在打开 HTTPS 组网（需 Tailscale + MagicDNS）…");
-    } else {
-      setStatus("正在打开组网地址（需 Tailscale 已登录同一账号）…");
-    }
-    location.href = target;
-  }
-
-  function pollUntilUp(prevUrl){
-    if (polling) return;
-    polling = true;
-    var tries = 0;
-    function tick(){
-      tries++;
-      setStatus("正在续连… 等待组网地址（" + tries + "）");
-      fetch(gistRaw + "?t=" + Date.now(), { cache: "no-store" })
-        .then(function(r){ return r.json(); })
-        .then(function(data){
-          applyLatest(data, "Gist");
-          var nextHttps = httpsUrl;
-          var nextHttp = httpUrl;
-          var next = nextHttps || nextHttp || (data && data.url ? String(data.url).replace(/\\/$/, "") : "");
-          var okNow = (typeof data.meshOk === "boolean") ? data.meshOk : true;
-          if (next && okNow) {
-            if (next !== prevUrl || tries >= 2) {
-              setStatus("组网已恢复，可点「打开组网地址」。", true);
-              polling = false;
-              return;
-            }
-          }
-          if (tries < 60) setTimeout(tick, 3500);
-          else { setStatus("仍未恢复。可点「打开组网地址」，或聊天说「续连」。"); polling = false; }
-        })
-        .catch(function(){
-          if (tries < 60) setTimeout(tick, 3500);
-          else { setStatus("读取状态失败。请稍后刷新，或聊天说「续连」。"); polling = false; }
-        });
-    }
-    tick();
-  }
-
-  if (btnTailscale) {
-    btnTailscale.addEventListener("click", function(){ openMesh(false); });
-  }
-  if (btnHttpBackup) {
-    btnHttpBackup.addEventListener("click", function(){ openMesh(true); });
-  }
-
-  if (btnReconnect) {
-    btnReconnect.addEventListener("click", function(){
-      if (btnReconnect.dataset.busy === "1") return;
-      btnReconnect.dataset.busy = "1";
-      btnReconnect.disabled = true;
-      var oldLabel = btnReconnect.textContent;
-      btnReconnect.textContent = "续连中…";
-      setStatus("正在触发续连…（约数秒，请稍候）");
-      renderMeshState(null, lastCheckedAt, "续连中");
-      var fireUrl = "./reconnect-fire.php";
-      var ctrl = (typeof AbortController !== "undefined") ? new AbortController() : null;
-      var to = setTimeout(function(){ try { if (ctrl) ctrl.abort(); } catch (e) {} }, 15000);
-      var opts = {
-        method: "POST",
-        cache: "no-store",
-        headers: { "Accept": "application/json", "Content-Type": "application/json" },
-        body: "{}"
-      };
-      if (ctrl) opts.signal = ctrl.signal;
-      fetch(fireUrl, opts)
-        .then(function(r){
-          return r.text().then(function(txt){
-            var data = null;
-            try { data = txt ? JSON.parse(txt) : null; } catch (e) { data = null; }
-            if (!data) {
-              data = { ok: false, message: "续连接口返回非 JSON（HTTP " + r.status + "）。可直接在聊天说「续连」。" };
-            }
-            return { http: r.status, data: data };
-          });
-        })
-        .then(function(res){
-          clearTimeout(to);
-          var data = res.data || {};
-          if (data.ok) {
-            btnReconnect.textContent = "已触发";
-            setStatus((data.message || "已触发续连") + " 正在等待组网恢复…", true);
-            try { alert("已触发续连。请保持手机 Tailscale 打开；组网恢复后点「打开组网地址」。"); } catch (e) {}
-            pollUntilUp(meshUrl);
-            setTimeout(function(){
-              btnReconnect.dataset.busy = "0";
-              btnReconnect.disabled = false;
-              btnReconnect.textContent = oldLabel;
-            }, 8000);
-            return;
-          }
-          var msg = data.message || ("续连失败（HTTP " + res.http + "）");
-          if (data.error === "webhook_key_missing") {
-            msg = "缺 webhook 密钥。请直接在聊天说「续连」。";
-          } else if (data.error === "upstream_transport" || res.http === 502 || res.http === 0) {
-            msg = msg + " 若按钮一直无反馈，请直接在聊天说「续连」。";
-          }
-          setStatus(msg);
-          try { alert(msg); } catch (e) {}
-          btnReconnect.dataset.busy = "0";
-          btnReconnect.disabled = false;
-          btnReconnect.textContent = oldLabel;
-          fetchStatus();
-        })
-        .catch(function(err){
-          clearTimeout(to);
-          var aborted = err && (err.name === "AbortError" || /abort/i.test(String(err && err.message || err)));
-          var msg = aborted
-            ? "续连超时（站点可能拦了出站请求）。请直接在聊天说「续连」。"
-            : ("续连请求失败：" + (err && err.message ? err.message : String(err)) + "。请直接在聊天说「续连」。");
-          setStatus(msg);
-          try { alert(msg); } catch (e) {}
-          btnReconnect.dataset.busy = "0";
-          btnReconnect.disabled = false;
-          btnReconnect.textContent = oldLabel;
-          fetchStatus();
-        });
-    });
-  }
-
-  // Initial paint from server-side Gist fields, then refresh from network.
-  renderMeshState(initialMeshOk, initialCheckedAt, "页面加载");
-  fetchStatus();
-  setInterval(fetchStatus, 20000);
-
-  if (autoOpen && meshUrl) {
-    setStatus(httpsUrl ? "组网已连通，正在打开 HTTPS…" : "组网已连通，正在打开…", true);
-    setTimeout(function(){ openMesh(false); }, 600);
-  } else if (meshUrl) {
-    if (initialMeshOk === false) {
-      setStatus("组网未连通：请先点「点击续连」，成功后再打开。");
-    } else {
-      setStatus(httpsUrl ? "点绿色按钮打开 HTTPS（需 MagicDNS）；或点 HTTP 备用。" : "点绿色按钮打开组网（需已开 Tailscale）。", true);
-    }
-    if (btnTailscale) btnTailscale.focus();
-  }
-})();
-</script></body></html>';
+// HTML 主页不再走组网续连 UI（含 ?reconnect=1 / ?go=mesh）。机读 JSON 仍走后面的逻辑。
+$wantJsonEarly = (isset($_GET['format']) && $_GET['format'] === 'json')
+    || (isset($_SERVER['HTTP_ACCEPT']) && stripos((string) $_SERVER['HTTP_ACCEPT'], 'application/json') !== false);
+if (!$wantJsonEarly) {
+    showDirectHome();
+    exit;
 }
 
 $skipCache = isset($_GET['refresh']) && $_GET['refresh'] === '1';
@@ -721,15 +594,6 @@ if ($wantJson) {
     exit;
 }
 
-$meshTarget = ($meshUrl !== '' && isValidTunnelUrl($meshUrl))
-    ? buildPathTarget($meshUrl, $path)
-    : '';
-
-if (!$forceReconnect && $go === 'mesh' && $meshTarget !== '') {
-    showJsNavigate($meshTarget, '正在打开组网地址');
-    exit;
-}
-
-// Default: mesh landing (auto-open unless ?reconnect=1)
-showMeshPage(readWebhookUrl($webhookFile), $meshUrl, $path, $gistUser, $gistId, $forceReconnect, $httpsUrl, $httpUrl, is_bool($meshOk) ? $meshOk : null, $checkedAt);
+// Default: static 直连 homepage (no SPA, no 续连 UI).
+showDirectHome();
 exit;

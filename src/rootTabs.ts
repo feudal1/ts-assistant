@@ -309,9 +309,51 @@ export const ROOT_NAV_ITEMS: readonly RootNavItem[] = [
     tabs: [],
     sections: [
       {
-        label: "置顶",
-        tabs: ["kaoyanMath"],
+        label: "直连",
+        tabs: [],
         links: [
+          {
+            id: "ehentai-direct",
+            label: "E-Hentai 直连图库",
+            url: "https://feudal.ifree.page/ehentai/",
+            title: "用本地网络打开，不经过组网（feudal.ifree.page/ehentai）",
+            icon: "ehentai-direct.svg",
+          },
+          {
+            id: "cosplay-direct",
+            label: "Cosplay 直连图库",
+            url: "https://feudal.ifree.page/cosplay/",
+            title: "用本地网络打开，不经过组网（feudal.ifree.page/cosplay）",
+            icon: "cosplay.svg",
+          },
+          {
+            id: "nhentai-direct",
+            label: "nHentai 直连图库",
+            url: "https://feudal.ifree.page/nhentai/",
+            title: "用本地网络打开，不经过组网（feudal.ifree.page/nhentai）",
+            icon: "nhentai-direct.svg",
+          },
+          {
+            id: "asmhentai-direct",
+            label: "AsmHentai 直连图库",
+            url: "https://feudal.ifree.page/asmhentai/",
+            title: "用本地网络打开，不经过组网（feudal.ifree.page/asmhentai）",
+            icon: "asmhentai-direct.svg",
+          },
+          {
+            id: "safebooru-direct",
+            label: "Safebooru 直连图站",
+            url: "https://feudal.ifree.page/safebooru/",
+            title: "用本地网络打开，不经过组网（feudal.ifree.page/safebooru）",
+            icon: "safebooru-direct.svg",
+          },
+          {
+            id: "mangaraw-direct",
+            label: "MangaRaw 直连漫画",
+            url: "https://feudal.ifree.page/mangaraw/",
+            title: "用本地网络打开，不经过组网（feudal.ifree.page/mangaraw）",
+            icon: "mangaraw-direct.svg",
+          },
           {
             id: "scratch-paper",
             label: "草稿纸",
@@ -347,6 +389,33 @@ export const ROOT_NAV_ITEMS: readonly RootNavItem[] = [
             title: "专业模型创作分享社区_模之屋_PlayBox（aplaybox.com）",
             icon: "aplaybox.svg",
           },
+          {
+            id: "mod-site",
+            label: "Mod 下载站",
+            url: "https://feudalmodmake.ifree.page/",
+            title: "游戏 mod 自留地（feudalmodmake.ifree.page）",
+            icon: "mod-site.svg",
+          },
+          {
+            id: "voice-site",
+            label: "音频模型站",
+            url: "https://feudalmodmake.ifree.page/voice/",
+            title: "GPT-SoVITS 角色语音模型下载（feudalmodmake.ifree.page/voice）",
+            icon: "voice-site.svg",
+          },
+          {
+            id: "kcwiki",
+            label: "舰娘百科",
+            url: "https://zh.kcwiki.cn/wiki/首页",
+            title: "舰娘百科（舰队Collection 中文 wiki，zh.kcwiki.cn）",
+            icon: "kcwiki.ico",
+          },
+        ],
+      },
+      {
+        label: "置顶",
+        tabs: ["kaoyanMath"],
+        links: [
           {
             id: "lazy3d-web",
             label: "懒石3D",
@@ -387,32 +456,11 @@ export const ROOT_NAV_ITEMS: readonly RootNavItem[] = [
             icon: "stock-web.svg",
           },
           {
-            id: "mod-site",
-            label: "Mod 下载站",
-            url: "https://feudalmodmake.ifree.page/",
-            title: "游戏 mod 自留地（feudalmodmake.ifree.page）",
-            icon: "mod-site.svg",
-          },
-          {
-            id: "voice-site",
-            label: "音频模型站",
-            url: "https://feudalmodmake.ifree.page/voice/",
-            title: "GPT-SoVITS 角色语音模型下载（feudalmodmake.ifree.page/voice）",
-            icon: "voice-site.svg",
-          },
-          {
             id: "kancolle-mod-review",
             label: "舰c魔改筛选页面",
             url: "http://100.98.16.77:8934/",
             title: "舰C魔改立绘筛选（与本机筛选页同步）",
             icon: "kancolle-anchor.svg",
-          },
-          {
-            id: "kcwiki",
-            label: "舰娘百科",
-            url: "https://zh.kcwiki.cn/wiki/首页",
-            title: "舰娘百科（舰队Collection 中文 wiki，zh.kcwiki.cn）",
-            icon: "kcwiki.ico",
           },
           {
             id: "sd-gallery",
