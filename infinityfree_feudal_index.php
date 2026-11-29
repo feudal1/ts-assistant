@@ -310,7 +310,7 @@ function showDirectHome(): void
         [
             'label' => '置顶',
             'items' => [
-                ['考研数学一', '/kaoyan-math', '/page-icons/chr_1065.png', '考研数学一', 'mesh-tab'],
+                ['考研数学一', '/kaoyan/', '/page-icons/chr_1065.png', '考研数学一（固定入口自动跳当前局域网地址）', 'public'],
                 ['懒石3D', 'svc:8897:/', '/page-icons/lazystones.ico', '本地懒石3D阅读器（列表+3D视图右键拖拽缩放）：打开 http://127.0.0.1:8897；服务未启动时先启动再打开', 'mesh-svc'],
             ],
         ],
@@ -424,7 +424,7 @@ function showDirectHome(): void
                 ['AI 记忆库', '/ai-memory', '/page-icons/chr_1028.png', 'AI 记忆库', 'mesh-tab'],
                 ['代码记忆库', '/code-chat-memory', '/page-icons/chr_1029.png', '代码记忆库', 'mesh-tab'],
                 ['图片向量库', '/image-vector', '/page-icons/chr_1048.png', '图片向量库', 'mesh-tab'],
-                ['考研数学一', '/kaoyan-math', '/page-icons/chr_1065.png', '考研数学一', 'mesh-tab'],
+                ['考研数学一', '/kaoyan/', '/page-icons/chr_1065.png', '考研数学一（固定入口自动跳当前局域网地址）', 'public'],
                 ['考研英语一', '/kaoyan-english', '/page-icons/chr_1066.png', '考研英语一', 'mesh-tab'],
                 ['考研机械设计基础', '/kaoyan-mechanical', '/page-icons/chr_1067.png', '考研机械设计基础', 'mesh-tab'],
             ],
