@@ -111,6 +111,55 @@ function pickMeshUrl(?array $data): ?string
     return null;
 }
 
+function looksLikeLanUrl(string $url): bool
+{
+    if (stripos($url, 'http://') !== 0) {
+        return false;
+    }
+    $host = strtolower((string) (parse_url($url, PHP_URL_HOST) ?: ''));
+    if (!filter_var($host, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4)) {
+        return false;
+    }
+    if (str_starts_with($host, '192.168.') || str_starts_with($host, '10.')) {
+        return true;
+    }
+    return preg_match('/^172\.(1[6-9]|2\d|3[01])\./', $host) === 1;
+}
+
+/** Prefer the same-LAN direct base reported by sync-lan-gist.mjs. */
+function pickLanUrl(?array $data): ?string
+{
+    if (!$data) {
+        return null;
+    }
+    foreach (['lanUrl', 'localUrl'] as $key) {
+        if (empty($data[$key]) || !is_string($data[$key])) {
+            continue;
+        }
+        $u = rtrim($data[$key], '/');
+        if (isValidTunnelUrl($u) && looksLikeLanUrl($u)) {
+            return $u;
+        }
+    }
+    return null;
+}
+
+function readRawLatestFile(string $path): ?array
+{
+    if (!file_exists($path)) {
+        return null;
+    }
+    $data = json_decode((string) file_get_contents($path), true);
+    return is_array($data) ? $data : null;
+}
+
+function lanBaseUrl(): string
+{
+    global $localLatest;
+    $latest = is_string($localLatest ?? null) ? readRawLatestFile($localLatest) : null;
+    return pickLanUrl(is_array($latest) ? $latest : null) ?: '';
+}
+
 /** @return array{url:?string,httpsUrl:?string,httpUrl:?string,updatedAt:?int,meshOk:?bool,checkedAt:?string}|null */
 function readLatestFromFile(string $path, int $maxAge = 0): ?array
 {
@@ -252,13 +301,31 @@ function meshServiceHost(): string
     return '100.98.16.77';
 }
 
+function hubTabBaseUrl(): string
+{
+    $lan = lanBaseUrl();
+    return $lan !== '' ? $lan : meshBaseUrl();
+}
+
+function hubServiceHost(): string
+{
+    $lan = lanBaseUrl();
+    if ($lan !== '') {
+        $host = parse_url($lan, PHP_URL_HOST);
+        if (is_string($host) && $host !== '') {
+            return $host;
+        }
+    }
+    return meshServiceHost();
+}
+
 function meshServiceUrl(int $port, string $path): string
 {
     $path = $path === '' ? '/' : $path;
     if ($path[0] !== '/') {
         $path = '/' . $path;
     }
-    return 'http://' . meshServiceHost() . ':' . $port . $path;
+    return 'http://' . hubServiceHost() . ':' . $port . $path;
 }
 
 function resolveHubHref(string $spec, string $kind): string
@@ -267,13 +334,13 @@ function resolveHubHref(string $spec, string $kind): string
         return $spec;
     }
     if ($kind === 'mesh-tab') {
-        return meshBaseUrl() . $spec;
+        return hubTabBaseUrl() . $spec;
     }
     if ($kind === 'mesh-svc' && str_starts_with($spec, 'svc:')) {
         $rest = substr($spec, 4);
         $colon = strpos($rest, ':');
         if ($colon === false) {
-            return meshBaseUrl() . '/';
+            return hubTabBaseUrl() . '/';
         }
         $port = (int) substr($rest, 0, $colon);
         $path = substr($rest, $colon + 1);
@@ -514,7 +581,7 @@ html,body{margin:0;min-height:100dvh;background:#f0f2f5}
     echo '<input type="search" class="menu-home-search" id="webSearchQ" name="q" placeholder="必应搜索…（回车新标签页打开）" enterkeyhint="search" autocomplete="off">';
     echo '<button type="submit" class="menu-home-search-btn">搜索</button>';
     echo '</div></form>';
-    echo '<p class="menu-home-hint">用本地网络打开。直连不经过组网；其余条目走组网/本机地址，可在已开 Tailscale 的设备上打开。</p>';
+    echo '<p class="menu-home-hint">用本地网络打开。本机页面和端口服务默认使用服务器同步的当前局域网 IP；同步失败时才回退组网地址。</p>';
     echo '<div class="menu-home-sections">';
     foreach ($sections as $sec) {
         echo '<section class="menu-home-section">';
@@ -555,7 +622,7 @@ html,body{margin:0;min-height:100dvh;background:#f0f2f5}
     echo '<div class="menu-home-svc-actions">';
     echo '<button type="button" class="menu-home-engine" id="svcHostReset">恢复默认</button>';
     echo '</div>';
-    echo '<p class="menu-home-hint">可添加多个地址并点选当前使用的一个，例如 http://win-omd7fborb2f、http://win-omd7fborb2f:8080、http://100.98.16.77。组网页签（如考研数学一）会改到「所选地址+路径」。懒石3D、Feudal3D 等端口条目只用该地址的主机，保留自己的端口。直连链接不变。</p>';
+    echo '<p class="menu-home-hint">一般不用设置：主页已经自动使用 latest.json 里的当前局域网 IP。只有需要临时强制走某个组网/备用地址时，才在这里添加并点选；端口条目只借用该地址的主机，仍保留自己的端口。</p>';
     echo '<p class="menu-home-hint" id="svcHostMsg" hidden></p>';
     echo '</div>';
     echo '</div>';
@@ -587,8 +654,8 @@ html,body{margin:0;min-height:100dvh;background:#f0f2f5}
 
 
     echo '(function(){';
-    echo 'var HOST_KEY="ifree-hub-svc-host";';
-    echo 'var CFG_KEY="ifree-hub-svc-config";';
+    echo 'var HOST_KEY="ifree-hub-svc-host-v2";';
+    echo 'var CFG_KEY="ifree-hub-svc-config-v2";';
     echo 'var SUGGEST="http://win-omd7fborb2f";';
     echo 'var btn=document.getElementById("svcHostBtn");';
     echo 'var panel=document.getElementById("svcHostPanel");';
