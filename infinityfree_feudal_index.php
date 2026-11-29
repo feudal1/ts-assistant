@@ -354,7 +354,7 @@ function showDirectHome(): void
                 ['AI 工作流程', '/ai-workflow', '/page-icons/chr_1004.png', 'AI 工作流程', 'mesh-tab'],
                 ['建模工作流', '/modeling-workflow', '/page-icons/chr_1005.png', '建模工作流', 'mesh-tab'],
                 ['Chili3D', '/chili3d', '/page-icons/chr_1006.png', 'Chili3D', 'mesh-tab'],
-                ['Feudal3D', '/feudal3d', '/page-icons/chr_1008.png', 'Feudal3D', 'mesh-tab'],
+                ['Feudal3D', 'svc:5183:/', '/page-icons/chr_1008.png', '本地 Feudal3D：打开 http://127.0.0.1:5183；服务未启动时先启动再打开', 'mesh-svc'],
                 ['简易机器人', '/simple-robot', '/page-icons/chr_1009.png', '简易机器人', 'mesh-tab'],
                 ['雷达避让', '/radar-teach', '/page-icons/chr_1010.png', '雷达避让', 'mesh-tab'],
                 ['六足机器人', '/hexabot', '/page-icons/chr_1007.png', '六足机器人', 'mesh-tab'],
@@ -468,6 +468,23 @@ html,body{margin:0;min-height:100dvh;background:#f0f2f5}
 .menu-home-search-btn{flex:0 0 auto;padding:10px 16px;border-radius:8px;border:1px solid #4080ff;background:#165dff;color:#fff;font:inherit;font-size:14px;font-weight:600;cursor:pointer;white-space:nowrap}
 .menu-home-search-btn:active{transform:scale(.98)}
 .menu-home-hint{margin:8px 2px 0;color:#86909c;font-size:12px}
+.menu-home-svcbar{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:18px 0 0}
+.menu-home-svc-btn{padding:6px 12px;border-radius:8px;border:1px solid #e5e6eb;background:#fff;font:inherit;font-size:13px;color:#1d2129;cursor:pointer}
+.menu-home-svc-btn:hover{background:#e8f3ff;border-color:#94bfff}
+.menu-home-svc-btn[aria-expanded="true"]{background:#e8f3ff;border-color:#4080ff;color:#165dff;font-weight:600}
+.menu-home-svc-now{margin:0;color:#165dff;font-size:12px}
+.menu-home-svc-panel{margin-top:8px;background:#fff;border:1px solid #e5e6eb;border-radius:10px;padding:14px 16px 16px}
+.menu-home-svc-panel label{display:block;margin:0 0 8px;font-size:13px;font-weight:600;color:#4e5969}
+.menu-home-svc-actions{margin-top:8px}
+.menu-home-svc-addrs{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:8px 0 0;width:100%}
+.menu-home-svc-addrs[hidden]{display:none!important}
+.menu-home-svc-addr-label{margin:0 2px 0 0;color:#86909c;font-size:12px}
+.menu-home-svc-addr-list{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:0 0 8px;min-height:28px}
+.menu-home-svc-addr-chip{display:inline-flex;align-items:center;gap:2px;max-width:100%}
+.menu-home-svc-addrs .menu-home-engine,.menu-home-svc-addr-chip .menu-home-engine{word-break:break-all;white-space:normal;text-align:left;line-height:1.3}
+.menu-home-svc-addr-del{padding:0 8px;min-height:28px;border-radius:8px;border:1px solid #e5e6eb;background:#fff;font:inherit;color:#86909c;cursor:pointer}
+.menu-home-svc-addr-del:hover{background:#ffece8;border-color:#f53f3f;color:#f53f3f}
+.menu-home-svc-panel .menu-home-search-row{margin-top:0}
 .menu-home-sections{margin-top:18px;display:flex;flex-direction:column;gap:18px}
 .menu-home-section{background:#fff;border:1px solid #e5e6eb;border-radius:10px;padding:14px 16px 16px}
 .menu-home-head{margin:0 0 10px;font-size:13px;font-weight:600;color:#4e5969}
@@ -479,6 +496,8 @@ html,body{margin:0;min-height:100dvh;background:#f0f2f5}
   .menu-home-item{padding:10px 14px;min-height:40px}
   .menu-home-engine{min-height:36px}
   .menu-home-search-btn{min-height:40px}
+  .menu-home-svc-btn{min-height:36px}
+  .menu-home-svc-addr-del{min-height:36px}
 }
 @media (max-width:767px){
   .menu-home{padding:16px 12px 32px}
@@ -507,14 +526,39 @@ html,body{margin:0;min-height:100dvh;background:#f0f2f5}
             $lab = htmlspecialchars($label, ENT_QUOTES, 'UTF-8');
             $tit = htmlspecialchars($title, ENT_QUOTES, 'UTF-8');
             $src = htmlspecialchars($icon, ENT_QUOTES, 'UTF-8');
-            echo '<a class="menu-home-item" href="' . $href . '" title="' . $tit . '" target="_blank" rel="noreferrer">';
+            $kindAttr = '';
+            if ($kind === 'mesh-svc') {
+                $kindAttr = ' data-svc="1"';
+            } elseif ($kind === 'mesh-tab') {
+                $kindAttr = ' data-tab="1"';
+            }
+            echo '<a class="menu-home-item" href="' . $href . '" title="' . $tit . '" target="_blank" rel="noreferrer"' . $kindAttr . '>';
             echo '<img class="menu-home-item-icon" src="' . $src . '" alt="">';
             echo $lab;
             echo '</a>';
         }
         echo '</div></section>';
     }
-    echo '</div></div>';
+    echo '</div>';
+    echo '<div class="menu-home-svcbar">';
+    echo '<button type="button" class="menu-home-svc-btn" id="svcHostBtn" aria-expanded="false" aria-controls="svcHostPanel">设置端口地址</button>';
+    echo '<span class="menu-home-svc-now" id="svcHostNow" hidden></span>';
+    echo '<div class="menu-home-svc-addrs" id="svcAddrBar" hidden></div>';
+    echo '</div>';
+    echo '<div class="menu-home-svc-panel" id="svcHostPanel" hidden>';
+    echo '<label for="svcHostInput">本机服务地址</label>';
+    echo '<div class="menu-home-svc-addr-list" id="svcAddrList"></div>';
+    echo '<div class="menu-home-search-row">';
+    echo '<input type="url" class="menu-home-search" id="svcHostInput" placeholder="http://win-omd7fborb2f" value="http://win-omd7fborb2f" inputmode="url" autocomplete="off" spellcheck="false">';
+    echo '<button type="button" class="menu-home-search-btn" id="svcHostAddBtn">添加</button>';
+    echo '</div>';
+    echo '<div class="menu-home-svc-actions">';
+    echo '<button type="button" class="menu-home-engine" id="svcHostReset">恢复默认</button>';
+    echo '</div>';
+    echo '<p class="menu-home-hint">可添加多个地址并点选当前使用的一个，例如 http://win-omd7fborb2f、http://win-omd7fborb2f:8080、http://100.98.16.77。组网页签（如考研数学一）会改到「所选地址+路径」。懒石3D、Feudal3D 等端口条目只用该地址的主机，保留自己的端口。直连链接不变。</p>';
+    echo '<p class="menu-home-hint" id="svcHostMsg" hidden></p>';
+    echo '</div>';
+    echo '</div>';
     echo '<script>';
     echo '(function(){';
     echo 'var KEY="ifree-hub-search-engine";';
@@ -539,6 +583,50 @@ html,body{margin:0;min-height:100dvh;background:#f0f2f5}
     echo 'var e=engines[id]||engines.bing;ev.preventDefault();';
     echo 'var sep=e.action.indexOf("?")>=0?"&":"?";';
     echo 'window.open(e.action+sep+e.param+"="+encodeURIComponent(q),"_blank","noopener");});';
+    echo '})();';
+
+
+    echo '(function(){';
+    echo 'var HOST_KEY="ifree-hub-svc-host";';
+    echo 'var CFG_KEY="ifree-hub-svc-config";';
+    echo 'var SUGGEST="http://win-omd7fborb2f";';
+    echo 'var btn=document.getElementById("svcHostBtn");';
+    echo 'var panel=document.getElementById("svcHostPanel");';
+    echo 'var input=document.getElementById("svcHostInput");';
+    echo 'var addBtn=document.getElementById("svcHostAddBtn");';
+    echo 'var reset=document.getElementById("svcHostReset");';
+    echo 'var now=document.getElementById("svcHostNow");';
+    echo 'var msg=document.getElementById("svcHostMsg");';
+    echo 'var addrBar=document.getElementById("svcAddrBar");';
+    echo 'var addrList=document.getElementById("svcAddrList");';
+    echo 'if(!btn||!panel||!input||!addBtn||!reset||!addrBar||!addrList)return;';
+    echo 'function showMsg(text,isErr){if(!msg)return;msg.textContent=text||"";msg.hidden=!text;msg.style.color=isErr?"#f53f3f":"#86909c";}';
+    echo 'function lsGet(k){try{return localStorage.getItem(k);}catch(err){return null;}}';
+    echo 'function lsSet(k,v){try{localStorage.setItem(k,v);return true;}catch(err){return false;}}';
+    echo 'function lsDel(k){try{localStorage.removeItem(k);}catch(err){}}';
+    echo 'function parseAddress(raw){var s=String(raw||"").trim();if(!s)return null;if(!/^https?:\\/\\//i.test(s))s="http://"+s;try{var u=new URL(s);if(!u.hostname)return null;return u.protocol+"//"+u.hostname+(u.port?":"+u.port:"");}catch(err){return null;}}';
+    echo 'function hostOnly(addr){try{var u=new URL(addr);return u.protocol+"//"+u.hostname;}catch(err){return "";}}';
+    echo 'function emptyCfg(){return {addresses:[],selected:""};}';
+    echo 'function normalizeCfg(c){var cfg=emptyCfg();if(!c||typeof c!=="object")return cfg;var seen={};(Array.isArray(c.addresses)?c.addresses:[]).forEach(function(a){var n=parseAddress(a);if(!n||seen[n])return;seen[n]=1;cfg.addresses.push(n);});var sel=parseAddress(c.selected||"");cfg.selected=(sel&&cfg.addresses.indexOf(sel)>=0)?sel:(cfg.addresses[0]||"");return cfg;}';
+    echo 'function migrateToAddresses(c){if(c&&Array.isArray(c.addresses))return normalizeCfg(c);if(c&&c.host){var base=parseAddress(c.host);if(!base)return emptyCfg();var u=new URL(base);var bare=u.protocol+"//"+u.hostname;var addresses=[];function add(a){if(a&&addresses.indexOf(a)<0)addresses.push(a);}add(bare);if(u.port)add(base);(Array.isArray(c.ports)?c.ports:[]).forEach(function(p){var n=parseInt(String(p),10);if(!isFinite(n)||n<1||n>65535)return;if(n===80&&u.protocol==="http:")add(bare);else if(n===443&&u.protocol==="https:")add(bare);else add(bare+":"+n);});var selected="";if(c.selected===""||c.selected==null)selected=bare;else if(typeof c.selected==="string"&&!/^\\d+$/.test(String(c.selected).trim())&&parseAddress(c.selected))selected=parseAddress(c.selected);else{var n=parseInt(String(c.selected),10);if(n===80&&u.protocol==="http:")selected=bare;else if(n===443&&u.protocol==="https:")selected=bare;else if(isFinite(n)&&n>=1&&n<=65535)selected=bare+":"+n;else selected=bare;}if(addresses.indexOf(selected)<0)selected=addresses[0]||"";return normalizeCfg({addresses:addresses,selected:selected});}return emptyCfg();}';
+    echo 'function saveCfg(cfg){cfg=normalizeCfg(cfg);if(!lsSet(CFG_KEY,JSON.stringify(cfg)))return null;if(cfg.selected)lsSet(HOST_KEY,cfg.selected);else lsDel(HOST_KEY);return cfg;}';
+    echo 'function readCfg(){var raw=lsGet(CFG_KEY);if(raw){try{var parsed=JSON.parse(raw);var cfg=migrateToAddresses(parsed);if(!Array.isArray(parsed.addresses))saveCfg(cfg);return cfg;}catch(err){}}var old=lsGet(HOST_KEY);if(old){var addr=parseAddress(old);if(addr){var cfg={addresses:[addr],selected:addr};return saveCfg(cfg)||cfg;}}return emptyCfg();}';
+    echo 'function origHref(a){var orig=a.getAttribute("data-href-default");if(!orig){orig=a.getAttribute("href")||"";a.setAttribute("data-href-default",orig);}return orig;}';
+    echo 'function pathOf(u){return u.pathname+(u.search||"")+(u.hash||"");}';
+    echo 'function apply(){var cfg=readCfg();';
+    echo 'document.querySelectorAll(\'a[data-svc="1"]\').forEach(function(a){var orig=origHref(a);if(!cfg.selected){a.href=orig;return;}try{var u=new URL(orig,location.href);var host=hostOnly(cfg.selected);a.href=host+(u.port?":"+u.port:"")+pathOf(u);}catch(err){}});';
+    echo 'document.querySelectorAll(\'a[data-tab="1"]\').forEach(function(a){var orig=origHref(a);if(!cfg.selected){a.href=orig;return;}try{var u=new URL(orig,location.href);a.href=cfg.selected+pathOf(u);}catch(err){}});';
+    echo 'if(now){if(cfg.selected){now.textContent="当前："+cfg.selected;now.hidden=false;}else{now.textContent="";now.hidden=true;}}';
+    echo 'renderAddrs(cfg);}';
+    echo 'function mkPill(addr,selected){var b=document.createElement("button");b.type="button";b.className="menu-home-engine"+(addr===selected?" is-active":"");b.setAttribute("data-addr",addr);b.setAttribute("aria-pressed",addr===selected?"true":"false");b.textContent=addr;b.title=addr;b.addEventListener("click",function(){var cfg=readCfg();cfg.selected=addr;if(!saveCfg(cfg)){showMsg("无法保存到本机",true);return;}apply();});return b;}';
+    echo 'function renderAddrs(cfg){var has=!!(cfg&&cfg.addresses&&cfg.addresses.length);addrBar.hidden=!has;addrBar.innerHTML="";if(has){var lab=document.createElement("span");lab.className="menu-home-svc-addr-label";lab.textContent="端口地址";addrBar.appendChild(lab);cfg.addresses.forEach(function(a){addrBar.appendChild(mkPill(a,cfg.selected));});}';
+    echo 'addrList.innerHTML="";if(!cfg.addresses.length){var empty=document.createElement("span");empty.className="menu-home-hint";empty.style.margin="0";empty.textContent="还没有添加地址，可添加 http://win-omd7fborb2f 等。";addrList.appendChild(empty);}cfg.addresses.forEach(function(a){var wrap=document.createElement("span");wrap.className="menu-home-svc-addr-chip";wrap.appendChild(mkPill(a,cfg.selected));var x=document.createElement("button");x.type="button";x.className="menu-home-svc-addr-del";x.setAttribute("aria-label","删除地址 "+a);x.textContent="×";x.addEventListener("click",function(ev){ev.preventDefault();ev.stopPropagation();var cfg2=readCfg();cfg2.addresses=cfg2.addresses.filter(function(v){return v!==a;});if(cfg2.selected===a)cfg2.selected=cfg2.addresses[0]||"";if(!saveCfg(cfg2)){showMsg("无法保存到本机",true);return;}apply();});wrap.appendChild(x);addrList.appendChild(wrap);});}';
+    echo 'function addAddress(){var addr=parseAddress(input.value);if(!addr){showMsg("请输入有效地址，例如 http://win-omd7fborb2f 或 http://win-omd7fborb2f:8080",true);return;}var cfg=readCfg();if(cfg.addresses.indexOf(addr)>=0){cfg.selected=addr;showMsg("该地址已在列表中，已选中。",false);}else{cfg.addresses.push(addr);cfg.selected=addr;showMsg("已添加并选中 "+addr,false);}if(!saveCfg(cfg)){showMsg("无法保存到本机",true);return;}input.value=SUGGEST;apply();}';
+    echo 'btn.addEventListener("click",function(){var open=panel.hidden;panel.hidden=!open;btn.setAttribute("aria-expanded",open?"true":"false");if(!panel.hidden){if(!input.value)input.value=SUGGEST;input.focus();input.select();showMsg("",false);}});';
+    echo 'addBtn.addEventListener("click",addAddress);';
+    echo 'input.addEventListener("keydown",function(ev){if(ev.key==="Enter"){ev.preventDefault();addAddress();}});';
+    echo 'reset.addEventListener("click",function(){lsDel(CFG_KEY);lsDel(HOST_KEY);input.value=SUGGEST;apply();showMsg("已恢复默认地址。",false);});';
+    echo 'apply();';
     echo '})();';
     echo '</script></body></html>';
 
