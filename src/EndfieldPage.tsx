@@ -1393,6 +1393,22 @@ function AssemblySimDriver({ assemblySims }: { assemblySims: Map<string, Assembl
   return null;
 }
 
+/** 相机前向在地面 XZ 上的单位向量（父级移动的屏幕相对方向用；Canvas 外读不到相机，逐帧写这里） */
+const camForwardXZ = { x: 0, z: -1 };
+function CameraXZProbe() {
+  const camera = useThree((s) => s.camera);
+  const v = useRef(new THREE.Vector3());
+  useFrame(() => {
+    camera.getWorldDirection(v.current);
+    const len = Math.hypot(v.current.x, v.current.z);
+    if (len > 1e-4) {
+      camForwardXZ.x = v.current.x / len;
+      camForwardXZ.z = v.current.z / len;
+    }
+  });
+  return null;
+}
+
 function EndfieldScene({
   look,
   model,
@@ -1535,6 +1551,7 @@ function EndfieldScene({
       {stage && sceneName && sceneHasVegetation ? <GameTrees stage={stage} sceneName={sceneName} /> : null}
 
       <AssemblySimDriver assemblySims={assemblySims} />
+      <CameraXZProbe />
       {placedItems.map((item) => (
         <PlacedItemMesh
           key={item.id}
@@ -1644,6 +1661,7 @@ function ObjectWindow({
   onHover,
   onBack,
   repeatRows,
+  hint,
 }: {
   title: string;
   subtitle?: string;
@@ -1653,6 +1671,8 @@ function ObjectWindow({
   onBack: () => void;
   /** 行按住连发（改长宽这类调节项）：按下即跑一次，380ms 后每 110ms 连跑 */
   repeatRows?: boolean;
+  /** 底部操作提示自定义文案（默认按 repeatRows 出改长宽/普通两套） */
+  hint?: string;
 }) {
   const holdRef = useRef<{ t: number | null; iv: number | null }>({ t: null, iv: null });
   const stopHold = useCallback(() => {
@@ -1702,7 +1722,7 @@ function ObjectWindow({
             </button>
           ))}
         </div>
-        <div className="endfield-inventory-hint">{repeatRows ? "↑↓ 调长 · ←→ 调宽 · 按住连调 · A/点 完成 · B/Esc 返回" : "摇杆上下选择 · A/回车确认 · B/Esc 返回"}</div>
+        <div className="endfield-inventory-hint">{hint ?? (repeatRows ? "↑↓ 调长 · ←→ 调宽 · 按住连调 · A/点 完成 · B/Esc 返回" : "摇杆上下选择 · A/回车确认 · B/Esc 返回")}</div>
       </div>
     </div>
   );
@@ -2000,7 +2020,7 @@ export default function EndfieldPage() {
   const [objectTargetId, setObjectTargetId] = useState<string | null>(null);
   const [objectIndex, setObjectIndex] = useState(0);
   /** 对象菜单层级：items=就近物品列表 → actions=物品操作 → parts=装配体子件列表 → part=单个子件操作 */
-  const [objectStage, setObjectStage] = useState<"items" | "actions" | "parts" | "part" | "size" | "assembly">("actions");
+  const [objectStage, setObjectStage] = useState<"items" | "actions" | "parts" | "part" | "size" | "assembly" | "move">("actions");
   /** 打开菜单时的就近物品快照（多件时先选一件） */
   const [objectItemIds, setObjectItemIds] = useState<string[]>([]);
   /** 当前选中的子件序号（装配体） */
@@ -2803,7 +2823,7 @@ export default function EndfieldPage() {
     focus: "grid" as "grid" | "cats",
     objectId: null as string | null,
     objectIndex: 0,
-    objectStage: "actions" as "items" | "actions" | "parts" | "part" | "size" | "assembly",
+    objectStage: "actions" as "items" | "actions" | "parts" | "part" | "size" | "assembly" | "move",
     objectItemIds: [] as string[],
     objectPart: 0,
     wheel: 0,
@@ -3242,11 +3262,45 @@ export default function EndfieldPage() {
           ]
           : []),
         {
+          id: "asm-move",
+          label: `移动父级（${parentItems.length} 个零件）`,
+          run: () => { setObjectStage("move"); setObjectIndex(0); },
+        },
+        {
           id: "asm-delete",
           label: `删除父级（${parentItems.length} 个零件）`,
           run: () => deleteAssemblyParent(target),
         },
         { id: "asm-back", label: "返回零件", run: () => { setObjectStage("actions"); setObjectIndex(0); } },
+      ];
+    }
+    if (st.objectStage === "move") {
+      // 整组移动父级作用域：方向相对镜头（前移=朝镜头看的方向），按住连移；升高/降低走菜单行
+      const asm = assemblyInfoFor(target);
+      const ids = new Set(assemblyParentItems(target, asm).map((it) => it.id));
+      const step = 1;
+      const shift = (dx: number, dz: number, dy: number) => {
+        setPlacedItems((list) =>
+          list.map((it) =>
+            ids.has(it.id)
+              ? { ...it, position: [it.position[0] + dx, it.position[1] + dz] as [number, number], posY: Math.max(0, (it.posY ?? 0) + dy) }
+              : it,
+          ),
+        );
+      };
+      const fx = camForwardXZ.x;
+      const fz = camForwardXZ.z;
+      // 右 = forward × up 的 XZ 分量（与 CharacterController 的 right 一致）
+      const rx = -fz;
+      const rz = fx;
+      return [
+        { id: "mv-f", label: "前移（镜头方向）", run: () => shift(fx * step, fz * step, 0) },
+        { id: "mv-b", label: "后移（镜头方向）", run: () => shift(-fx * step, -fz * step, 0) },
+        { id: "mv-l", label: "左移（镜头方向）", run: () => shift(-rx * step, -rz * step, 0) },
+        { id: "mv-r", label: "右移（镜头方向）", run: () => shift(rx * step, rz * step, 0) },
+        { id: "mv-up", label: "升高", run: () => shift(0, 0, step) },
+        { id: "mv-down", label: "降低", run: () => shift(0, 0, -step) },
+        { id: "mv-done", label: "完成移动", run: () => { setObjectStage("assembly"); setObjectIndex(0); } },
       ];
     }
     if (st.objectStage === "size") {
@@ -3352,6 +3406,9 @@ export default function EndfieldPage() {
     } else if (st.objectStage === "assembly") {
       setObjectStage("actions");
       setObjectIndex(0);
+    } else if (st.objectStage === "move") {
+      setObjectStage("assembly");
+      setObjectIndex(0);
     } else if (st.objectStage === "size") {
       setObjectStage("actions");
       setObjectIndex(0);
@@ -3372,7 +3429,7 @@ export default function EndfieldPage() {
   const objectSubtitle = () => {
     const target = placedItems.find((it) => it.id === objectTargetId);
     if (!target) return undefined;
-    if (objectStage === "assembly") return `父级：${assemblyParentLabel(target)}`;
+    if (objectStage === "assembly" || objectStage === "move") return `父级：${assemblyParentLabel(target)}`;
     if (objectStage === "part") return target.subParts?.[objectPart]?.name;
     return target.name;
   };
@@ -4063,12 +4120,12 @@ export default function EndfieldPage() {
           return;
         }
         const dir = stickDir() || arrowDir || "";
-        if (st.objectStage === "size") {
-          // 改长宽：方向键直接调——↑↓ 长、←→ 宽（行序：加长/缩短/加宽/减宽/完成），按住连调。
+        if (st.objectStage === "size" || st.objectStage === "move") {
+          // 改长宽/移动父级：方向键直接调——↑↓ 长/前后、←→ 宽/左右（行序见各阶段 rows），按住连调。
           // 方向用电平：手柄十字键/摇杆 + 键盘 keysHeld（arrowDir 只是边沿，撑不起连发）
           const dirH = stickDir()
             || (keysHeld.has("ArrowUp") ? "U" : keysHeld.has("ArrowDown") ? "D" : keysHeld.has("ArrowLeft") ? "L" : keysHeld.has("ArrowRight") ? "R" : "");
-          const act = dirH === "U" ? 0 : dirH === "D" ? 1 : dirH === "R" ? 2 : dirH === "L" ? 3 : -1;
+          const act = dirH === "U" ? 0 : dirH === "D" ? 1 : st.objectStage === "move" ? (dirH === "L" ? 2 : dirH === "R" ? 3 : -1) : dirH === "R" ? 2 : dirH === "L" ? 3 : -1;
           if (act >= 0 && dirH !== lastSizeDir) {
             rows[act]?.run();
             sizeDirT = 0.38;
@@ -4095,7 +4152,7 @@ export default function EndfieldPage() {
         if (edge("a") || enterNow || fNow) {
           rows[Math.min(st.objectIndex, rows.length - 1)]?.run();
           sizeHoldT = 0.38; // 按住 0.38s 后进入连发
-        } else if (st.objectStage === "size" && (pad.a || keysHeld.has("Enter") || keysHeld.has("KeyF"))) {
+        } else if ((st.objectStage === "size" || st.objectStage === "move") && (pad.a || keysHeld.has("Enter") || keysHeld.has("KeyF"))) {
           sizeHoldT -= dt;
           if (sizeHoldT <= 0) {
             rows[Math.min(st.objectIndex, rows.length - 1)]?.run();
@@ -4614,13 +4671,14 @@ export default function EndfieldPage() {
             />
           ) : (
             <ObjectWindow
-              title={objectStage === "assembly" ? "父级" : objectStage === "parts" || objectStage === "part" ? "零件" : "物体"}
+              title={objectStage === "assembly" || objectStage === "move" ? "父级界面" : objectStage === "parts" || objectStage === "part" ? "零件" : "物体"}
               subtitle={objectSubtitle()}
               rows={objectMenuRows()}
               index={objectIndex}
               onHover={setObjectIndex}
               onBack={objectBack}
-              repeatRows={objectStage === "size"}
+              repeatRows={objectStage === "size" || objectStage === "move"}
+              hint={objectStage === "move" ? "摇杆/方向键 整组移动 · 按住连移 · 升降选菜单行 · B/Esc 返回" : undefined}
             />
           )
         ) : null}
