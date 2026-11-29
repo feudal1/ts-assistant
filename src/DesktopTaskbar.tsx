@@ -1684,6 +1684,26 @@ function TaskbarChrome() {
       <button
         type="button"
         className="desktop-taskbar-btn desktop-taskbar-key"
+        title="虚拟键盘"
+        onClick={() => {
+          void getElectronApi()?.toggleTouchKeyboard?.();
+        }}
+      >
+        <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden focusable="false">
+          <rect x="2.5" y="6" width="19" height="12" rx="2" fill="none" stroke="currentColor" strokeWidth="1.7" />
+          <path
+            d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M6 13.2h.01M10 13.2h.01M14 13.2h.01M18 13.2h.01"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.9"
+            strokeLinecap="round"
+          />
+          <path d="M8.5 15.8h7" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
+        </svg>
+      </button>
+      <button
+        type="button"
+        className="desktop-taskbar-btn desktop-taskbar-key"
         title="熄屏（关显示器，鼠标键盘唤醒）"
         onClick={() => {
           void getElectronApi()?.sleepDisplay?.();
