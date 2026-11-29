@@ -372,6 +372,7 @@ function showDirectHome(): void
                 ['Mod 下载站', 'https://feudalmodmake.ifree.page/', '/page-icons/mod-site.svg', '游戏 mod 自留地（feudalmodmake.ifree.page）', 'public'],
                 ['音频模型站', 'https://feudalmodmake.ifree.page/voice/', '/page-icons/voice-site.svg', 'GPT-SoVITS 角色语音模型下载（feudalmodmake.ifree.page/voice）', 'public'],
                 ['舰娘百科', 'https://zh.kcwiki.cn/wiki/首页', '/page-icons/kcwiki.ico', '舰娘百科（舰队Collection 中文 wiki，zh.kcwiki.cn）', 'public'],
+                ['待做任务', 'https://feudal.ifree.page/todo-task/?v=20261130-todo1', '/page-icons/chr_1030.png', '待做任务（feudal.ifree.page/todo-task，不经过组网）', 'public'],
             ],
         ],
         [
@@ -387,7 +388,6 @@ function showDirectHome(): void
                 ['AI 聊天', '/chat-lite', '/page-icons/chr_1002.png', 'AI 聊天', 'mesh-tab'],
                 ['Devin', '/devin-cli', '/page-icons/chr_1070.png', 'Devin', 'mesh-tab'],
                 ['手绘', '/sketch', '/page-icons/chr_1064.png', '手绘', 'mesh-tab'],
-                ['待做任务', '/todo-task', '/page-icons/chr_1030.png', '待做任务', 'mesh-tab'],
                 ['日程表', '/daily-schedule', '/page-icons/chr_1031.png', '日程表', 'mesh-tab'],
                 ['订阅套餐', '/plan-cards', '/page-icons/chr_1032.png', '订阅套餐', 'mesh-tab'],
                 ['用量查询', '/plan-quota', '/page-icons/chr_1033.png', '用量查询', 'mesh-tab'],
@@ -468,7 +468,6 @@ function showDirectHome(): void
             'items' => [
                 ['设计笔记', '/knowledge-graph', '/page-icons/chr_1027.png', '设计笔记', 'mesh-tab'],
                 ['一般笔记', '/daily-notes', '/page-icons/chr_1040.png', '一般笔记', 'mesh-tab'],
-                ['待做任务', '/todo-task', '/page-icons/chr_1030.png', '待做任务', 'mesh-tab'],
             ],
         ],
         [
