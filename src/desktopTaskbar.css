@@ -10,6 +10,7 @@ html.desktop-taskbar-root #root {
 }
 
 .desktop-taskbar {
+  --taskbar-control-size: calc(100vh - 8px);
   height: 100%;
   display: flex;
   align-items: center;
@@ -30,7 +31,7 @@ html.desktop-taskbar-root #root {
   background: #fff;
   color: #1d2129;
   border: 1px solid #e5e6eb;
-  height: 36px;
+  height: var(--taskbar-control-size);
   padding: 0 12px;
   cursor: pointer;
   white-space: nowrap;
@@ -111,18 +112,18 @@ html.desktop-taskbar-root #root {
   right: -1px;
 }
 
-/* 窗口按钮只显图标不显名称（标题在 tooltip 里），固定 40px 见方 */
+/* 窗口按钮只显图标不显名称（标题在 tooltip 里），正方形并随任务栏实际高度走 */
 .desktop-taskbar-window {
   appearance: none;
   display: flex;
   align-items: center;
   justify-content: center;
   gap: 0;
-  flex: 0 0 40px;
-  width: 40px;
-  max-width: 40px;
-  min-width: 40px;
-  height: 40px;
+  flex: 0 0 var(--taskbar-control-size);
+  width: var(--taskbar-control-size);
+  max-width: var(--taskbar-control-size);
+  min-width: var(--taskbar-control-size);
+  height: var(--taskbar-control-size);
   padding: 0;
   border: 0;
   border-radius: 8px;
@@ -134,8 +135,8 @@ html.desktop-taskbar-root #root {
 }
 
 .desktop-taskbar-window img {
-  width: 32px;
-  height: 32px;
+  width: calc(var(--taskbar-control-size) - 8px);
+  height: calc(var(--taskbar-control-size) - 8px);
   flex: 0 0 auto;
 }
 
@@ -319,8 +320,8 @@ html.desktop-taskbar-root #root {
 .desktop-taskbar-shortcut {
   appearance: none;
   flex: 0 0 auto;
-  width: 42px;
-  height: 42px;
+  width: var(--taskbar-control-size);
+  height: var(--taskbar-control-size);
   padding: 4px;
   border: 0;
   border-radius: 8px;
@@ -330,8 +331,9 @@ html.desktop-taskbar-root #root {
 }
 
 .desktop-taskbar-shortcut img {
-  width: 34px;
-  height: 34px;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
   display: block;
 }
 
@@ -346,7 +348,7 @@ html.desktop-taskbar-root #root {
 }
 
 .desktop-taskbar-key {
-  width: 38px;
+  width: var(--taskbar-control-size);
   padding: 0;
   display: inline-flex;
   align-items: center;
@@ -919,8 +921,8 @@ html.desktop-taskbar-root #root {
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 36px;
-  height: 36px;
+  width: var(--taskbar-control-size);
+  height: var(--taskbar-control-size);
   padding: 0;
   border: 0;
   border-radius: 8px;
@@ -930,8 +932,8 @@ html.desktop-taskbar-root #root {
 }
 
 .desktop-taskbar-tray-btn img {
-  width: 22px;
-  height: 22px;
+  width: calc(var(--taskbar-control-size) - 16px);
+  height: calc(var(--taskbar-control-size) - 16px);
 }
 
 .desktop-taskbar-tray-btn:hover {
