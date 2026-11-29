@@ -1,0 +1,73 @@
+{
+  "date": "2026-11-29",
+  "questions": [
+    {
+      "id": "kq_mx14cccz_5plw_6xqa",
+      "date": "2026-11-29",
+      "generatedAt": "2026-11-29T00:46:27.731Z",
+      "source": "import",
+      "origin": "每日两题 2026-11-29",
+      "folder": "fd_mwn06ahn_ko7u",
+      "subject": "math",
+      "stem": "设总体 \\(X\\) 的概率密度为 \\(f(x;\\theta)=\\dfrac{\\theta}{x^{\\theta+1}}\\ (x>1)\\)，当 \\(x\\le 1\\) 时 \\(f(x;\\theta)=0\\)，其中 \\(\\theta>1\\)。\\(X_1,X_2,\\ldots,X_n\\) 是来自该总体的简单随机样本，则 \\(\\theta\\) 的最大似然估计量为（ ）",
+      "answer": "A",
+      "analysis": "似然函数为 \\(L(\\theta)=\\theta^n\\left(\\prod_{i=1}^{n}X_i\\right)^{-(\\theta+1)}\\)，对数似然为 \\(n\\ln\\theta-(\\theta+1)\\sum_{i=1}^{n}\\ln X_i\\)。令 \\(\\dfrac{d}{d\\theta}\\ln L=\\dfrac{n}{\\theta}-\\sum_{i=1}^{n}\\ln X_i=0\\)，得 \\(\\hat\\theta=\\dfrac{n}{\\sum_{i=1}^{n}\\ln X_i}\\)，且二阶导数为负，故为最大似然估计量。",
+      "copyText": "设总体 \\(X\\) 的概率密度为 \\(f(x;\\theta)=\\dfrac{\\theta}{x^{\\theta+1}}\\ (x>1)\\)，当 \\(x\\le 1\\) 时 \\(f(x;\\theta)=0\\)，其中 \\(\\theta>1\\)。\\(X_1,X_2,\\ldots,X_n\\) 是来自该总体的简单随机样本，则 \\(\\theta\\) 的最大似然估计量为（ ）",
+      "choices": [
+        {
+          "key": "A",
+          "text": "\\(\\hat\\theta=\\dfrac{n}{\\sum_{i=1}^{n}\\ln X_i}\\)"
+        },
+        {
+          "key": "B",
+          "text": "\\(\\hat\\theta=\\dfrac{\\sum_{i=1}^{n}\\ln X_i}{n}\\)"
+        },
+        {
+          "key": "C",
+          "text": "\\(\\hat\\theta=\\dfrac{n}{\\sum_{i=1}^{n}X_i}\\)"
+        },
+        {
+          "key": "D",
+          "text": "\\(\\hat\\theta=\\dfrac{1}{n}\\sum_{i=1}^{n}X_i\\)"
+        }
+      ],
+      "difficulty": "中等",
+      "model": "",
+      "req": ""
+    },
+    {
+      "id": "kq_mx14cccz_qo5h_vcol",
+      "date": "2026-11-29",
+      "generatedAt": "2026-11-29T00:46:27.731Z",
+      "source": "import",
+      "origin": "每日两题 2026-11-29",
+      "folder": "fd_mwn06ahn_ko7u",
+      "subject": "math",
+      "stem": "设总体 \\(X\\) 的概率密度为 \\(f(x;\\theta)=(\\theta+1)x^{\\theta}\\)（\\(0<x<1\\)），其他情形为 \\(0\\)，其中 \\(\\theta>-1\\) 为未知参数，\\(X_1,\\dots,X_n\\) 为来自该总体的简单随机样本，则 \\(\\theta\\) 的最大似然估计量为（ ）",
+      "answer": "B",
+      "analysis": "对数似然函数为 \\(\\ell(\\theta)=n\\ln(\\theta+1)+\\theta\\sum_{i=1}^n\\ln X_i\\)，求导并令其为零，得 \\(\\theta+1=-\\dfrac{n}{\\sum_{i=1}^n\\ln X_i}\\)，故最大似然估计量为 \\(-\\dfrac{n}{\\sum_{i=1}^n\\ln X_i}-1\\)。",
+      "copyText": "设总体 \\(X\\) 的概率密度为 \\(f(x;\\theta)=(\\theta+1)x^{\\theta}\\)（\\(0<x<1\\)），其他情形为 \\(0\\)，其中 \\(\\theta>-1\\) 为未知参数，\\(X_1,\\dots,X_n\\) 为来自该总体的简单随机样本，则 \\(\\theta\\) 的最大似然估计量为（ ）",
+      "choices": [
+        {
+          "key": "A",
+          "text": "\\(-\\dfrac{n}{\\sum_{i=1}^n X_i}-1\\)"
+        },
+        {
+          "key": "B",
+          "text": "\\(-\\dfrac{n}{\\sum_{i=1}^n\\ln X_i}-1\\)"
+        },
+        {
+          "key": "C",
+          "text": "\\(\\dfrac{n}{\\sum_{i=1}^n\\ln X_i}-1\\)"
+        },
+        {
+          "key": "D",
+          "text": "\\(-\\dfrac{\\sum_{i=1}^n\\ln X_i}{n}-1\\)"
+        }
+      ],
+      "difficulty": "中等",
+      "model": "",
+      "req": ""
+    }
+  ]
+}
