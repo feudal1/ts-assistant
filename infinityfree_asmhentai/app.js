@@ -277,23 +277,6 @@
     const wrap = document.createElement("div");
     wrap.className = "card-wrap";
     wrap.appendChild(cardEl(g));
-    const actions = document.createElement("div");
-    actions.className = "card-actions";
-    const fav = document.createElement("button");
-    fav.type = "button";
-    fav.className = "fav-btn" + (isFavorite(g) ? " is-active" : "");
-    fav.setAttribute("data-key", itemKey(g));
-    fav.title = isFavorite(g) ? "取消收藏" : "加入收藏";
-    fav.setAttribute("aria-label", isFavorite(g) ? "取消收藏" : "加入收藏");
-    fav.setAttribute("aria-pressed", isFavorite(g) ? "true" : "false");
-    fav.textContent = isFavorite(g) ? "★" : "☆";
-    fav.addEventListener("click", (e) => {
-      e.preventDefault();
-      e.stopPropagation();
-      toggleFavorite(g);
-    });
-    actions.appendChild(fav);
-    wrap.appendChild(actions);
     return wrap;
   }
 

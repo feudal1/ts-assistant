@@ -8,7 +8,7 @@ header("X-Robots-Tag: noindex, nofollow");
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>AsmHentai 直连图库</title>
-  <link rel="stylesheet" href="style.css?v=20261128-favtab">
+  <link rel="stylesheet" href="style.css?v=20261129-asm1">
 </head>
 <body>
   <div class="shell">
@@ -61,6 +61,6 @@ header("X-Robots-Tag: noindex, nofollow");
       <div id="readerPages"></div>
     </div>
   </div>
-  <script src="app.js?v=20261128-favtab"></script>
+  <script src="app.js?v=20261129-asm1"></script>
 </body>
 </html>
