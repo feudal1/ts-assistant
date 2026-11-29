@@ -7808,12 +7808,20 @@ const server = createServer(async (req, res) => {
       if (isM3u8 && r.ok) {
         const base = r.url || target;
         const body = await r.text();
+        const selfOrigin = "http://" + String(req.headers.host || ("127.0.0.1:" + PORT));
+        const proxied = (raw) => {
+          const abs = raw.startsWith("http") ? raw : new URL(raw, base).href;
+          const ext = /\.m3u8(\?|$)/i.test(abs) ? ".m3u8" : ".ts";
+          return selfOrigin + "/api/proxy" + ext + "?u=" + encodeURIComponent(abs);
+        };
         const rewritten = body.split(/\r?\n/).map((line) => {
           const t = line.trim();
-          if (!t || t.startsWith("#")) return line;
-          const abs = t.startsWith("http") ? t : new URL(t, base).href;
-          const ext = /\.m3u8(\?|$)/i.test(abs) ? ".m3u8" : ".ts";
-          return "/api/proxy" + ext + "?u=" + encodeURIComponent(abs);
+          if (!t) return line;
+          if (/^#EXT-X-(KEY|MAP|MEDIA|I-FRAME-STREAM-INF|SESSION-KEY)/i.test(t)) {
+            return line.replace(/URI="([^"]+)"/i, (_m, uri) => `URI="${proxied(uri)}"`);
+          }
+          if (t.startsWith("#")) return line;
+          return proxied(t);
         }).join("\n");
         res.writeHead(200, { "Content-Type": "application/vnd.apple.mpegurl", "Access-Control-Allow-Origin": "*" });
         res.end(rewritten);
