@@ -28,6 +28,8 @@
     "tunnel": "node scripts/dev-tunnel.mjs",
     "dev:tunnel": "node scripts/check-deps.mjs && concurrently -n api,vite,tunnel -c yellow,cyan,magenta \"node --watch server/chat-proxy.mjs\" \"vite --mode web\" \"node scripts/dev-tunnel.mjs\"",
     "sync:gist": "node scripts/sync-feudal-gist.mjs",
+    "sync:lan": "node scripts/sync-lan-gist.mjs",
+    "sync:lan:watch": "node scripts/sync-lan-gist.mjs --watch",
     "exe:feudalworld": "node scripts/build-web.mjs && node scripts/build-feudalworld-exe.mjs"
   },
   "dependencies": {

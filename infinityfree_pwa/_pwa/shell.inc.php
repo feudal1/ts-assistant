@@ -127,30 +127,74 @@ function pwaPickHttp(?array $data): string
     return '';
 }
 
+function pwaLooksLikeLanUrl(string $url): bool
+{
+    $host = strtolower((string) (parse_url($url, PHP_URL_HOST) ?: ''));
+    if (!filter_var($host, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4)) {
+        return false;
+    }
+    if (strpos($host, '192.168.') === 0 || strpos($host, '10.') === 0) {
+        return true;
+    }
+    if (preg_match('/^172\.(\d{1,3})\./', $host, $m)) {
+        $second = (int) $m[1];
+        return $second >= 16 && $second <= 31;
+    }
+    return false;
+}
+
+/** Same-LAN direct URL written by scripts/sync-lan-gist.mjs. */
+function pwaPickLan(?array $data): string
+{
+    if (!$data) {
+        return '';
+    }
+    foreach (['lanUrl', 'localUrl'] as $key) {
+        if (empty($data[$key]) || !is_string($data[$key])) {
+            continue;
+        }
+        $u = rtrim($data[$key], '/');
+        if (!pwaValidUrl($u) || !pwaLooksLikeLanUrl($u)) {
+            continue;
+        }
+        return $u;
+    }
+    return '';
+}
+
 function pwaH(string $s): string
 {
     return htmlspecialchars($s, ENT_QUOTES, 'UTF-8');
 }
 
+$localLatestData = pwaReadLatestFile($localLatest);
 $latest = pwaFetchGistLatest($gistUser, $gistId);
 if ($latest === null) {
-    $latest = pwaReadLatestFile($localLatest);
+    $latest = $localLatestData;
 }
 $httpsBase = pwaPickHttps($latest);
 $httpBase = pwaPickHttp($latest);
+// LAN direct data is written to InfinityFree latest.json by sync-lan-gist.mjs.
+// Prefer it over Gist because this machine may not have a GitHub gist token.
+$lanBase = pwaPickLan($localLatestData);
+if ($lanBase === '') {
+    $lanBase = pwaPickLan($latest);
+}
 // Prefer HTTPS MagicDNS; fall back to HTTP mesh IP when HTTPS missing.
 $base = $httpsBase !== '' ? $httpsBase : $httpBase;
-if ($base !== '') {
+if ($base !== '' || $lanBase !== '') {
     @file_put_contents($cacheFile, json_encode([
         'url' => $base,
         'httpsUrl' => $httpsBase !== '' ? $httpsBase : null,
         'httpUrl' => $httpBase !== '' ? $httpBase : null,
+        'lanUrl' => $lanBase !== '' ? $lanBase : null,
         'updatedAt' => time(),
     ], JSON_UNESCAPED_SLASHES));
 } else {
     $cached = pwaReadLatestFile($cacheFile, $cacheMaxAgeSeconds);
     $httpsBase = pwaPickHttps($cached);
     $httpBase = pwaPickHttp($cached);
+    $lanBase = pwaPickLan($cached);
     $base = $httpsBase !== '' ? $httpsBase : $httpBase;
     if ($base === '' && is_array($cached) && !empty($cached['url']) && is_string($cached['url']) && pwaValidUrl($cached['url'])) {
         $base = rtrim($cached['url'], '/');
@@ -159,9 +203,11 @@ if ($base !== '') {
 $base = $base !== '' ? rtrim($base, '/') : '';
 $httpsBase = $httpsBase !== '' ? rtrim($httpsBase, '/') : '';
 $httpBase = $httpBase !== '' ? rtrim($httpBase, '/') : '';
+$lanBase = $lanBase !== '' ? rtrim($lanBase, '/') : '';
 $target = $base !== '' ? $base . $tabPath : '';
 $httpsTarget = $httpsBase !== '' ? $httpsBase . $tabPath : '';
 $httpTarget = $httpBase !== '' ? $httpBase . $tabPath : '';
+$lanTarget = $lanBase !== '' ? $lanBase . $tabPath : '';
 $reconnectUrl = 'https://feudal.ifree.page/?reconnect=1';
 
 if (isset($_GET['format']) && $_GET['format'] === 'json') {
@@ -173,7 +219,17 @@ if (isset($_GET['format']) && $_GET['format'] === 'json') {
         'httpUrl' => $httpBase,
         'httpsTarget' => $httpsTarget,
         'httpTarget' => $httpTarget,
+        'lanUrl' => $lanBase,
+        'lanTarget' => $lanTarget,
     ], JSON_UNESCAPED_SLASHES);
+    exit;
+}
+
+// LAN direct mode: private HTTP URLs cannot be iframed from this HTTPS shell
+// (mixed content), but a top-level redirect is allowed and carries no tunnel traffic.
+// Use ?mesh=1 to force the original Tailscale/mesh iframe shell.
+if ($pwaDir === 'kaoyan' && $lanTarget !== '' && !isset($_GET['mesh'])) {
+    header('Location: ' . $lanTarget, true, 302);
     exit;
 }
 
