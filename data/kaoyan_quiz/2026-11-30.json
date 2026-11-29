@@ -1,0 +1,73 @@
+{
+  "date": "2026-11-30",
+  "questions": [
+    {
+      "id": "kq_mx2gs0bh_6ium_abve",
+      "date": "2026-11-30",
+      "generatedAt": "2026-11-29T23:22:20.189Z",
+      "source": "import",
+      "origin": "每日两题 2026-11-30",
+      "folder": "fd_mwn06ahn_ko7u",
+      "subject": "math",
+      "stem": "设随机变量 \\(X\\) 在 \\((0,1)\\) 上服从均匀分布，在 \\(X=x\\ (0<x<1)\\) 的条件下，\\(Y\\) 在 \\((0,x)\\) 上服从均匀分布，则 \\(P\\left(Y>\\frac14\\right)=\\)（ ）",
+      "answer": "A",
+      "analysis": "由条件分布得联合密度 \\(f(x,y)=\\frac1x\\ (0<y<x<1)\\)，故 \\[P\\left(Y>\\frac14\\right)=\\int_{1/4}^{1}\\int_{y}^{1}\\frac{1}{x}\\,dx\\,dy=\\int_{1/4}^{1}(-\\ln y)\\,dy=\\frac{3-2\\ln2}{4}.\\]",
+      "copyText": "设随机变量 \\(X\\) 在 \\((0,1)\\) 上服从均匀分布，在 \\(X=x\\ (0<x<1)\\) 的条件下，\\(Y\\) 在 \\((0,x)\\) 上服从均匀分布，则 \\(P\\left(Y>\\frac14\\right)=\\)（ ）",
+      "choices": [
+        {
+          "key": "A",
+          "text": "\\(\\frac{3-2\\ln 2}{4}\\)"
+        },
+        {
+          "key": "B",
+          "text": "\\(\\frac{3+2\\ln 2}{4}\\)"
+        },
+        {
+          "key": "C",
+          "text": "\\(\\frac{1+2\\ln 2}{4}\\)"
+        },
+        {
+          "key": "D",
+          "text": "\\(\\frac{3-\\ln 2}{4}\\)"
+        }
+      ],
+      "difficulty": "中等",
+      "model": "",
+      "req": ""
+    },
+    {
+      "id": "kq_mx2gs0bh_tqzu_wbnz",
+      "date": "2026-11-30",
+      "generatedAt": "2026-11-29T23:22:20.189Z",
+      "source": "import",
+      "origin": "每日两题 2026-11-30",
+      "folder": "fd_mwn06ahn_ko7u",
+      "subject": "math",
+      "stem": "函数 \\(f(x,y)=x^3+y^3-3xy\\) 的极小值为（ ）",
+      "answer": "\\(-1\\)",
+      "analysis": "令 \\(f_x=3x^2-3y=0,\\ f_y=3y^2-3x=0\\)，得驻点 \\((0,0),(1,1)\\)。在 \\((1,1)\\) 处 \\(A=6,B=-3,C=6\\)，\\(AC-B^2=27>0\\) 且 \\(A>0\\)，故为极小值点，极小值 \\(f(1,1)=-1\\)；\\((0,0)\\) 非极值点。",
+      "copyText": "函数 \\(f(x,y)=x^3+y^3-3xy\\) 的极小值为（ ）",
+      "choices": [
+        {
+          "key": "A",
+          "text": "\\(-1\\)"
+        },
+        {
+          "key": "B",
+          "text": "\\(0\\)"
+        },
+        {
+          "key": "C",
+          "text": "\\(1\\)"
+        },
+        {
+          "key": "D",
+          "text": "不存在"
+        }
+      ],
+      "difficulty": "中等",
+      "model": "",
+      "req": ""
+    }
+  ]
+}
