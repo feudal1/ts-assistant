@@ -354,7 +354,7 @@ function showDirectHome(): void
                 ['AI 工作流程', '/ai-workflow', '/page-icons/chr_1004.png', 'AI 工作流程', 'mesh-tab'],
                 ['建模工作流', '/modeling-workflow', '/page-icons/chr_1005.png', '建模工作流', 'mesh-tab'],
                 ['Chili3D', '/chili3d', '/page-icons/chr_1006.png', 'Chili3D', 'mesh-tab'],
-                ['Feudal3D', 'svc:5183:/', '/page-icons/chr_1008.png', '本地 Feudal3D：打开 http://127.0.0.1:5183；服务未启动时先启动再打开', 'mesh-svc'],
+                ['Feudal3D', '/app/', '/page-icons/chr_1008.png', 'Feudal3D（固定入口自动跳当前局域网地址）', 'public'],
                 ['简易机器人', '/simple-robot', '/page-icons/chr_1009.png', '简易机器人', 'mesh-tab'],
                 ['雷达避让', '/radar-teach', '/page-icons/chr_1010.png', '雷达避让', 'mesh-tab'],
                 ['六足机器人', '/hexabot', '/page-icons/chr_1007.png', '六足机器人', 'mesh-tab'],

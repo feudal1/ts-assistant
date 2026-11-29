@@ -228,7 +228,7 @@ if (isset($_GET['format']) && $_GET['format'] === 'json') {
 // LAN direct mode: private HTTP URLs cannot be iframed from this HTTPS shell
 // (mixed content), but a top-level redirect is allowed and carries no tunnel traffic.
 // Use ?mesh=1 to force the original Tailscale/mesh iframe shell.
-if ($pwaDir === 'kaoyan' && $lanTarget !== '' && !isset($_GET['mesh'])) {
+if (in_array($pwaDir, ['kaoyan', 'app'], true) && $lanTarget !== '' && !isset($_GET['mesh'])) {
     header('Location: ' . $lanTarget, true, 302);
     exit;
 }
