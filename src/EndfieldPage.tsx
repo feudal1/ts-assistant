@@ -1025,6 +1025,7 @@ function PlacedItemMesh({
         {item.subParts.map((part, i) => {
           const vis = item.partVis?.[i] ?? item.partVis?.[String(i)];
           const hasColor = part.geometry.hasAttribute("color");
+          const xrayColor = selPart === i ? "#ffd24a" : selected ? "#ffd24a" : near ? "#7dffa8" : "";
           return (
             <mesh
               key={i}
@@ -1045,6 +1046,12 @@ function PlacedItemMesh({
                 opacity={vis?.t ? 0.32 : 1}
                 emissive={selPart === i ? "#7a5210" : emissive}
               />
+              {/* 高亮件的透视轮廓：不做深度测试，被缸体等挡住时也能看到剪影 */}
+              {xrayColor ? (
+                <mesh geometry={part.geometry} renderOrder={998}>
+                  <meshBasicMaterial color={xrayColor} transparent opacity={0.26} depthTest={false} depthWrite={false} toneMapped={false} />
+                </mesh>
+              ) : null}
             </mesh>
           );
         })}
@@ -1069,6 +1076,12 @@ function PlacedItemMesh({
           depthWrite={!glass}
           emissive={emissive}
         />
+        {/* 高亮件的透视轮廓：不做深度测试，被别的东西挡住时也能看到剪影 */}
+        {selected || near ? (
+          <mesh geometry={item.geometry} renderOrder={998}>
+            <meshBasicMaterial color={selected ? "#ffd24a" : "#7dffa8"} transparent opacity={0.26} depthTest={false} depthWrite={false} toneMapped={false} />
+          </mesh>
+        ) : null}
       </mesh>
       {item.key === "eng-elevator" ? (
         <mesh ref={ropeRef} visible={false}>
@@ -3722,25 +3735,26 @@ export default function EndfieldPage() {
         });
         return best >= 0 ? best : 0;
       };
-      // 就近浮标 items 阶段的空间导航：从当前项的屏幕位置往 dir 找最近项，按空间顺序跳
+      // 就近浮标 items 阶段的导航：按屏幕位置沿按键方向排序循环，到头回卷。
+      // 零件摞在一起（发动机缸体里塞曲轴活塞）时屏幕位置几乎重叠，纯空间跳转会卡死
+      // 在一两件上永远够不到其余的；排序循环保证反复按同一个方向能轮完所有件。
       const itemsSpatialIndex = (dir: string) => {
         const proj = projectRef.current;
         const ids = st.objectItemIds;
-        if (!proj || !ids.length) return st.objectIndex;
-        const curItem = st.placed.find((row) => row.id === ids[st.objectIndex]);
-        const cp = curItem ? itemAnchorScreen(curItem, proj, mesh?.position.y ?? 0) : null;
-        if (!cp) return st.objectIndex;
-        let best = -1;
-        let bestScore = Infinity;
-        ids.forEach((id, i) => {
-          if (i === st.objectIndex) return;
+        if (!proj || ids.length < 2) return st.objectIndex;
+        const vert = dir === "U" || dir === "D";
+        const pts = ids.map((id, i) => {
           const it = st.placed.find((row) => row.id === id);
           const p = it ? itemAnchorScreen(it, proj, mesh?.position.y ?? 0) : null;
-          if (!p) return;
-          const score = dirScore(p.x - cp.x, p.y - cp.y, dir);
-          if (score >= 0 && score < bestScore) { bestScore = score; best = i; }
+          return { i, x: p?.x ?? Infinity, y: p?.y ?? Infinity };
         });
-        return best >= 0 ? best : st.objectIndex;
+        const sorted = [...pts].sort((a, b) =>
+          vert ? (a.y - b.y) || (a.x - b.x) : (a.x - b.x) || (a.y - b.y),
+        );
+        const curPos = sorted.findIndex((pt) => pt.i === st.objectIndex);
+        if (curPos < 0) return sorted[0]?.i ?? st.objectIndex;
+        const step = dir === "U" || dir === "L" ? -1 : 1;
+        return sorted[(curPos + step + sorted.length) % sorted.length].i;
       };
       const cycleInvCategory = (delta: number) => {
         setInvCategory((current) => {
