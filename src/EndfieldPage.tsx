@@ -24,7 +24,7 @@ import { VillageResidents } from "./feudalworld/VillageResidents";
 import { fetchEndfieldWeapons, fetchFeudal3dItems, invalidateFeudal3dGeometry, itemThumbnailUrl, loadFeudal3dItemGeometry, loadFeudal3dProjectGeometry, loadFeudal3dProjectModel, loadPropGeometry, loadPropMap, loadWeaponGeometry, loadWeaponMap, FEUDAL3D_MM_TO_UNIT, type Feudal3dAssemblyData, type Feudal3dItem, type Feudal3dSubPart } from "./endfield/feudal3dItems";
 import { applyMotorAngle, motorChainDepth, type AssemblyMotor } from "./feudal3dMotor";
 import { worldMatrix } from "./feudal3dNative";
-import { ELEVATOR_SHAFT, PLATFORM_L, PLATFORM_W, RANGE_GUN_KEY, RANGE_TARGET_KEY, engItemGeometry, engItemList, glassPlatformGeometry, liftGeometry, platformGeometry, platformRamp, rangeItemList, trainingGunGeometry } from "./endfield/engItems";
+import { ELEVATOR_SHAFT, PLATFORM_L, PLATFORM_W, RANGE_GUN_KEY, RANGE_TARGET_KEY, RANGE_WALL_KEY, engItemGeometry, engItemList, glassPlatformGeometry, liftGeometry, platformGeometry, platformRamp, rangeItemList, trainingGunGeometry } from "./endfield/engItems";
 import type { WorldRamp } from "./endfield/itemRamps";
 import { getChatProxyDefaultOrigin } from "./chatProxyUrl";
 import { loadFeudal3dProjectPicks } from "./feudal3dProjectFile";
@@ -313,10 +313,23 @@ declare global {
   }
 }
 
+/** 弹痕记录墙上的一个命中点；坐标/法线都在墙物品局部系，墙被挪动时弹孔跟着走。 */
+type WallImpact = {
+  x: number;
+  y: number;
+  z: number;
+  nx: number;
+  ny: number;
+  nz: number;
+  at: number;
+};
+
 type ItemOrigin = {
   source?: "weapon" | "prop" | "project" | "part" | "eng" | "lazy";
   key?: string;
   projectPath?: string;
+  /** 弹痕记录墙的命中点（只在 key=eng-impact-wall 时使用） */
+  impacts?: WallImpact[];
   /** 工程物品自带的可行走斜面（物品局部定义，落地后换算成世界坡面） */
   ramp?: Feudal3dItem["ramp"];
   /** 电梯井段高（eng-elevator 专用；缺省 ELEVATOR_SHAFT），手持 LB/RB 拉高 */
@@ -529,6 +542,19 @@ function nearestPickupItem(items: PlacedItem[], pos: THREE.Vector3): PlacedItem 
 /** 二维旋转（three rotation.y 约定：x'=x·cos+z·sin，z'=-x·sin+z·cos） */
 function rot2XZ(x: number, z: number, yaw: number): [number, number] {
   return [x * Math.cos(yaw) + z * Math.sin(yaw), -x * Math.sin(yaw) + z * Math.cos(yaw)];
+}
+
+/** 存档/旧档里的弹痕行做一层数字清洗；坏行丢弃，最多保留最近 64 个。 */
+function cleanWallImpacts(value: unknown): WallImpact[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const rows: WallImpact[] = [];
+  for (const raw of value) {
+    const r = raw as Partial<WallImpact>;
+    const nums = [r.x, r.y, r.z, r.nx, r.ny, r.nz, r.at].map((v) => Number(v));
+    if (!nums.every(Number.isFinite)) continue;
+    rows.push({ x: nums[0], y: nums[1], z: nums[2], nx: nums[3], ny: nums[4], nz: nums[5], at: nums[6] });
+  }
+  return rows.length ? rows.slice(-64) : undefined;
 }
 
 /** 装配电机运行态：快照只存在内存里，游戏里启动/暂停/复位，不回写 .f3d.json。 */
@@ -878,17 +904,19 @@ function dropHeldItems(held: HeldItem, anchor: { position: [number, number]; rot
     if (out.length) return out;
   }
   const { members: _members, ...rest } = held;
-  const yaw = rest.key === RANGE_TARGET_KEY ? anchor.rotY + Math.PI : anchor.rotY; // 靶面转向放置者，放下就能直接打
+  const yaw = rest.key === RANGE_TARGET_KEY || rest.key === RANGE_WALL_KEY ? anchor.rotY + Math.PI : anchor.rotY; // 靶面/记录墙转向放置者，放下就能直接打
   return [{ id: `placed-${stamp}`, ...rest, position: anchor.position, rotY: yaw, posY }];
 }
 
-/** 手持物品放下时的落点：角色面前 4.5 units + 手持挪位偏移，朝向 = 角色朝向 + 手持旋转量（LB/RB 调的） */
-function dropPose(character: THREE.Object3D, offset?: readonly [number, number], rot = 0): { position: [number, number]; rotY: number } {
+/** 手持物品放下时的落点：角色面前 4.5 units + 手持挪位偏移，朝向 = 角色朝向 + 手持旋转量（LB/RB 调的）。
+ * 弹痕记录墙额外放远：贴脸放墙时前伸的手臂和枪会穿进墙里，看不出弹道。 */
+function dropPose(character: THREE.Object3D, offset?: readonly [number, number], rot = 0, key?: string): { position: [number, number]; rotY: number } {
   const yaw = character.rotation.y;
+  const front = key === RANGE_WALL_KEY ? 16 : 4.5;
   return {
     position: [
-      character.position.x + Math.sin(yaw) * 4.5 + (offset?.[0] ?? 0),
-      character.position.z + Math.cos(yaw) * 4.5 + (offset?.[1] ?? 0),
+      character.position.x + Math.sin(yaw) * front + (offset?.[0] ?? 0),
+      character.position.z + Math.cos(yaw) * front + (offset?.[1] ?? 0),
     ],
     rotY: yaw + rot,
   };
@@ -989,6 +1017,15 @@ function PlacedItemMesh({
   const meshRef = useRef<THREE.Mesh | null>(null);
   const materialRef = useRef<THREE.MeshStandardMaterial | null>(null);
   const subMeshRefs = useRef(new Map<number, THREE.Mesh>());
+  const impactMarks = useMemo(() => (item.impacts ?? []).map((impact) => {
+    const normal = new THREE.Vector3(impact.nx, impact.ny, impact.nz);
+    if (normal.lengthSq() < 1e-6) normal.set(0, 0, 1);
+    normal.normalize();
+    return {
+      impact,
+      quaternion: new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), normal),
+    };
+  }), [item.impacts]);
   useFrame(({ clock }, frameDt) => {
     // 装配电机：求解器给的是相对放下时位姿的增量矩阵。拆散单件的几何仍在装配坐标系里，
     // 先在装配坐标系套增量、再扣掉原件心锚点；未拆散整件的子件本来就在装配坐标系，直接套增量。
@@ -1103,6 +1140,18 @@ function PlacedItemMesh({
           </mesh>
         ) : null}
       </mesh>
+      {item.key === RANGE_WALL_KEY ? impactMarks.map(({ impact, quaternion }, i) => (
+        <mesh
+          key={`${impact.at}-${i}`}
+          position={[impact.x, impact.y, impact.z]}
+          quaternion={quaternion}
+          renderOrder={4}
+          userData={{ impactMark: true }}
+        >
+          <circleGeometry args={[0.58, 20]} />
+          <meshBasicMaterial color="#17120f" side={THREE.DoubleSide} transparent opacity={0.9} depthWrite={false} />
+        </mesh>
+      )) : null}
       {item.key === "eng-elevator" ? (
         <mesh ref={ropeRef} visible={false}>
           <cylinderGeometry args={[0.35, 0.35, 1, 8]} />
@@ -1118,11 +1167,13 @@ function WeaponRig({
   character,
   firstPerson,
   combat,
+  shootables,
   visible,
 }: {
   character: THREE.Object3D;
   firstPerson: boolean;
   combat: CombatAimRuntime;
+  shootables?: Map<string, THREE.Object3D>;
   visible: boolean;
 }) {
   const groupRef = useRef<THREE.Group | null>(null);
@@ -1140,6 +1191,9 @@ function WeaponRig({
     carryDir: new THREE.Vector3(),
     aimDir: new THREE.Vector3(),
     visualDir: new THREE.Vector3(),
+    aimPoint: new THREE.Vector3(),
+    raycaster: new THREE.Raycaster(),
+    ndc: new THREE.Vector2(0, 0),
     up: new THREE.Vector3(0, 1, 0),
     euler: new THREE.Euler(0, 0, 0, "YXZ"),
     quat: new THREE.Quaternion(),
@@ -1152,7 +1206,19 @@ function WeaponRig({
     const s = scratch.current;
     camera.getWorldDirection(s.forward);
     const aimBlend = combat.blend ?? (combat.aiming ? 1 : 0);
-    g.scale.setScalar(firstPerson ? 0.2 : 1);
+    s.aimPoint.copy(camera.position).addScaledVector(s.forward, 80);
+    if (aimBlend > 0.001) {
+      // 枪管按当前准星真实落点归零：近墙就大角度汇聚、远目标小角度汇聚，
+      // 所以第三人称能看到枪的侧面，同时枪管指向和最终弹孔一致。
+      s.raycaster.setFromCamera(s.ndc, camera);
+      s.raycaster.far = 110;
+      const roots = [...(shootables?.values() ?? [])].filter((obj) => obj.parent !== null);
+      const hit = roots.length
+        ? s.raycaster.intersectObjects(roots, true).find((row) => !row.object.userData.impactMark)
+        : undefined;
+      if (hit) s.aimPoint.copy(hit.point);
+    }
+    g.scale.setScalar(firstPerson ? 0.2 : 1.32);
     if (firstPerson) {
       s.right.set(1, 0, 0).applyQuaternion(camera.quaternion);
       g.position.copy(camera.position)
@@ -1169,7 +1235,7 @@ function WeaponRig({
       if (hand) {
         // 群原点近似枪身中心；前移/抬高并略向持枪手外侧让开，枪身才不埋进手掌和小臂里。
         g.position.copy(hand).addScaledVector(s.aimDir, 1.9).addScaledVector(s.right, 0.45 * aimBlend);
-        g.position.y += 0.45;
+        g.position.y += 1.35;
       } else {
         character.getWorldPosition(s.pos);
         s.right.set(1, 0, 0).applyQuaternion(character.quaternion);
@@ -1179,15 +1245,18 @@ function WeaponRig({
         g.position.y += 8.2;
       }
     }
-    // 模型枪管是本地 +Z；第三人称视觉枪管略向外偏一点，过肩镜头里能看到枪身侧面而不是只看到枪口端面。
+    // 模型枪管是本地 +Z。瞄准时让它指向准星射线远处一点，而不是故意偏开：
+    // 枪管视觉、枪口曳光、实际命中点三者保持同一条弹道。
     s.visualDir.copy(s.aimDir);
-    if (!firstPerson && aimBlend > 0.001) {
-      s.right.set(1, 0, 0).applyQuaternion(character.quaternion).normalize();
-      s.visualDir.addScaledVector(s.right, 0.2 * aimBlend).normalize();
+    if (aimBlend > 0.001) {
+      s.pos.copy(s.aimPoint).sub(g.position).normalize();
+      s.visualDir.lerp(s.pos, aimBlend).normalize();
     }
     s.euler.set(-Math.asin(THREE.MathUtils.clamp(s.visualDir.y, -1, 1)), Math.atan2(s.visualDir.x, s.visualDir.z), 0);
     s.quat.setFromEuler(s.euler);
     g.quaternion.copy(s.quat);
+    combat.muzzle ??= new THREE.Vector3();
+    combat.muzzle.copy(g.position).addScaledVector(s.visualDir, 2.3 * g.scale.x);
   });
   return (
     <group ref={groupRef} name="endfield-training-gun-rig" visible={visible}>
@@ -1219,10 +1288,11 @@ function DropGhostMesh({
     const m = ref.current;
     if (!m) return;
     const yaw = character.rotation.y;
+    const front = item.key === RANGE_WALL_KEY ? 16 : 4.5;
     m.position.set(
-      character.position.x + Math.sin(yaw) * 4.5 + offsetRef.current[0],
+      character.position.x + Math.sin(yaw) * front + offsetRef.current[0],
       posY,
-      character.position.z + Math.cos(yaw) * 4.5 + offsetRef.current[1],
+      character.position.z + Math.cos(yaw) * front + offsetRef.current[1],
     );
     m.rotation.y = yaw + rot;
   });
@@ -1313,35 +1383,65 @@ function CameraRefBridge({ out }: { out: MutableRefObject<THREE.Camera | null> }
   return null;
 }
 
-/** 射击曳光：一条短寿的世界坐标线，命中靶子时偏红，普通射击偏黄。 */
+/** 射击曳光：从枪口到实际命中点的短寿光柱；命中物体时偏红，普通射击偏黄。 */
 function RangeShotTracer({
   shot,
 }: {
   shot: { start: [number, number, number]; end: [number, number, number]; hit: boolean; at: number } | null;
 }) {
-  const line = useMemo(() => {
-    const obj = new THREE.Line(
+  const objects = useMemo(() => {
+    const line = new THREE.Line(
       new THREE.BufferGeometry(),
       new THREE.LineBasicMaterial({ color: "#ffd166", transparent: true, opacity: 0.92 }),
     );
-    obj.frustumCulled = false;
-    obj.renderOrder = 997;
-    return obj;
+    line.frustumCulled = false;
+    line.renderOrder = 997;
+    const beam = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.16, 0.16, 1, 8),
+      new THREE.MeshBasicMaterial({ color: "#ffd166", transparent: true, opacity: 0.46, depthWrite: false }),
+    );
+    beam.frustumCulled = false;
+    beam.renderOrder = 996;
+    const flash = new THREE.Mesh(
+      new THREE.SphereGeometry(0.34, 12, 8),
+      new THREE.MeshBasicMaterial({ color: "#fff0a6", transparent: true, opacity: 0.86, depthWrite: false }),
+    );
+    flash.frustumCulled = false;
+    flash.renderOrder = 998;
+    return { line, beam, flash };
   }, []);
   useEffect(() => {
     if (!shot) return;
+    const { line, beam, flash } = objects;
+    const a = new THREE.Vector3(...shot.start);
+    const b = new THREE.Vector3(...shot.end);
     line.geometry.dispose();
-    line.geometry = new THREE.BufferGeometry().setFromPoints([
-      new THREE.Vector3(...shot.start),
-      new THREE.Vector3(...shot.end),
-    ]);
-    (line.material as THREE.LineBasicMaterial).color.set(shot.hit ? "#ff5a4e" : "#ffd166");
-  }, [line, shot]);
+    line.geometry = new THREE.BufferGeometry().setFromPoints([a, b]);
+    const color = shot.hit ? "#ff5a4e" : "#ffd166";
+    (line.material as THREE.LineBasicMaterial).color.set(color);
+    (beam.material as THREE.MeshBasicMaterial).color.set(color);
+    const dir = b.clone().sub(a);
+    const len = Math.max(dir.length(), 0.001);
+    beam.position.copy(a).add(b).multiplyScalar(0.5);
+    beam.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.normalize());
+    beam.scale.set(1, len, 1);
+    flash.position.copy(a);
+  }, [objects, shot]);
   useEffect(() => () => {
-    line.geometry.dispose();
-    (line.material as THREE.Material).dispose();
-  }, [line]);
-  return shot ? <primitive object={line} /> : null;
+    objects.line.geometry.dispose();
+    (objects.line.material as THREE.Material).dispose();
+    objects.beam.geometry.dispose();
+    (objects.beam.material as THREE.Material).dispose();
+    objects.flash.geometry.dispose();
+    (objects.flash.material as THREE.Material).dispose();
+  }, [objects]);
+  return shot ? (
+    <>
+      <primitive object={objects.line} />
+      <primitive object={objects.beam} />
+      <primitive object={objects.flash} />
+    </>
+  ) : null;
 }
 
 /** 拖物品时关掉轨道控制器，避免同时转相机 */
@@ -1724,7 +1824,7 @@ function EndfieldScene({
       <CameraXZProbe />
       <CameraRefBridge out={cameraRef} />
       <RangeShotTracer shot={rangeShot} />
-      {model && gunEquipped && !quadSelf ? <WeaponRig character={model} firstPerson={firstPerson} combat={combatAim} visible /> : null}
+      {model && gunEquipped && !quadSelf ? <WeaponRig character={model} firstPerson={firstPerson} combat={combatAim} shootables={itemMeshes} visible /> : null}
       {placedItems.map((item) => (
         <PlacedItemMesh
           key={item.id}
@@ -2505,6 +2605,7 @@ export default function EndfieldPage() {
       ...(item.partIndex != null ? { partIndex: item.partIndex } : {}),
       ...(item.assemblyId ? { assemblyId: item.assemblyId } : {}),
       ...(item.partVis && Object.keys(item.partVis).length ? { partVis: item.partVis } : {}),
+      ...(item.impacts?.length ? { impacts: item.impacts } : {}),
     })), []);
 
   /** 恢复时几何加载失败、没能重建的存档行——写回时原样带上，接口抖动不丢档（下次开页重试恢复） */
@@ -2600,6 +2701,7 @@ export default function EndfieldPage() {
               geometry,
               map,
               partVis: row.partVis && typeof row.partVis === "object" ? row.partVis : undefined,
+              impacts: cleanWallImpacts(row.impacts),
               position: pos,
               rotY: Number(row.rotY) || 0,
               posY: Number.isFinite(row.posY) ? Number(row.posY) : 0,
@@ -3169,7 +3271,7 @@ export default function EndfieldPage() {
       const old = invStateRef.current.held;
       const mesh = modelRef.current;
       if (old && mesh) {
-        const anchor = dropPose(mesh, invStateRef.current.heldOffset, invStateRef.current.heldRot);
+        const anchor = dropPose(mesh, invStateRef.current.heldOffset, invStateRef.current.heldRot, old.key);
         setPlacedItems((list) => [...list, ...dropHeldItems(old, anchor, invStateRef.current.heldPosY, Date.now(), list)]);
       }
       // 斜坡类默认基准高 = 脚下支撑面 − 坡底：站在平台边取梯子/平台，落地自动齐平
@@ -3226,7 +3328,7 @@ export default function EndfieldPage() {
         const old = invStateRef.current.held;
         const mesh = modelRef.current;
         if (old && mesh) {
-          const anchor = dropPose(mesh, invStateRef.current.heldOffset, invStateRef.current.heldRot);
+          const anchor = dropPose(mesh, invStateRef.current.heldOffset, invStateRef.current.heldRot, old.key);
           setPlacedItems((list) => [...list, ...dropHeldItems(old, anchor, invStateRef.current.heldPosY, Date.now(), list)]);
           setHeldItem(null);
           setHeldOffset([0, 0]);
@@ -3245,7 +3347,7 @@ export default function EndfieldPage() {
   const pickInvRef = useRef(pickInvItem);
   pickInvRef.current = pickInvItem;
 
-  /** RT 开火：从屏幕中心打一条射线，命中射击靶则触发靶子摆动/泛红，并画一帧短曳光。 */
+  /** RT 开火：准星射线决定命中点；视觉曳光从枪口连到同一个点，保证枪管/弹道/命中不脱节。 */
   const fireRangeShot = useCallback(() => {
     if (!combatAimRef.current.equipped) return;
     const camera = gameCameraRef.current;
@@ -3260,10 +3362,13 @@ export default function EndfieldPage() {
     const entries = [...placedMeshMap.current.entries()].filter(([, obj]) => obj.parent !== null);
     const roots = entries.map(([, obj]) => obj);
     const hits = roots.length ? raycaster.intersectObjects(roots, true) : [];
-    let hitDistance = 90;
+    let firstHit: THREE.Intersection | null = null;
     let hitTarget: PlacedItem | null = null;
+    let hitWall: PlacedItem | null = null;
     let hitRoot: THREE.Object3D | null = null;
     for (const hit of hits) {
+      // 弹孔贴片只是记录，不应该变成下一发子弹的实体遮挡物。
+      if (hit.object.userData.impactMark) continue;
       let obj: THREE.Object3D | null = hit.object;
       let owner: [string, THREE.Object3D] | null = null;
       while (obj && !owner) {
@@ -3271,26 +3376,54 @@ export default function EndfieldPage() {
         obj = obj.parent;
       }
       if (!owner) continue;
-      hitDistance = Math.min(hitDistance, hit.distance);
+      firstHit = hit;
       const placed = placedItemsRef.current.find((it) => it.id === owner[0]);
-      if (placed?.key === RANGE_TARGET_KEY) {
-        hitTarget = placed;
-        hitRoot = owner[1];
-      }
-      break; // 第一处命中就是弹道终点（被别的东西挡住也算挡住）
+      if (placed?.key === RANGE_TARGET_KEY) hitTarget = placed;
+      if (placed?.key === RANGE_WALL_KEY) hitWall = placed;
+      hitRoot = owner[1];
+      break; // 第一处实体命中就是弹道终点（被别的东西挡住也算挡住）
     }
-    const origin = raycaster.ray.origin.clone().addScaledVector(raycaster.ray.direction, 0.75);
-    const end = raycaster.ray.origin.clone().addScaledVector(raycaster.ray.direction, hitDistance);
+    const muzzle = combatAimRef.current.muzzle;
+    const origin = muzzle ? muzzle.clone() : raycaster.ray.origin.clone().addScaledVector(raycaster.ray.direction, 0.75);
+    const end = firstHit
+      ? firstHit.point.clone()
+      : raycaster.ray.origin.clone().addScaledVector(raycaster.ray.direction, 90);
     const at = now;
-    setRangeShot({ start: [origin.x, origin.y, origin.z], end: [end.x, end.y, end.z], hit: Boolean(hitTarget), at });
+    setRangeShot({ start: [origin.x, origin.y, origin.z], end: [end.x, end.y, end.z], hit: Boolean(hitTarget || hitWall), at });
     window.setTimeout(() => {
       setRangeShot((cur) => (cur?.at === at ? null : cur));
-    }, 170);
+    }, 240);
     if (hitTarget && hitRoot) {
       const st = (hitRoot.userData.targetState ??= { swing: 0, flash: 0 }) as { swing: number; flash: number };
       st.swing = 1;
       st.flash = 1;
       setStatus({ kind: "ready", fileName: hitTarget.name, message: `命中：${hitTarget.name}` });
+    } else if (hitWall && hitRoot && firstHit) {
+      const localPoint = hitRoot.worldToLocal(firstHit.point.clone());
+      const rootQuatInv = hitRoot.getWorldQuaternion(new THREE.Quaternion()).invert();
+      const localNormal = firstHit.face
+        ? firstHit.face.normal.clone().transformDirection(firstHit.object.matrixWorld).applyQuaternion(rootQuatInv).normalize()
+        : new THREE.Vector3(0, 0, 1);
+      if (localNormal.lengthSq() < 1e-6) localNormal.set(0, 0, 1);
+      localPoint.addScaledVector(localNormal, 0.075);
+      const impact: WallImpact = {
+        x: localPoint.x,
+        y: localPoint.y,
+        z: localPoint.z,
+        nx: localNormal.x,
+        ny: localNormal.y,
+        nz: localNormal.z,
+        at,
+      };
+      const count = (hitWall.impacts?.length ?? 0) + 1;
+      setPlacedItems((list) => list.map((row) => row.id === hitWall.id
+        ? { ...row, impacts: [...(row.impacts ?? []), impact].slice(-64) }
+        : row));
+      setStatus({
+        kind: "ready",
+        fileName: hitWall.name,
+        message: `弹痕 #${count}：x ${impact.x.toFixed(1)} · y ${impact.y.toFixed(1)} · z ${impact.z.toFixed(1)}`,
+      });
     }
   }, []);
   const fireRangeShotRef = useRef(fireRangeShot);
@@ -3323,6 +3456,7 @@ export default function EndfieldPage() {
       componentId: item.componentId,
       assembly: item.assembly,
       geomOffset: item.geomOffset,
+      impacts: item.impacts,
       from: [item],
     });
     setHeldPosY(item.posY ?? 0);
@@ -3732,7 +3866,7 @@ export default function EndfieldPage() {
     if (!items.length) return;
     const mesh = modelRef.current;
     if (st.held && mesh) {
-      const anchor = dropPose(mesh, st.heldOffset, st.heldRot);
+      const anchor = dropPose(mesh, st.heldOffset, st.heldRot, st.held?.key);
       const held = st.held;
       setPlacedItems((list) => [...list, ...dropHeldItems(held, anchor, st.heldPosY, Date.now(), list)]);
     }
@@ -4138,7 +4272,7 @@ export default function EndfieldPage() {
           } else if (edge("y") || fNow || enterNow) {
             const held = st.held;
             if (mesh) {
-              const anchor = dropPose(mesh, st.heldOffset, st.heldRot);
+              const anchor = dropPose(mesh, st.heldOffset, st.heldRot, st.held?.key);
               setPlacedItems((list) => [...list, ...dropHeldItems(held, anchor, st.heldPosY, Date.now(), list)]);
               setHeldItem(null);
               setHeldOffset([0, 0]);

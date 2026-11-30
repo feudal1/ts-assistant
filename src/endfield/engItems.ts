@@ -174,6 +174,8 @@ function glassPlatformGeometryAt(w: number, l: number): Built {
 export const RANGE_GUN_KEY = "eng-training-gun";
 /** 射击靶子物品 key：正常摆放；枪弹命中后靶面会摆动/闪红。 */
 export const RANGE_TARGET_KEY = "eng-shooting-target";
+/** 弹痕记录墙物品 key：子弹命中后在墙面留下持久弹孔。 */
+export const RANGE_WALL_KEY = "eng-impact-wall";
 
 /** 训练手枪（程序化建模，枪管朝局部 +Z；角色高约 20 的同一套场景单位）。 */
 export function trainingGunGeometry(): THREE.BufferGeometry {
@@ -231,6 +233,27 @@ function shootingTargetGeometry(): THREE.BufferGeometry {
   const geometry = mergeGeometries(parts, false);
   parts.forEach((g) => g.dispose());
   if (!geometry) throw new Error("射击靶子几何合并失败");
+  seatOnGround(geometry);
+  return geometry;
+}
+
+/** 弹痕记录墙：宽扁混凝土板，正面临局部 +Z；命中点由 EndfieldPage 动态叠弹孔。 */
+function impactWallGeometry(): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [];
+  const add = (g: THREE.BufferGeometry, color: string, x: number, y: number, z: number) => {
+    g.translate(x, y, z);
+    tintGeometry(g, color);
+    parts.push(g);
+  };
+  add(new THREE.BoxGeometry(24, 18, 0.9), "#aeb7bc", 0, 9, 0);
+  // 深色边框让墙面轮廓在草地/房屋背景里更清楚，也方便判断弹道有没有打在边缘。
+  add(new THREE.BoxGeometry(24.8, 0.7, 1.15), "#59636a", 0, 0.35, 0);
+  add(new THREE.BoxGeometry(24.8, 0.7, 1.15), "#59636a", 0, 17.65, 0);
+  add(new THREE.BoxGeometry(0.7, 18, 1.15), "#59636a", -11.65, 9, 0);
+  add(new THREE.BoxGeometry(0.7, 18, 1.15), "#59636a", 11.65, 9, 0);
+  const geometry = mergeGeometries(parts, false);
+  parts.forEach((g) => g.dispose());
+  if (!geometry) throw new Error("弹痕记录墙几何合并失败");
   seatOnGround(geometry);
   return geometry;
 }
@@ -306,6 +329,7 @@ export function rangeItemList(): Feudal3dItem[] {
   const defs: Array<[string, string, THREE.BufferGeometry]> = [
     [RANGE_GUN_KEY, "训练手枪", trainingGunGeometry()],
     [RANGE_TARGET_KEY, "射击靶子", shootingTargetGeometry()],
+    [RANGE_WALL_KEY, "弹痕记录墙", impactWallGeometry()],
   ];
   rangeList = defs.map(([id, name, geometry]) => {
     geoms.set(id, geometry);

@@ -38,7 +38,7 @@ const TP_FOV = 55;
 type OrbitLike = { target: THREE.Vector3; enabled: boolean; update: () => void };
 
 /** 武器瞄准运行态（父级武器系统每帧写入；装备+按住 LT 时 aiming=true，blend 由控制器平滑更新） */
-export type CombatAimRuntime = { equipped: boolean; aiming: boolean; blend?: number };
+export type CombatAimRuntime = { equipped: boolean; aiming: boolean; blend?: number; muzzle?: THREE.Vector3 };
 
 /** three-stdlib 的 MMDAnimationHelper.objects 键类型偏窄（不含普通 Object3D），收窄成我们用到的小接口 */
 export type MmdHelperLike = {
@@ -461,7 +461,7 @@ export function CharacterController({
             aimCameraMemoryRef.current = { radius: s.spherical.radius, phi: s.spherical.phi };
           }
           const memory = aimCameraMemoryRef.current;
-          const desiredRadius = THREE.MathUtils.lerp(memory.radius, 42, aimBlend);
+          const desiredRadius = THREE.MathUtils.lerp(memory.radius, 32, aimBlend);
           const desiredPhi = THREE.MathUtils.lerp(memory.phi, 1.46, aimBlend);
           const pull = 1 - Math.exp(-dt * 8);
           s.spherical.radius += (desiredRadius - s.spherical.radius) * pull;

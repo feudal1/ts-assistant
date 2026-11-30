@@ -509,6 +509,17 @@ function sanitizePlacedItems(raw) {
     if (typeof item.assemblyId === "string" && item.assemblyId.trim()) row.assemblyId = item.assemblyId.slice(0, 160);
     if (item.ramp && typeof item.ramp === "object" && !Array.isArray(item.ramp)) row.ramp = item.ramp;
     if (item.pickup === "chicken" || item.pickup === "duck") row.pickup = item.pickup;
+    // 弹痕记录墙：保留最近 64 个命中点（墙局部坐标+法线+时间戳）
+    if (Array.isArray(item.impacts)) {
+      const impacts = [];
+      for (const rawImpact of item.impacts.slice(-64)) {
+        if (!rawImpact || typeof rawImpact !== "object" || Array.isArray(rawImpact)) continue;
+        const nums = [rawImpact.x, rawImpact.y, rawImpact.z, rawImpact.nx, rawImpact.ny, rawImpact.nz, rawImpact.at].map((v) => Number(v));
+        if (!nums.every(Number.isFinite)) continue;
+        impacts.push({ x: nums[0], y: nums[1], z: nums[2], nx: nums[3], ny: nums[4], nz: nums[5], at: nums[6] });
+      }
+      if (impacts.length) row.impacts = impacts;
+    }
     // 装配体子件显隐/透明状态：{ "序号": {h,t} }
     if (item.partVis && typeof item.partVis === "object" && !Array.isArray(item.partVis)) {
       const vis = {};
