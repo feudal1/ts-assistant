@@ -34,8 +34,11 @@ const FP_YAW_SPEED = 2.6;
 const FP_PITCH_SPEED = 1.8;
 /** 第三人称（Canvas 初始）fov，退出第一人称时恢复 */
 const TP_FOV = 55;
+/** 普通环绕仍避免钻到水平线下；瞄准时允许相机绕到肩点下方，才能抬头打上坡/高处。 */
+const TP_NORMAL_MAX_POLAR = Math.PI * 0.495;
+const TP_AIM_MAX_POLAR = Math.PI * 0.78;
 
-type OrbitLike = { target: THREE.Vector3; enabled: boolean; update: () => void };
+type OrbitLike = { target: THREE.Vector3; enabled: boolean; update: () => void; minPolarAngle?: number; maxPolarAngle?: number };
 
 /** 武器瞄准运行态（父级武器系统每帧写入；装备+按住 LT 时 aiming=true，blend 由控制器平滑更新） */
 export type CombatAimRuntime = { equipped: boolean; aiming: boolean; blend?: number; muzzle?: THREE.Vector3 };
@@ -138,7 +141,8 @@ export function CharacterController({
   const padSeenRef = useRef(false);
   const fpRef = useRef({ on: false, yaw: 0, pitch: -0.04 });
   const aimBlendRef = useRef(0);
-  const aimCameraMemoryRef = useRef<{ radius: number; phi: number } | null>(null);
+  const aimCameraMemoryRef = useRef<{ radius: number } | null>(null);
+  const aimPitchTouchedRef = useRef(false);
   const liftRef = useRef(0);
   const scratch = useRef({
     move: new THREE.Vector3(),
@@ -148,6 +152,7 @@ export function CharacterController({
     spherical: new THREE.Spherical(),
     followTarget: new THREE.Vector3(),
     aimHand: new THREE.Vector3(),
+    cameraProbe: new THREE.Vector3(),
   });
 
   // 键盘兜底（没插手柄也能走）
@@ -255,6 +260,7 @@ export function CharacterController({
     const riding = mountOf(object);
     const driving = carOf(object);
     const combatAiming = Boolean(combat?.equipped && combat.aiming && !follow && !driving);
+    if (!combat?.equipped) aimPitchTouchedRef.current = false;
     aimBlendRef.current += ((combatAiming ? 1 : 0) - aimBlendRef.current) * (1 - Math.exp(-dt * 11));
     if (!combatAiming && aimBlendRef.current < 0.015) aimBlendRef.current = 0;
     if (combat) combat.blend = aimBlendRef.current;
@@ -419,11 +425,14 @@ export function CharacterController({
         camera.updateProjectionMatrix();
       }
       if (controls) {
+        const polarMax = THREE.MathUtils.lerp(TP_NORMAL_MAX_POLAR, TP_AIM_MAX_POLAR, aimBlendRef.current);
+        controls.minPolarAngle = 0.08;
+        controls.maxPolarAngle = polarMax;
         if (Math.abs(camX) > 0.001 || Math.abs(camY) > 0.001) {
           s.offset.copy(camera.position).sub(controls.target);
           s.spherical.setFromVector3(s.offset);
           s.spherical.theta -= camX * dt * 2.2;
-          s.spherical.phi = THREE.MathUtils.clamp(s.spherical.phi - camY * dt * 1.6, 0.08, Math.PI * 0.495);
+          s.spherical.phi = THREE.MathUtils.clamp(s.spherical.phi - camY * dt * 1.6, 0.08, polarMax);
           camera.position.copy(controls.target).add(s.offset.setFromSpherical(s.spherical));
         }
         const fObj = follow ?? object;
@@ -458,20 +467,48 @@ export function CharacterController({
           s.offset.copy(camera.position).sub(controls.target);
           s.spherical.setFromVector3(s.offset);
           if (!aimCameraMemoryRef.current) {
-            aimCameraMemoryRef.current = { radius: s.spherical.radius, phi: s.spherical.phi };
+            aimCameraMemoryRef.current = { radius: s.spherical.radius };
           }
           const memory = aimCameraMemoryRef.current;
-          const desiredRadius = THREE.MathUtils.lerp(memory.radius, 32, aimBlend);
-          const desiredPhi = THREE.MathUtils.lerp(memory.phi, 1.46, aimBlend);
+          if (Math.abs(camY) > 0.001) aimPitchTouchedRef.current = true;
           const pull = 1 - Math.exp(-dt * 8);
+          // 仰视时相机会绕到肩点下方。撞地不抬高相机（那会改变俯仰角），
+          // 而是沿视线方向把机位拉近，保证“推上去多少”仍然等于“看上去多少”。
+          let radiusCap = 32;
+          s.offset.setFromSpherical(s.spherical).normalize();
+          if (s.offset.y < -1e-5) {
+            const clearance = THREE.MathUtils.lerp(6, 2.2, aimBlend);
+            const floorAt = (x: number, z: number) => Math.max(worldCollision?.sceneryHeight?.(x, z) ?? 0, object.position.y);
+            s.cameraProbe.copy(controls.target).addScaledVector(s.offset, 32);
+            if (s.cameraProbe.y < floorAt(s.cameraProbe.x, s.cameraProbe.z) + clearance) {
+              let lo = 0.5;
+              let hi = 32;
+              for (let i = 0; i < 9; i++) {
+                const mid = (lo + hi) * 0.5;
+                s.cameraProbe.copy(controls.target).addScaledVector(s.offset, mid);
+                if (s.cameraProbe.y >= floorAt(s.cameraProbe.x, s.cameraProbe.z) + clearance) lo = mid;
+                else hi = mid;
+              }
+              radiusCap = lo;
+            }
+          }
+          const desiredRadius = Math.min(THREE.MathUtils.lerp(memory.radius, 32, aimBlend), radiusCap);
           s.spherical.radius += (desiredRadius - s.spherical.radius) * pull;
-          s.spherical.phi += (THREE.MathUtils.clamp(desiredPhi, 0.08, Math.PI * 0.495) - s.spherical.phi) * pull;
+          s.spherical.radius = Math.min(s.spherical.radius, radiusCap);
+          // 首次进瞄准时先把俯仰回正到肩线；玩家一旦推过上下摇杆，之后就尊重玩家角度，不再回拉。
+          if (!aimPitchTouchedRef.current && combatAiming) {
+            s.spherical.phi += (1.46 - s.spherical.phi) * pull * aimBlend;
+          }
           camera.position.copy(controls.target).add(s.offset.setFromSpherical(s.spherical));
         } else {
           aimCameraMemoryRef.current = null;
         }
-        const terrain = worldCollision?.sceneryHeight?.(camera.position.x, camera.position.z);
-        if (terrain !== undefined) camera.position.y = Math.max(camera.position.y, terrain + 6);
+        const sceneryTerrain = worldCollision?.sceneryHeight?.(camera.position.x, camera.position.z);
+        const terrain = aimBlend > 0.001 ? Math.max(sceneryTerrain ?? 0, object.position.y) : sceneryTerrain;
+        if (terrain !== undefined) {
+          const clearance = THREE.MathUtils.lerp(6, 2.2, aimBlend);
+          camera.position.y = Math.max(camera.position.y, terrain + clearance);
+        }
         controls.update();
       }
     }
