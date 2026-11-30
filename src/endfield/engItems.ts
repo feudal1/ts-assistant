@@ -170,6 +170,71 @@ function glassPlatformGeometryAt(w: number, l: number): Built {
   };
 }
 
+/** 训练手枪物品 key：物品栏选中后是装备武器，不作为摆放物进入手持放置流程。 */
+export const RANGE_GUN_KEY = "eng-training-gun";
+/** 射击靶子物品 key：正常摆放；枪弹命中后靶面会摆动/闪红。 */
+export const RANGE_TARGET_KEY = "eng-shooting-target";
+
+/** 训练手枪（程序化建模，枪管朝局部 +Z；角色高约 20 的同一套场景单位）。 */
+export function trainingGunGeometry(): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [];
+  const add = (g: THREE.BufferGeometry, color: string, x: number, y: number, z: number) => {
+    g.translate(x, y, z);
+    tintGeometry(g, color);
+    parts.push(g);
+  };
+  add(new THREE.BoxGeometry(1.18, 1.12, 3.35), "#323a42", 0, 2.55, 0.25); // 套筒/机匣
+  const barrel = new THREE.CylinderGeometry(0.28, 0.28, 2.9, 14);
+  barrel.rotateX(Math.PI / 2);
+  add(barrel, "#171b20", 0, 2.72, 2.05);
+  add(new THREE.BoxGeometry(0.9, 0.34, 1.1), "#20262d", 0, 3.25, 0.3); // 准星座
+  add(new THREE.BoxGeometry(0.34, 0.42, 0.34), "#101317", 0, 3.55, 1.55); // 准星
+  const grip = new THREE.BoxGeometry(1.0, 2.45, 0.95);
+  grip.rotateX(-0.24);
+  add(grip, "#5a3f2c", 0, 1.16, -0.95);
+  add(new THREE.BoxGeometry(0.88, 0.35, 0.78), "#2a2320", 0, 0.05, -1.18); // 弹匣底
+  add(new THREE.BoxGeometry(0.18, 0.78, 0.22), "#101317", 0, 1.55, 0.05); // 扳机
+  const guard = new THREE.TorusGeometry(0.48, 0.08, 8, 18, Math.PI * 1.55);
+  guard.rotateZ(Math.PI * 0.72);
+  add(guard, "#20262d", 0, 1.55, 0.18);
+  const geometry = mergeGeometries(parts, false);
+  parts.forEach((g) => g.dispose());
+  if (!geometry) throw new Error("训练手枪几何合并失败");
+  seatOnGround(geometry);
+  return geometry;
+}
+
+/** 射击靶子：底座+立杆+圆形靶面，靶面正朝局部 +Z。 */
+function shootingTargetGeometry(): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [];
+  const add = (g: THREE.BufferGeometry, color: string, x: number, y: number, z: number) => {
+    g.translate(x, y, z);
+    tintGeometry(g, color);
+    parts.push(g);
+  };
+  add(new THREE.BoxGeometry(5.4, 0.55, 2.4), "#6b5138", 0, 0.28, 0);
+  add(new THREE.BoxGeometry(0.62, 4.8, 0.62), "#6c7076", 0, 2.65, -0.18);
+  add(new THREE.BoxGeometry(4.8, 0.42, 0.5), "#6c7076", 0, 4.45, -0.18);
+  const back = new THREE.CylinderGeometry(3.2, 3.2, 0.34, 48);
+  back.rotateX(Math.PI / 2);
+  add(back, "#f0ead8", 0, 6.65, 0);
+  const ringOuter = new THREE.TorusGeometry(2.45, 0.34, 12, 56);
+  add(ringOuter, "#d43d32", 0, 6.65, 0.22);
+  const ringMid = new THREE.TorusGeometry(1.55, 0.3, 12, 48);
+  add(ringMid, "#2b69c8", 0, 6.65, 0.25);
+  const center = new THREE.CylinderGeometry(0.72, 0.72, 0.28, 36);
+  center.rotateX(Math.PI / 2);
+  add(center, "#e13f32", 0, 6.65, 0.31);
+  const bull = new THREE.CylinderGeometry(0.25, 0.25, 0.3, 24);
+  bull.rotateX(Math.PI / 2);
+  add(bull, "#ffd449", 0, 6.65, 0.35);
+  const geometry = mergeGeometries(parts, false);
+  parts.forEach((g) => g.dispose());
+  if (!geometry) throw new Error("射击靶子几何合并失败");
+  seatOnGround(geometry);
+  return geometry;
+}
+
 /** 电梯井段的默认高度（也是叠放吸附的层高）：轿厢立柱顶到这。手持时 LB/RB 可拉高/压低。 */
 export const ELEVATOR_SHAFT = 24;
 
@@ -232,7 +297,29 @@ function seatOnGround(geometry: THREE.BufferGeometry) {
 }
 
 let list: Feudal3dItem[] | null = null;
+let rangeList: Feudal3dItem[] | null = null;
 const geoms = new Map<string, THREE.BufferGeometry>();
+
+/** 靶场道具清单：挂在「零件和武器」首页，不进工程结构分类。 */
+export function rangeItemList(): Feudal3dItem[] {
+  if (rangeList) return rangeList;
+  const defs: Array<[string, string, THREE.BufferGeometry]> = [
+    [RANGE_GUN_KEY, "训练手枪", trainingGunGeometry()],
+    [RANGE_TARGET_KEY, "射击靶子", shootingTargetGeometry()],
+  ];
+  rangeList = defs.map(([id, name, geometry]) => {
+    geoms.set(id, geometry);
+    return {
+      id,
+      key: id,
+      name,
+      hasMesh: true,
+      source: "eng" as const,
+      thumb: renderGeometryThumbnail(geometry),
+    };
+  });
+  return rangeList;
+}
 
 /** 工程物品清单：首次访问时建几何并用共享渲染器出缩略图。 */
 export function engItemList(): Feudal3dItem[] {
@@ -262,6 +349,7 @@ export function engItemList(): Feudal3dItem[] {
 /** 手上拿 / 摆上地面用的几何体；与 f3d 零件同一管线（已归一化落地）。 */
 export function engItemGeometry(key: string): Promise<THREE.BufferGeometry> {
   engItemList();
+  rangeItemList();
   const geometry = geoms.get(key);
   if (!geometry) return Promise.reject(new Error(`未知工程物品 ${key}`));
   return Promise.resolve(geometry);

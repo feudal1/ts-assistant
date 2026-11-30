@@ -984,3 +984,57 @@
   background: rgba(80, 60, 8, 0.85);
   color: #ffe9a8;
 }
+
+/* 训练枪准星：装备后常驻屏幕中心；瞄准时变亮放大 */
+.endfield-aim-crosshair {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  z-index: 6;
+  width: 18px;
+  height: 18px;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+  opacity: 0.72;
+}
+
+.endfield-aim-crosshair::before,
+.endfield-aim-crosshair::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  background: rgba(245, 250, 255, 0.86);
+  box-shadow: 0 0 5px rgba(0, 0, 0, 0.7);
+  transform: translate(-50%, -50%);
+}
+
+.endfield-aim-crosshair::before {
+  width: 18px;
+  height: 2px;
+}
+
+.endfield-aim-crosshair::after {
+  width: 2px;
+  height: 18px;
+}
+
+.endfield-aim-crosshair span {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: #ffd166;
+  transform: translate(-50%, -50%);
+}
+
+.endfield-aim-crosshair--aiming {
+  opacity: 1;
+  transform: translate(-50%, -50%) scale(1.18);
+}
+
+.endfield-aim-crosshair--aiming span {
+  background: #ff6658;
+}

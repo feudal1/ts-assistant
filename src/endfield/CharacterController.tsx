@@ -36,6 +36,9 @@ const TP_FOV = 55;
 
 type OrbitLike = { target: THREE.Vector3; enabled: boolean; update: () => void };
 
+/** 武器瞄准运行态（父级武器系统每帧写入；装备+按住 LT 时 aiming=true） */
+export type CombatAimRuntime = { equipped: boolean; aiming: boolean };
+
 /** three-stdlib 的 MMDAnimationHelper.objects 键类型偏窄（不含普通 Object3D），收窄成我们用到的小接口 */
 export type MmdHelperLike = {
   objects: Map<THREE.Object3D, { mixer?: THREE.AnimationMixer }>;
@@ -74,6 +77,7 @@ export function CharacterController({
   followDist,
   followHeight,
   padDrive = true,
+  combat,
 }: {
   object: THREE.Object3D;
   helper: MmdHelperLike | null;
@@ -113,6 +117,8 @@ export function CharacterController({
   followHeight?: number;
   /** false=手柄归别处（四足舵机直控）：摇杆/按键不再驱动本角色和相机 */
   padDrive?: boolean;
+  /** 武器装备/瞄准态：瞄准时移动减速、第三人称收窄视野并让角色面向镜头准星方向 */
+  combat?: CombatAimRuntime;
 }) {
   const camera = useThree((s) => s.camera) as THREE.PerspectiveCamera;
   const controls = useThree((s) => s.controls) as OrbitLike | null;
@@ -244,6 +250,7 @@ export function CharacterController({
     object.position.y -= liftRef.current;
     const riding = mountOf(object);
     const driving = carOf(object);
+    const combatAiming = Boolean(combat?.equipped && combat.aiming && !follow && !driving);
     liftRef.current = 0;
     const s = scratch.current;
 
@@ -305,7 +312,7 @@ export function CharacterController({
         .addScaledVector(s.right, ax);
       if (s.move.lengthSq() > 1e-6) {
         s.move.normalize();
-        const speed = (worldCollision ? 85 : BASE_SPEED) * (running ? RUN_MULT : 1) * (riding?.speed ?? 1);
+        const speed = (worldCollision ? 85 : BASE_SPEED) * (running ? RUN_MULT : 1) * (riding?.speed ?? 1) * (combatAiming ? 0.45 : 1);
         const step = speed * magnitude * dt;
         if (movementAllowed) {
           const oldX = object.position.x;
@@ -351,6 +358,19 @@ export function CharacterController({
     jump.time = vertical.airborne ? Math.max(0, jump.time) + dt : -1;
     jump.pressed = jumpPressed;
 
+    // 瞄准（LT）时角色面向屏幕准星方向：没推摇杆转身射击也不会朝背后打
+    if (combatAiming && !firstPerson) {
+      camera.getWorldDirection(s.forward);
+      s.forward.y = 0;
+      if (s.forward.lengthSq() > 1e-6) {
+        const targetYaw = Math.atan2(s.forward.x, s.forward.z);
+        let delta = targetYaw - yawRef.current;
+        delta = Math.atan2(Math.sin(delta), Math.cos(delta));
+        yawRef.current += delta * (1 - Math.exp(-dt * 14));
+        object.rotation.y = yawRef.current;
+      }
+    }
+
     // ---- 相机：第一人称钉头部自由转头；第三人称右摇杆环绕 + 跟随 ----
     const fp = fpRef.current;
     if (firstPerson) {
@@ -362,6 +382,11 @@ export function CharacterController({
       }
       fp.yaw += camX * dt * FP_YAW_SPEED;
       fp.pitch = THREE.MathUtils.clamp(fp.pitch - camY * dt * FP_PITCH_SPEED, -1.25, 1.05);
+      const fpTargetFov = combatAiming ? fpFov * 0.68 : fpFov;
+      if (Math.abs(camera.fov - fpTargetFov) > 0.05) {
+        camera.fov += (fpTargetFov - camera.fov) * (1 - Math.exp(-dt * 10));
+        camera.updateProjectionMatrix();
+      }
       const hx = object.position.x + Math.sin(fp.yaw) * 1.4;
       const hz = object.position.z + Math.cos(fp.yaw) * 1.4;
       const hy = object.position.y + headY;
@@ -380,6 +405,11 @@ export function CharacterController({
         camera.updateProjectionMatrix();
         if (controls) controls.enabled = true;
         applyTpPose();
+      }
+      const targetFov = combatAiming ? 38 : TP_FOV;
+      if (Math.abs(camera.fov - targetFov) > 0.05) {
+        camera.fov += (targetFov - camera.fov) * (1 - Math.exp(-dt * 10));
+        camera.updateProjectionMatrix();
       }
       if (controls) {
         if (Math.abs(camX) > 0.001 || Math.abs(camY) > 0.001) {

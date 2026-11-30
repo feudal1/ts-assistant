@@ -10,12 +10,13 @@ import {
   useState,
   type ChangeEvent,
   type DragEvent,
+  type MutableRefObject,
   type ReactNode,
   type RefObject,
 } from "react";
 import { GLTFLoader, mergeBufferGeometries, MMDAnimationHelper } from "three-stdlib";
 import * as THREE from "three";
-import { CharacterController, type MmdHelperLike } from "./endfield/CharacterController";
+import { CharacterController, type CombatAimRuntime, type MmdHelperLike } from "./endfield/CharacterController";
 import { AiCompanion, CompanionPanel, type CompanionCommand } from "./endfield/AiCompanion";
 import { GameTrees } from "./endfield/GameTrees";
 import { VillageMinimap } from "./feudalworld/VillageMinimap";
@@ -23,7 +24,7 @@ import { VillageResidents } from "./feudalworld/VillageResidents";
 import { fetchEndfieldWeapons, fetchFeudal3dItems, invalidateFeudal3dGeometry, itemThumbnailUrl, loadFeudal3dItemGeometry, loadFeudal3dProjectGeometry, loadFeudal3dProjectModel, loadPropGeometry, loadPropMap, loadWeaponGeometry, loadWeaponMap, FEUDAL3D_MM_TO_UNIT, type Feudal3dAssemblyData, type Feudal3dItem, type Feudal3dSubPart } from "./endfield/feudal3dItems";
 import { applyMotorAngle, motorChainDepth, type AssemblyMotor } from "./feudal3dMotor";
 import { worldMatrix } from "./feudal3dNative";
-import { ELEVATOR_SHAFT, PLATFORM_L, PLATFORM_W, engItemGeometry, engItemList, glassPlatformGeometry, liftGeometry, platformGeometry, platformRamp } from "./endfield/engItems";
+import { ELEVATOR_SHAFT, PLATFORM_L, PLATFORM_W, RANGE_GUN_KEY, RANGE_TARGET_KEY, engItemGeometry, engItemList, glassPlatformGeometry, liftGeometry, platformGeometry, platformRamp, rangeItemList, trainingGunGeometry } from "./endfield/engItems";
 import type { WorldRamp } from "./endfield/itemRamps";
 import { getChatProxyDefaultOrigin } from "./chatProxyUrl";
 import { loadFeudal3dProjectPicks } from "./feudal3dProjectFile";
@@ -876,7 +877,8 @@ function dropHeldItems(held: HeldItem, anchor: { position: [number, number]; rot
     if (out.length) return out;
   }
   const { members: _members, ...rest } = held;
-  return [{ id: `placed-${stamp}`, ...rest, position: anchor.position, rotY: anchor.rotY, posY }];
+  const yaw = rest.key === RANGE_TARGET_KEY ? anchor.rotY + Math.PI : anchor.rotY; // 靶面转向放置者，放下就能直接打
+  return [{ id: `placed-${stamp}`, ...rest, position: anchor.position, rotY: yaw, posY }];
 }
 
 /** 手持物品放下时的落点：角色面前 4.5 units + 手持挪位偏移，朝向 = 角色朝向 + 手持旋转量（LB/RB 调的） */
@@ -984,8 +986,9 @@ function PlacedItemMesh({
   const groupRef = useRef<THREE.Group | null>(null);
   const ropeRef = useRef<THREE.Mesh | null>(null);
   const meshRef = useRef<THREE.Mesh | null>(null);
+  const materialRef = useRef<THREE.MeshStandardMaterial | null>(null);
   const subMeshRefs = useRef(new Map<number, THREE.Mesh>());
-  useFrame(() => {
+  useFrame(({ clock }, frameDt) => {
     // 装配电机：求解器给的是相对放下时位姿的增量矩阵。拆散单件的几何仍在装配坐标系里，
     // 先在装配坐标系套增量、再扣掉原件心锚点；未拆散整件的子件本来就在装配坐标系，直接套增量。
     const sim = assemblyKey ? assemblySims?.get(assemblyKey) : undefined;
@@ -999,8 +1002,23 @@ function PlacedItemMesh({
     } else if (meshRef.current) {
       setAssemblyMotionMatrix(meshRef.current, motionFor(item.componentId, item.geomOffset));
     }
+    const g = groupRef.current;
+    // 靶子中弹反馈：靶面绕支座轻摆并闪一下红
+    if (g && item.key === RANGE_TARGET_KEY) {
+      const st = (g.userData.targetState ??= { swing: 0, flash: 0 }) as { swing: number; flash: number };
+      if (st.swing > 0 || st.flash > 0) {
+        const t = clock.getElapsedTime();
+        st.swing = Math.max(0, st.swing - frameDt * 2.2);
+        st.flash = Math.max(0, st.flash - frameDt * 5);
+        g.rotation.z = Math.sin(t * 16) * 0.24 * st.swing;
+        if (materialRef.current) materialRef.current.emissive.setRGB(st.flash * 1.6, st.flash * 0.1, st.flash * 0.04);
+      } else {
+        if (g.rotation.z !== 0) g.rotation.z = 0;
+        if (materialRef.current) materialRef.current.emissive.set(emissive);
+      }
+    }
     // 电梯拉绳：从轿厢底垂到地面（y=0），随网格高度伸缩——网格先行挪动时绳子也跟得上
-    const g = groupRef.current, r = ropeRef.current;
+    const r = ropeRef.current;
     if (!g || !r) return;
     const h = g.position.y;
     r.visible = h > 0.4;
@@ -1066,6 +1084,7 @@ function PlacedItemMesh({
     <group ref={ref} position={pos} rotation-y={item.rotY} onPointerDown={onDownHandler}>
       <mesh ref={meshRef} geometry={item.geometry} position={item.geomOffset ?? [0, 0, 0]}>
         <meshStandardMaterial
+          ref={materialRef}
           map={ownTex}
           vertexColors={vertexColors}
           color={item.map || vertexColors ? "#ffffff" : selected ? "#ffcf7a" : near ? "#a7e6b6" : "#b7c3cf"}
@@ -1089,6 +1108,67 @@ function PlacedItemMesh({
           <meshStandardMaterial color="#8a6f4d" roughness={0.9} />
         </mesh>
       ) : null}
+    </group>
+  );
+}
+
+/** 装备枪后的场景内枪模：第三人称挂角色身侧，第一人称贴镜头右下，枪管始终跟屏幕准星同向。 */
+function WeaponRig({
+  character,
+  firstPerson,
+  visible,
+}: {
+  character: THREE.Object3D;
+  firstPerson: boolean;
+  visible: boolean;
+}) {
+  const groupRef = useRef<THREE.Group | null>(null);
+  const geometry = useMemo(() => trainingGunGeometry(), []);
+  const center = useMemo(() => {
+    geometry.computeBoundingBox();
+    return geometry.boundingBox!.getCenter(new THREE.Vector3());
+  }, [geometry]);
+  const camera = useThree((s) => s.camera);
+  const scratch = useRef({
+    forward: new THREE.Vector3(),
+    right: new THREE.Vector3(),
+    pos: new THREE.Vector3(),
+    charForward: new THREE.Vector3(),
+    euler: new THREE.Euler(0, 0, 0, "YXZ"),
+    quat: new THREE.Quaternion(),
+  });
+  useFrame(() => {
+    const g = groupRef.current;
+    if (!g) return;
+    g.visible = visible;
+    if (!visible) return;
+    const s = scratch.current;
+    camera.getWorldDirection(s.forward);
+    if (firstPerson) {
+      s.right.set(1, 0, 0).applyQuaternion(camera.quaternion);
+      g.position.copy(camera.position)
+        .addScaledVector(s.forward, 1.25)
+        .addScaledVector(s.right, 0.48);
+      g.position.y -= 0.55;
+    } else {
+      character.getWorldPosition(s.pos);
+      s.right.set(1, 0, 0).applyQuaternion(character.quaternion);
+      s.charForward.set(0, 0, 1).applyQuaternion(character.quaternion);
+      g.position.copy(s.pos)
+        .addScaledVector(s.charForward, 1.4)
+        .addScaledVector(s.right, 1.0);
+      g.position.y += 8.2;
+    }
+    // 模型枪管是本地 +Z；把 +Z 对准相机射线方向（欧拉顺序 YXZ = 先偏航再俯仰）
+    s.euler.set(-Math.asin(THREE.MathUtils.clamp(s.forward.y, -1, 1)), Math.atan2(s.forward.x, s.forward.z), 0);
+    s.quat.setFromEuler(s.euler);
+    g.quaternion.copy(s.quat);
+  });
+  return (
+    <group ref={groupRef} visible={visible}>
+      <mesh geometry={geometry} scale={[0.9, 0.9, 0.9]} position={[-center.x * 0.9, -center.y * 0.9, -center.z * 0.9]}>
+        <meshStandardMaterial vertexColors color="#ffffff" metalness={0.35} roughness={0.45} />
+      </mesh>
     </group>
   );
 }
@@ -1194,6 +1274,49 @@ function ProjectorBridge({
     return { x: (p.x * 0.5 + 0.5) * size.width, y: (-p.y * 0.5 + 0.5) * size.height, behind: p.z > 1 };
   };
   return null;
+}
+
+/** 把 Canvas 内相机对象递给外层：射击准星射线在页面输入循环里用。 */
+function CameraRefBridge({ out }: { out: MutableRefObject<THREE.Camera | null> }) {
+  const camera = useThree((s) => s.camera);
+  useEffect(() => {
+    out.current = camera;
+    return () => {
+      if (out.current === camera) out.current = null;
+    };
+  }, [camera, out]);
+  return null;
+}
+
+/** 射击曳光：一条短寿的世界坐标线，命中靶子时偏红，普通射击偏黄。 */
+function RangeShotTracer({
+  shot,
+}: {
+  shot: { start: [number, number, number]; end: [number, number, number]; hit: boolean; at: number } | null;
+}) {
+  const line = useMemo(() => {
+    const obj = new THREE.Line(
+      new THREE.BufferGeometry(),
+      new THREE.LineBasicMaterial({ color: "#ffd166", transparent: true, opacity: 0.92 }),
+    );
+    obj.frustumCulled = false;
+    obj.renderOrder = 997;
+    return obj;
+  }, []);
+  useEffect(() => {
+    if (!shot) return;
+    line.geometry.dispose();
+    line.geometry = new THREE.BufferGeometry().setFromPoints([
+      new THREE.Vector3(...shot.start),
+      new THREE.Vector3(...shot.end),
+    ]);
+    (line.material as THREE.LineBasicMaterial).color.set(shot.hit ? "#ff5a4e" : "#ffd166");
+  }, [line, shot]);
+  useEffect(() => () => {
+    line.geometry.dispose();
+    (line.material as THREE.Material).dispose();
+  }, [line]);
+  return shot ? <primitive object={line} /> : null;
 }
 
 /** 拖物品时关掉轨道控制器，避免同时转相机 */
@@ -1464,6 +1587,10 @@ function EndfieldScene({
   fpFov,
   viewPanelOpen,
   restPose,
+  combatAim,
+  gunEquipped,
+  rangeShot,
+  cameraRef,
   stage,
   sceneName,
   sceneHasVegetation,
@@ -1526,6 +1653,11 @@ function EndfieldScene({
   fpFov: number;
   viewPanelOpen: boolean;
   restPose: Record<string, [number, number, number, number]> | null;
+  /** 训练枪瞄准运行态（外层手柄轮询每帧更新，控制器读它减速/转角色/收视野） */
+  combatAim: CombatAimRuntime;
+  gunEquipped: boolean;
+  rangeShot: { start: [number, number, number]; end: [number, number, number]; hit: boolean; at: number } | null;
+  cameraRef: MutableRefObject<THREE.Camera | null>;
   stage: THREE.Object3D | null;
   sceneName: string | null;
   sceneHasVegetation: boolean;
@@ -1565,6 +1697,9 @@ function EndfieldScene({
 
       <AssemblySimDriver assemblySims={assemblySims} />
       <CameraXZProbe />
+      <CameraRefBridge out={cameraRef} />
+      <RangeShotTracer shot={rangeShot} />
+      {model && gunEquipped && !quadSelf ? <WeaponRig character={model} firstPerson={firstPerson} visible /> : null}
       {placedItems.map((item) => (
         <PlacedItemMesh
           key={item.id}
@@ -1616,6 +1751,7 @@ function EndfieldScene({
           }
           restPose={restPose}
           firstPerson={firstPerson}
+          combat={combatAim}
           tpDist={tpDist}
           tpHeight={tpHeight}
           fpFov={fpFov}
@@ -2069,8 +2205,27 @@ export default function EndfieldPage() {
   const [placedItems, setPlacedItems] = useState<PlacedItem[]>([]);
   const placedItemsRef = useRef<PlacedItem[]>([]);
   placedItemsRef.current = placedItems;
+  /** 训练枪装备态：装备后不占「手持物品」，RT 射击、LT 瞄准 */
+  const [gunEquipped, setGunEquipped] = useState(false);
+  const [gunAiming, setGunAiming] = useState(false);
+  const gunAimingRef = useRef(false);
+  const combatAimRef = useRef<CombatAimRuntime>({ equipped: false, aiming: false });
+  const gameCameraRef = useRef<THREE.Camera | null>(null);
+  const lastShotAtRef = useRef(0);
+  const [rangeShot, setRangeShot] = useState<{
+    start: [number, number, number];
+    end: [number, number, number];
+    hit: boolean;
+    at: number;
+  } | null>(null);
   /** id→场景网格注册表：角色控制器向下打射线，摆放物表面可当落脚点 */
   const placedMeshMap = useRef(new Map<string, THREE.Object3D>());
+  combatAimRef.current.equipped = gunEquipped;
+  useEffect(() => {
+    (window as unknown as Record<string, unknown>).__endfieldRangeShot = rangeShot;
+    if (rangeShot) (window as unknown as Record<string, unknown>).__endfieldLastShot = rangeShot;
+    (window as unknown as Record<string, unknown>).__endfieldGun = { equipped: gunEquipped, aiming: gunAiming };
+  }, [rangeShot, gunEquipped, gunAiming]);
   /** 装配电机运行态：key=assemblyId（旧存档用连通分组兜底 key），不进存档 */
   const assemblySimsRef = useRef(new Map<string, AssemblySim>());
   const [, setAssemblyMotionRev] = useState(0);
@@ -2998,6 +3153,12 @@ export default function EndfieldPage() {
       setHeldPosY(posY);
       setHeldOffset([0, 0]);
       setHeldRot(0);
+      if (combatAimRef.current.equipped) {
+        setGunEquipped(false);
+        combatAimRef.current.aiming = false;
+        gunAimingRef.current = false;
+        setGunAiming(false);
+      }
       setHeldItem({
         name: item.name,
         geometry,
@@ -3024,18 +3185,100 @@ export default function EndfieldPage() {
   const takeRef = useRef(takeItemInHand);
   takeRef.current = takeItemInHand;
 
-  /** 物品栏选中分发：懒石翻页行先拦截，其他照旧上手 */
+  /** 物品栏选中分发：懒石翻页行和训练枪先拦截，其他照旧上手摆放 */
   const pickInvItem = useCallback((item: Feudal3dItem) => {
     if (item.key === "lznav-next") { setLazyPage((p) => p + 1); setMenuIndex(0); return; }
     if (item.key === "lznav-prev") { setLazyPage((p) => Math.max(1, p - 1)); setMenuIndex(0); return; }
+    if (item.key === RANGE_GUN_KEY) {
+      // 枪是装备不是摆件：上手里的东西先放回脚边，再切装备态；再选一次收起枪
+      if (gunEquipped) {
+        setGunEquipped(false);
+        combatAimRef.current.aiming = false;
+        gunAimingRef.current = false;
+        setGunAiming(false);
+        setStatus({ kind: "idle", message: "已收起训练手枪" });
+      } else {
+        const old = invStateRef.current.held;
+        const mesh = modelRef.current;
+        if (old && mesh) {
+          const anchor = dropPose(mesh, invStateRef.current.heldOffset, invStateRef.current.heldRot);
+          setPlacedItems((list) => [...list, ...dropHeldItems(old, anchor, invStateRef.current.heldPosY, Date.now(), list)]);
+          setHeldItem(null);
+          setHeldOffset([0, 0]);
+          setHeldRot(0);
+          setHeldPosY(0);
+        }
+        setGunEquipped(true);
+        setStatus({ kind: "ready", fileName: item.name, message: "已装备训练手枪：LT 瞄准 · RT 射击（物品栏再选一次收起）" });
+      }
+      setItemMode("normal");
+      return;
+    }
     setItemMode("normal");
     void takeItemInHand(item);
-  }, [takeItemInHand]);
+  }, [gunEquipped, takeItemInHand]);
   const pickInvRef = useRef(pickInvItem);
   pickInvRef.current = pickInvItem;
 
+  /** RT 开火：从屏幕中心打一条射线，命中射击靶则触发靶子摆动/泛红，并画一帧短曳光。 */
+  const fireRangeShot = useCallback(() => {
+    if (!combatAimRef.current.equipped) return;
+    const camera = gameCameraRef.current;
+    if (!camera) return;
+    const now = performance.now();
+    if (now - lastShotAtRef.current < 170) return;
+    lastShotAtRef.current = now;
+
+    const raycaster = new THREE.Raycaster();
+    raycaster.setFromCamera(new THREE.Vector2(0, 0), camera);
+    raycaster.far = 110;
+    const entries = [...placedMeshMap.current.entries()].filter(([, obj]) => obj.parent !== null);
+    const roots = entries.map(([, obj]) => obj);
+    const hits = roots.length ? raycaster.intersectObjects(roots, true) : [];
+    let hitDistance = 90;
+    let hitTarget: PlacedItem | null = null;
+    let hitRoot: THREE.Object3D | null = null;
+    for (const hit of hits) {
+      let obj: THREE.Object3D | null = hit.object;
+      let owner: [string, THREE.Object3D] | null = null;
+      while (obj && !owner) {
+        owner = entries.find(([, root]) => root === obj) ?? null;
+        obj = obj.parent;
+      }
+      if (!owner) continue;
+      hitDistance = Math.min(hitDistance, hit.distance);
+      const placed = placedItemsRef.current.find((it) => it.id === owner[0]);
+      if (placed?.key === RANGE_TARGET_KEY) {
+        hitTarget = placed;
+        hitRoot = owner[1];
+      }
+      break; // 第一处命中就是弹道终点（被别的东西挡住也算挡住）
+    }
+    const origin = raycaster.ray.origin.clone().addScaledVector(raycaster.ray.direction, 0.75);
+    const end = raycaster.ray.origin.clone().addScaledVector(raycaster.ray.direction, hitDistance);
+    const at = now;
+    setRangeShot({ start: [origin.x, origin.y, origin.z], end: [end.x, end.y, end.z], hit: Boolean(hitTarget), at });
+    window.setTimeout(() => {
+      setRangeShot((cur) => (cur?.at === at ? null : cur));
+    }, 170);
+    if (hitTarget && hitRoot) {
+      const st = (hitRoot.userData.targetState ??= { swing: 0, flash: 0 }) as { swing: number; flash: number };
+      st.swing = 1;
+      st.flash = 1;
+      setStatus({ kind: "ready", fileName: hitTarget.name, message: `命中：${hitTarget.name}` });
+    }
+  }, []);
+  const fireRangeShotRef = useRef(fireRangeShot);
+  fireRangeShotRef.current = fireRangeShot;
+
   const pickupPlaced = useCallback((item: PlacedItem) => {
     setPlacedItems((list) => list.filter((row) => row.id !== item.id));
+    if (combatAimRef.current.equipped) {
+      setGunEquipped(false);
+      combatAimRef.current.aiming = false;
+      gunAimingRef.current = false;
+      setGunAiming(false);
+    }
     setHeldItem({
       name: item.name,
       geometry: item.geometry,
@@ -3667,7 +3910,7 @@ export default function EndfieldPage() {
     let lastSizeDir = ""; // 长宽菜单上一次方向（边沿判定用，键盘/手柄统一走电平）
     let lastRotDir = 0; // 手持物品旋转的上一次方向
     let rotRepeat = 0; // 旋转按住连转计时
-    const prev = { menu: false, rs: false, a: false, b: false, y: false, lt: false, lb: false, rb: false };
+    const prev = { menu: false, rs: false, a: false, b: false, y: false, lt: false, rt: false, lb: false, rb: false };
     const loop = () => {
       raf = requestAnimationFrame(loop);
       const rawDt = (performance.now() - last) / 1000;
@@ -3675,7 +3918,7 @@ export default function EndfieldPage() {
       last = performance.now();
       // 四足自机时手柄整包归舵机直控：页面层（轮盘/拾取/旋转/命令栏）吃到空采样
       const pad = quadControl.selfMode ? EMPTY_PAD : sampleEndfieldPad();
-      const edge = (key: "menu" | "rs" | "a" | "b" | "y" | "lt" | "lb" | "rb") => {
+      const edge = (key: "menu" | "rs" | "a" | "b" | "y" | "lt" | "rt" | "lb" | "rb") => {
         const v = pad[key];
         const e = v && !prev[key];
         prev[key] = v;
@@ -3699,6 +3942,14 @@ export default function EndfieldPage() {
       const arrowDir = arrowDirRef.current;
       arrowDirRef.current = null;
       const st = invStateRef.current;
+      const rtEdge = edge("rt");
+      const ltEdge = edge("lt");
+      // 训练枪：LT 是持续瞄准电平（不是边沿）；只有普通无面板状态下才接管 LT
+      combatAimRef.current.aiming = combatAimRef.current.equipped && pad.lt && st.mode === "normal" && !st.view && !st.kaoyanOpen && !st.f3dOpen;
+      if (gunAimingRef.current !== combatAimRef.current.aiming) {
+        gunAimingRef.current = combatAimRef.current.aiming;
+        setGunAiming(gunAimingRef.current);
+      }
       // 考研覆盖层开着时手柄/快捷键全部放行给 iframe，底下的轮盘和场景不吃输入；
       // Esc 例外——iframe 没拿键盘焦点时父级 Esc 负责关覆盖层
       if (st.kaoyanOpen || st.f3dOpen) {
@@ -3785,8 +4036,9 @@ export default function EndfieldPage() {
         }
       }
 
-      // LT（或键盘 Q）：命令栏——框选/拿起所选/删除所选/取消选择
-      if (edge("lt") || qNow) {
+      // LT（或键盘 Q）：命令栏——框选/拿起所选/删除所选/取消选择。
+      // 装备训练枪时 LT 被瞄准占用，命令栏暂时让位（收枪后恢复）。
+      if (!combatAimRef.current.equipped && (ltEdge || qNow)) {
         if (st.mode === "cmd" || st.mode === "marquee") {
           mqAnchorRef.current = null;
           mqMouseRef.current = null;
@@ -3838,6 +4090,8 @@ export default function EndfieldPage() {
       }
 
       if (st.mode === "normal") {
+        // 训练枪 RT 开火；是否按住 LT 只影响瞄准姿态，射击本身不受限
+        if (combatAimRef.current.equipped && rtEdge && !st.view) fireRangeShotRef.current();
         // 选中(itemchip)时 B/Esc 取消选中——选中态 WASD/摇杆是挪物品不是走人，不给出口就像被冻住
         if ((edge("b") || escNow) && st.selId && !st.held) {
           setSelectedItemId(null);
@@ -4348,7 +4602,7 @@ export default function EndfieldPage() {
         source: "part" as const,
         projectPath: data.projectPath,
       }));
-      setF3dItems([...weapons, ...parts]);
+      setF3dItems([...rangeItemList(), ...weapons, ...parts]);
     } catch {
       // 物品清单接口失败不阻塞页面
     }
@@ -4431,7 +4685,7 @@ export default function EndfieldPage() {
       try {
         const data = await ensureItemThumbnails(
           f3dItems
-            .filter((item) => item.source !== "project")
+            .filter((item) => item.source !== "project" && !item.thumb)
             .map((item) => ({
               key: item.key,
               name: item.name,
@@ -4539,6 +4793,12 @@ export default function EndfieldPage() {
       if (critter.name !== "小鸭" || remaining.some((item) => item.pickup === "duck")) return remaining;
       return [...remaining, { ...critter, id: `farm-duck-${Date.now()}`, position: [critter.position[0] + 3, critter.position[1] + 3] }];
     });
+    if (combatAimRef.current.equipped) {
+      setGunEquipped(false);
+      combatAimRef.current.aiming = false;
+      gunAimingRef.current = false;
+      setGunAiming(false);
+    }
     setHeldItem({ name: critter.name, geometry: critter.geometry, map: null, source: "prop", key: critter.pickup, fromCritters: [critter] });
     setHeldPosY(0);
     setHeldOffset([0, 0]);
@@ -4612,7 +4872,7 @@ export default function EndfieldPage() {
                 : null
             }
             focusItemId={itemMode === "object" && objectStage === "items" ? (objectItemIds[objectIndex] ?? null) : null}
-            pickupEnabled={itemMode === "normal" && !draggingId && !heldItem}
+            pickupEnabled={itemMode === "normal" && !draggingId && !heldItem && !gunEquipped}
             padConnected={padConnected}
             promptEl={promptElRef}
             labelsEl={nearLabelsRef}
@@ -4652,6 +4912,10 @@ export default function EndfieldPage() {
             fpFov={viewSettings.fpFov}
             viewPanelOpen={viewPanel}
             restPose={restPose}
+            combatAim={combatAimRef.current}
+            gunEquipped={gunEquipped}
+            rangeShot={rangeShot}
+            cameraRef={gameCameraRef}
             stage={stage}
             sceneName={sceneName}
             sceneHasVegetation={sceneHasVegetation}
@@ -4680,6 +4944,7 @@ export default function EndfieldPage() {
             {padConnected ? "Y 拾取" : "F 拾取"} <span className="endfield-pickup-name"></span>
           </span>
         </div>
+        {gunEquipped ? <div className={gunAiming ? "endfield-aim-crosshair endfield-aim-crosshair--aiming" : "endfield-aim-crosshair"}><span /></div> : null}
         {itemMode === "object" ? (
           objectStage === "items" ? (
             <NearbyItemChips
@@ -5133,7 +5398,7 @@ export default function EndfieldPage() {
                     }}
                   >
                     <InventoryThumb item={item} rev={thumbRev} />
-                    <span className="endfield-inv-name">{item.name}</span>
+                    <span className="endfield-inv-name">{item.key === RANGE_GUN_KEY ? `${item.name}${gunEquipped ? "（已装备）" : ""}` : item.name}</span>
                   </button>
                 ))}
                 {shownItems.length === 0 ? (
@@ -5148,7 +5413,7 @@ export default function EndfieldPage() {
               </div>
               <div className="endfield-inventory-hint">
                 {thumbHint && invCategory === "parts" ? <div>{thumbHint}</div> : null}
-                LB/RB 切换类别 · 摇杆上移到类别后左右换 · 摇杆顶边翻页 · A/回车 拿在手上 · B/Esc 返回菜单
+                LB/RB 切换类别 · 摇杆上移到类别后左右换 · 摇杆顶边翻页 · A/回车 拿起/装备 · B/Esc 返回菜单
               </div>
             </div>
           </div>

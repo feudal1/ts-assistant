@@ -8,8 +8,10 @@ export type EndfieldPadSample = {
   a: boolean;
   b: boolean;
   y: boolean;
-  /** 左扳机：命令栏（框选/拿起所选/删除所选） */
+  /** 左扳机：命令栏（装备训练手枪时改为瞄准） */
   lt: boolean;
+  /** 右扳机：装备训练手枪时射击 */
+  rt: boolean;
   lb: boolean;
   rb: boolean;
   /** 十字键，标准映射 12–15 */
@@ -26,7 +28,7 @@ const TRIGGER = 0.55;
 /** 「手柄被别处接管」（四足自机舵机直控）时喂给页面层的空采样，等于手柄没插 */
 export const EMPTY_PAD: EndfieldPadSample = {
   ax: 0, ay: 0, menu: false, rs: false, a: false, b: false, y: false,
-  lt: false, lb: false, rb: false, du: false, dd: false, dl: false, dr: false,
+  lt: false, rt: false, lb: false, rb: false, du: false, dd: false, dl: false, dr: false,
   connected: false,
 };
 
@@ -46,7 +48,7 @@ export function sampleEndfieldPad(): EndfieldPadSample {
     }
   }
   if (!pad) {
-    return { ax: 0, ay: 0, menu: false, rs: false, a: false, b: false, y: false, lt: false, lb: false, rb: false, du: false, dd: false, dl: false, dr: false, connected: false };
+    return { ax: 0, ay: 0, menu: false, rs: false, a: false, b: false, y: false, lt: false, rt: false, lb: false, rb: false, du: false, dd: false, dl: false, dr: false, connected: false };
   }
   const pressed = (i: number) => (pad.buttons[i]?.pressed ?? false) || (pad.buttons[i]?.value ?? 0) > TRIGGER;
   return {
@@ -58,6 +60,7 @@ export function sampleEndfieldPad(): EndfieldPadSample {
     b: pressed(1),
     y: pressed(3),
     lt: pressed(6),
+    rt: pressed(7),
     lb: pressed(4),
     rb: pressed(5),
     du: pressed(12),
