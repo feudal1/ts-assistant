@@ -1893,6 +1893,59 @@ html.detached-window-orb #root {
   background: #fff;
 }
 
+/* Devin 会话总览 iframe：铺满主区，禁止整页滚动 */
+.root-main--devin-dashboard-tab {
+  overflow: hidden;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.devin-dashboard-page {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: #f5f6f8;
+}
+
+.devin-dashboard-frame {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  border: 0;
+  background: #fff;
+}
+
+.devin-dashboard-status {
+  margin: 40px auto;
+  padding: 18px 22px;
+  max-width: 520px;
+  border-radius: 8px;
+  background: #fff;
+  color: #4e5969;
+  font-size: 14px;
+  line-height: 1.6;
+  text-align: center;
+  box-shadow: 0 2px 12px rgb(0 0 0 / 6%);
+}
+
+.devin-dashboard-status--error {
+  color: #cb2634;
+}
+
+.devin-dashboard-status button {
+  margin-top: 12px;
+  height: 32px;
+  padding: 0 14px;
+  border: 1px solid #c9cdd4;
+  border-radius: 6px;
+  background: #fff;
+  color: #1d2129;
+  cursor: pointer;
+}
+
 /* 神楽大戦 iframe：铺满主区，禁止整页滚动 */
 .root-main--kagurataisen-tab {
   overflow: hidden;

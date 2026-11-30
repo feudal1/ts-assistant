@@ -36,6 +36,7 @@ import { handleTeacher } from "./feudalworldTeacher.mjs";
 import { ensureDshWeb } from "./dshWeb.mjs";
 import { ensureStockWeb } from "./stockWeb.mjs";
 import { ensureLazy3dWeb } from "./lazy3dWeb.mjs";
+import { ensureDevinDashboard, proxyDevinDashboard } from "./devinDashboardWeb.mjs";
 import { ensureDufsWeb } from "./dufsWeb.mjs";
 import { handleChatLite, handleChatLiteCapture, handleChatLiteHistory } from "./chatLiteHarness.mjs";
 import dotenv from "dotenv";
@@ -6776,6 +6777,44 @@ const server = createServer(async (req, res) => {
       json(res, 500, {
         ok: false,
         url: "http://127.0.0.1:8897",
+        message: err instanceof Error ? err.message : String(err),
+      });
+    }
+    return;
+  }
+
+  // 菜单「Devin」：8817 未响应时后台拉起 devin-dashboard/server.mjs，就绪后由页面 iframe 打开。
+  const devinDashboardPath = String(req.url || "").split(/[?#]/)[0];
+  if (devinDashboardPath === "/devin-dashboard-proxy") {
+    res.writeHead(302, { Location: "/devin-dashboard-proxy/" });
+    res.end();
+    return;
+  }
+  if (devinDashboardPath.startsWith("/devin-dashboard-proxy/")) {
+    try {
+      const result = await ensureDevinDashboard();
+      if (!result.ok) {
+        json(res, 500, result);
+        return;
+      }
+      proxyDevinDashboard(req, res);
+    } catch (err) {
+      json(res, 500, {
+        ok: false,
+        url: "http://127.0.0.1:8817",
+        message: err instanceof Error ? err.message : String(err),
+      });
+    }
+    return;
+  }
+  if (devinDashboardPath === "/api/devin-dashboard" && (req.method === "POST" || req.method === "GET")) {
+    try {
+      const result = await ensureDevinDashboard();
+      json(res, result.ok ? 200 : 500, result);
+    } catch (err) {
+      json(res, 500, {
+        ok: false,
+        url: "http://127.0.0.1:8817",
         message: err instanceof Error ? err.message : String(err),
       });
     }

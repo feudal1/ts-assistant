@@ -386,7 +386,7 @@ function showDirectHome(): void
             'label' => '常用',
             'items' => [
                 ['AI 聊天', '/chat-lite', '/page-icons/chr_1002.png', 'AI 聊天', 'mesh-tab'],
-                ['Devin', '/devin-cli', '/page-icons/chr_1070.png', 'Devin', 'mesh-tab'],
+                ['Devin', '/devin-dashboard', '/page-icons/chr_1070.png', 'Devin 会话总览', 'mesh-tab'],
                 ['手绘', '/sketch', '/page-icons/chr_1064.png', '手绘', 'mesh-tab'],
                 ['日程表', '/daily-schedule', '/page-icons/chr_1031.png', '日程表', 'mesh-tab'],
                 ['订阅套餐', '/plan-cards', '/page-icons/chr_1032.png', '订阅套餐', 'mesh-tab'],
@@ -418,6 +418,7 @@ function showDirectHome(): void
             'label' => '工作流',
             'items' => [
                 ['流程大厅', '/workflow-hall', '/page-icons/chr_1003.png', '流程大厅', 'mesh-tab'],
+                ['Devin CLI', '/devin-cli', '/page-icons/chr_1070.png', 'Devin CLI 交互页', 'mesh-tab'],
                 ['AI 工作流程', '/ai-workflow', '/page-icons/chr_1004.png', 'AI 工作流程', 'mesh-tab'],
                 ['建模工作流', '/modeling-workflow', '/page-icons/chr_1005.png', '建模工作流', 'mesh-tab'],
                 ['Chili3D', '/chili3d', '/page-icons/chr_1006.png', 'Chili3D', 'mesh-tab'],

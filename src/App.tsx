@@ -3,6 +3,7 @@ import { isElectron } from "./electronApi";
 import { useFleetHeartbeat } from "./fleetMachinesApi";
 
 const AiChatLitePage = lazy(() => import("./AiChatLitePage"));
+const DevinDashboardPage = lazy(() => import("./DevinDashboardPage"));
 const DevinCliPage = lazy(() => import("./DevinCliPage"));
 const YesterdayReviewPage = lazy(() => import("./YesterdayReviewPage"));
 const ArxivReaderPage = lazy(() => import("./ArxivReaderPage"));
@@ -431,6 +432,7 @@ export default function App() {
   const isKagurataisenTab = tab === "kagurataisen";
   const isGithubTab = tab === "github";
   const isFileBrowserTab = tab === "fileBrowser";
+  const isDevinDashboardTab = tab === "devinDashboard";
 
   useEffect(() => {
     ensureSwCommandAiBatchSchedulerStarted();
@@ -530,13 +532,17 @@ export default function App() {
                   ? "root-main root-main--github-tab"
                   : isFileBrowserTab
                     ? "root-main root-main--file-browser-tab"
-                    : "root-main";
+                    : isDevinDashboardTab
+                      ? "root-main root-main--devin-dashboard-tab"
+                      : "root-main";
 
   const tabBody =
     tab === DEFAULT_ROOT_TAB ? (
       <MenuHomePage tab={tab} selectTab={selectTab} />
     ) : tab === "chatLite" ? (
       <AiChatLitePage />
+    ) : tab === "devinDashboard" ? (
+      <DevinDashboardPage />
     ) : tab === "devinCli" ? (
       <DevinCliPage />
     ) : tab === "workflowHall" ? (

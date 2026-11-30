@@ -80,6 +80,7 @@ export const PAGE_ICON_FILE_BY_TAB: Record<RootTab, string> = {
   musicRoom: "chr_1068.png", // 北部玄驹
   coursePicker: "chr_1067.png", // 里见光钻（复用：机械/课程学习）
   aiMonitor: "chr_1069.png", // 樱花千代王
+  devinDashboard: "chr_1070.png",
   devinCli: "chr_1070.png",
   hexabot: "chr_1007.png", // 补登：此前遗漏导致 Record<RootTab> 类型报错
   mathVideos: "chr_1030.png", // 米浴（复用：讲题视频 TTS 音色）

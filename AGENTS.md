@@ -24,6 +24,12 @@
 - dufs 服务根 = `../python-tools/bin/dufs-root`（运行时产物，gitignore）：里面是**每个盘一个 junction**（C → C:\、E → E:\，ensure 时自动补齐，Node `symlinkSync(..., "junction")`），网页路径 `/<盘符>/<路径>`，如 `E:\code\a` = `/E/code/a`。
 - 顶栏地址框粘贴即跳（`src/fileBrowserAddress.ts` fileAddressToDufsPath）：普通盘符路径、`file:///` 链接、资源管理器「搜索结果」`search-ms:` 地址（取 `crumb=location:` 解码）、dufs 链接全收；iframe 主机跟随当前访问主机（局域网手机直连也能看）。
 
+## Devin 会话总览
+
+- 常用里的「Devin」= `devinDashboard` 页（`src/DevinDashboardPage.tsx`），内嵌兄弟仓库 `../devin-dashboard` 的本地+云端会话总览；原交互页改名「Devin CLI」并放在工作流组。
+- `POST /api/devin-dashboard`（`server/devinDashboardWeb.mjs`）会在 8817 未就绪时拉起 `../devin-dashboard/server.mjs`，日志 `.local/devin-dashboard.log`。
+- iframe 必须走 chat-proxy/Vite 的 `/devin-dashboard-proxy/` 反代，不要直连 `127.0.0.1:8817`：手机/组网访问时 127.0.0.1 会指到访客自己的设备。反代特意不用 `/devin-dashboard/`——那是 React 页签自己的地址。devin-dashboard 前端资源与 API 路径保持相对路径，就是为了支持这个子路径反代。
+
 ## Feudal3D
 
 建模源码在同级仓库 `../feudal3d`（code 的子模块，`npm run dev` 单独开在 5183，不依赖本仓库）。本仓库 `src/Feudal3d*`、`src/feudal3d*` 只再导出那边的文件，页签仍从这里进。改功能改 `feudal3d` 仓库。

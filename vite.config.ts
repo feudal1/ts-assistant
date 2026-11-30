@@ -248,6 +248,8 @@ function servePackedBuildOnTunnelPlugin(): Plugin {
           urlPath.startsWith("/kagura-proxy/") ||
           urlPath === "/hina-story" ||
           urlPath.startsWith("/hina-story/") ||
+          urlPath === "/devin-dashboard-proxy" ||
+          urlPath.startsWith("/devin-dashboard-proxy/") ||
           urlPath === "/api" ||
           urlPath.startsWith("/api/");
         if (proxyPass) {
@@ -435,6 +437,13 @@ function buildApiProxy() {
           }
         });
       },
+    },
+    /** Devin 会话总览：chat-proxy 反代到本机 devin-dashboard(8817)，不能重写掉前缀。 */
+    "/devin-dashboard-proxy": {
+      target: "http://127.0.0.1:8787",
+      changeOrigin: true,
+      timeout: 45_000,
+      proxyTimeout: 45_000,
     },
     "/api/sw-plugin-log": {
       target: "http://127.0.0.1:8789",

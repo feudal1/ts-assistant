@@ -3,6 +3,7 @@ import { readScopedLocal, writeScopedLocal } from "./instanceScope";
 export type RootTab =
   | "home"
   | "chatLite"
+  | "devinDashboard"
   | "devinCli"
   | "workflowHall"
   | "aiWorkflow"
@@ -85,6 +86,7 @@ export type RootTab =
 export const ROOT_TAB_IDS: readonly RootTab[] = [
   "home",
   "chatLite",
+  "devinDashboard",
   "devinCli",
   "workflowHall",
   "aiWorkflow",
@@ -168,7 +170,8 @@ export const ROOT_TAB_IDS: readonly RootTab[] = [
 export const ROOT_TAB_LABELS: Record<RootTab, string> = {
   home: "菜单",
   chatLite: "AI 聊天",
-  devinCli: "Devin",
+  devinDashboard: "Devin",
+  devinCli: "Devin CLI",
   workflowHall: "流程大厅",
   aiWorkflow: "AI 工作流程",
   modelingWorkflow: "建模工作流",
@@ -436,7 +439,7 @@ export const ROOT_NAV_ITEMS: readonly RootNavItem[] = [
         label: "常用",
         tabs: [
           "chatLite",
-          "devinCli",
+          "devinDashboard",
           "sketch",
           "todoTask",
           "dailySchedule",
@@ -481,7 +484,7 @@ export const ROOT_NAV_ITEMS: readonly RootNavItem[] = [
       },
       {
         label: "工作流",
-        tabs: ["workflowHall", "aiWorkflow", "modelingWorkflow", "chili3d", "feudal3d", "simpleRobot", "radarTeach", "hexabot", "endfield", "skyrimAi", "gtaBuddy"],
+        tabs: ["workflowHall", "devinCli", "aiWorkflow", "modelingWorkflow", "chili3d", "feudal3d", "simpleRobot", "radarTeach", "hexabot", "endfield", "skyrimAi", "gtaBuddy"],
       },
       {
         label: "零件",
