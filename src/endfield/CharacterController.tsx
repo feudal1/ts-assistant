@@ -9,6 +9,7 @@ import { itemMeshHeight, itemRampHeight, type WorldRamp } from "./itemRamps";
 import { updateRunToggle } from "../feudalworld/playerInput";
 import { updateLocomotion, type LocomotionRuntime } from "./locomotion";
 import { verticalStep } from "../feudalworld/verticalMotion";
+import { aimHandWorldPosition, applyAimPose } from "./aimRig";
 
 /**
  * 角色操控：手柄左摇杆/WASD 在地面移动模型（面朝移动方向），
@@ -36,8 +37,8 @@ const TP_FOV = 55;
 
 type OrbitLike = { target: THREE.Vector3; enabled: boolean; update: () => void };
 
-/** 武器瞄准运行态（父级武器系统每帧写入；装备+按住 LT 时 aiming=true） */
-export type CombatAimRuntime = { equipped: boolean; aiming: boolean };
+/** 武器瞄准运行态（父级武器系统每帧写入；装备+按住 LT 时 aiming=true，blend 由控制器平滑更新） */
+export type CombatAimRuntime = { equipped: boolean; aiming: boolean; blend?: number };
 
 /** three-stdlib 的 MMDAnimationHelper.objects 键类型偏窄（不含普通 Object3D），收窄成我们用到的小接口 */
 export type MmdHelperLike = {
@@ -136,6 +137,8 @@ export function CharacterController({
   const lastWorldSpawnRef = useRef(worldSpawn);
   const padSeenRef = useRef(false);
   const fpRef = useRef({ on: false, yaw: 0, pitch: -0.04 });
+  const aimBlendRef = useRef(0);
+  const aimCameraMemoryRef = useRef<{ radius: number; phi: number } | null>(null);
   const liftRef = useRef(0);
   const scratch = useRef({
     move: new THREE.Vector3(),
@@ -144,6 +147,7 @@ export function CharacterController({
     offset: new THREE.Vector3(),
     spherical: new THREE.Spherical(),
     followTarget: new THREE.Vector3(),
+    aimHand: new THREE.Vector3(),
   });
 
   // 键盘兜底（没插手柄也能走）
@@ -251,6 +255,9 @@ export function CharacterController({
     const riding = mountOf(object);
     const driving = carOf(object);
     const combatAiming = Boolean(combat?.equipped && combat.aiming && !follow && !driving);
+    aimBlendRef.current += ((combatAiming ? 1 : 0) - aimBlendRef.current) * (1 - Math.exp(-dt * 11));
+    if (!combatAiming && aimBlendRef.current < 0.015) aimBlendRef.current = 0;
+    if (combat) combat.blend = aimBlendRef.current;
     liftRef.current = 0;
     const s = scratch.current;
 
@@ -406,7 +413,7 @@ export function CharacterController({
         if (controls) controls.enabled = true;
         applyTpPose();
       }
-      const targetFov = combatAiming ? 38 : TP_FOV;
+      const targetFov = combatAiming ? 42 : TP_FOV;
       if (Math.abs(camera.fov - targetFov) > 0.05) {
         camera.fov += (targetFov - camera.fov) * (1 - Math.exp(-dt * 10));
         camera.updateProjectionMatrix();
@@ -425,6 +432,19 @@ export function CharacterController({
           fObj.position.y + (follow ? followY : focusY + (riding?.lift ?? driving?.lift ?? 0)),
           fObj.position.z,
         );
+        const aimBlend = aimBlendRef.current;
+        if (aimBlend > 0.001) {
+          // 过肩视角：机位站到持枪手那一侧，准星旁只留肩/手臂，身体不再挡住射击线。
+          s.followTarget.y += 5.2 * aimBlend;
+          const hand = aimHandWorldPosition(object, s.aimHand);
+          let side = 1;
+          if (hand) {
+            object.worldToLocal(hand);
+            side = hand.x >= 0 ? 1 : -1;
+          }
+          s.right.set(side, 0, 0).applyQuaternion(object.quaternion).normalize();
+          s.followTarget.addScaledVector(s.right, 6.0 * aimBlend);
+        }
         const prevX = controls.target.x;
         const prevY = controls.target.y;
         const prevZ = controls.target.z;
@@ -434,6 +454,22 @@ export function CharacterController({
         camera.position.x += controls.target.x - prevX;
         camera.position.y += controls.target.y - prevY;
         camera.position.z += controls.target.z - prevZ;
+        if (aimBlend > 0.001) {
+          s.offset.copy(camera.position).sub(controls.target);
+          s.spherical.setFromVector3(s.offset);
+          if (!aimCameraMemoryRef.current) {
+            aimCameraMemoryRef.current = { radius: s.spherical.radius, phi: s.spherical.phi };
+          }
+          const memory = aimCameraMemoryRef.current;
+          const desiredRadius = THREE.MathUtils.lerp(memory.radius, 42, aimBlend);
+          const desiredPhi = THREE.MathUtils.lerp(memory.phi, 1.46, aimBlend);
+          const pull = 1 - Math.exp(-dt * 8);
+          s.spherical.radius += (desiredRadius - s.spherical.radius) * pull;
+          s.spherical.phi += (THREE.MathUtils.clamp(desiredPhi, 0.08, Math.PI * 0.495) - s.spherical.phi) * pull;
+          camera.position.copy(controls.target).add(s.offset.setFromSpherical(s.spherical));
+        } else {
+          aimCameraMemoryRef.current = null;
+        }
         const terrain = worldCollision?.sceneryHeight?.(camera.position.x, camera.position.z);
         if (terrain !== undefined) camera.position.y = Math.max(camera.position.y, terrain + 6);
         controls.update();
@@ -505,6 +541,8 @@ export function CharacterController({
         standAppliedKeyRef.current = standKey;
       }
     }
+    // 瞄准姿势必须在动画/IK 解算之后覆盖，否则动画会先把手臂写回普通动作。
+    applyAimPose(object, aimBlendRef.current);
     wasMovingRef.current = moving;
     if (riding) {
       followRider(object, object.position.y, actualSpeed, dt, frameState.clock.elapsedTime);

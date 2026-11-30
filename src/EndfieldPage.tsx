@@ -58,6 +58,7 @@ import { VillageHorse } from "./feudalworld/VillageHorse";
 import { VillageCar } from "./feudalworld/VillageCar";
 import { VillageClassroom } from "./feudalworld/VillageClassroom";
 import { createLocomotionClips, installLocomotion, LIGHTWEIGHT_CHARACTER, type LocomotionRuntime } from "./endfield/locomotion";
+import { aimHandWorldPosition } from "./endfield/aimRig";
 import { moveInWorld, type WorldCollision } from "./feudalworld/worldPhysics";
 import "./feudalworld/worldUi.css";
 import { WorldVisuals } from "./feudalworld/WorldLookRenderer";
@@ -1112,14 +1113,16 @@ function PlacedItemMesh({
   );
 }
 
-/** 装备枪后的场景内枪模：第三人称挂角色身侧，第一人称贴镜头右下，枪管始终跟屏幕准星同向。 */
+/** 装备枪后的场景内枪模：第三人称贴在右手上，第一人称贴镜头右下；瞄准时枪管跟屏幕准星同向。 */
 function WeaponRig({
   character,
   firstPerson,
+  combat,
   visible,
 }: {
   character: THREE.Object3D;
   firstPerson: boolean;
+  combat: CombatAimRuntime;
   visible: boolean;
 }) {
   const groupRef = useRef<THREE.Group | null>(null);
@@ -1134,6 +1137,10 @@ function WeaponRig({
     right: new THREE.Vector3(),
     pos: new THREE.Vector3(),
     charForward: new THREE.Vector3(),
+    carryDir: new THREE.Vector3(),
+    aimDir: new THREE.Vector3(),
+    visualDir: new THREE.Vector3(),
+    up: new THREE.Vector3(0, 1, 0),
     euler: new THREE.Euler(0, 0, 0, "YXZ"),
     quat: new THREE.Quaternion(),
   });
@@ -1144,28 +1151,46 @@ function WeaponRig({
     if (!visible) return;
     const s = scratch.current;
     camera.getWorldDirection(s.forward);
+    const aimBlend = combat.blend ?? (combat.aiming ? 1 : 0);
+    g.scale.setScalar(firstPerson ? 0.2 : 1);
     if (firstPerson) {
       s.right.set(1, 0, 0).applyQuaternion(camera.quaternion);
       g.position.copy(camera.position)
-        .addScaledVector(s.forward, 1.25)
-        .addScaledVector(s.right, 0.48);
-      g.position.y -= 0.55;
+        .addScaledVector(s.forward, 1.7)
+        .addScaledVector(s.right, 0.52);
+      g.position.y -= 0.62;
+      s.aimDir.copy(s.forward);
     } else {
-      character.getWorldPosition(s.pos);
-      s.right.set(1, 0, 0).applyQuaternion(character.quaternion);
-      s.charForward.set(0, 0, 1).applyQuaternion(character.quaternion);
-      g.position.copy(s.pos)
-        .addScaledVector(s.charForward, 1.4)
-        .addScaledVector(s.right, 1.0);
-      g.position.y += 8.2;
+      const hand = aimHandWorldPosition(character, s.pos);
+      s.charForward.set(0, 0, 1).applyQuaternion(character.quaternion).normalize();
+      s.right.set(1, 0, 0).applyQuaternion(character.quaternion).normalize();
+      s.carryDir.copy(s.charForward).addScaledVector(s.up, -0.38).normalize();
+      s.aimDir.copy(s.carryDir).lerp(s.forward, aimBlend).normalize();
+      if (hand) {
+        // 群原点近似枪身中心；前移/抬高并略向持枪手外侧让开，枪身才不埋进手掌和小臂里。
+        g.position.copy(hand).addScaledVector(s.aimDir, 1.9).addScaledVector(s.right, 0.45 * aimBlend);
+        g.position.y += 0.45;
+      } else {
+        character.getWorldPosition(s.pos);
+        s.right.set(1, 0, 0).applyQuaternion(character.quaternion);
+        g.position.copy(s.pos)
+          .addScaledVector(s.charForward, 1.4)
+          .addScaledVector(s.right, 1.0);
+        g.position.y += 8.2;
+      }
     }
-    // 模型枪管是本地 +Z；把 +Z 对准相机射线方向（欧拉顺序 YXZ = 先偏航再俯仰）
-    s.euler.set(-Math.asin(THREE.MathUtils.clamp(s.forward.y, -1, 1)), Math.atan2(s.forward.x, s.forward.z), 0);
+    // 模型枪管是本地 +Z；第三人称视觉枪管略向外偏一点，过肩镜头里能看到枪身侧面而不是只看到枪口端面。
+    s.visualDir.copy(s.aimDir);
+    if (!firstPerson && aimBlend > 0.001) {
+      s.right.set(1, 0, 0).applyQuaternion(character.quaternion).normalize();
+      s.visualDir.addScaledVector(s.right, 0.2 * aimBlend).normalize();
+    }
+    s.euler.set(-Math.asin(THREE.MathUtils.clamp(s.visualDir.y, -1, 1)), Math.atan2(s.visualDir.x, s.visualDir.z), 0);
     s.quat.setFromEuler(s.euler);
     g.quaternion.copy(s.quat);
   });
   return (
-    <group ref={groupRef} visible={visible}>
+    <group ref={groupRef} name="endfield-training-gun-rig" visible={visible}>
       <mesh geometry={geometry} scale={[0.9, 0.9, 0.9]} position={[-center.x * 0.9, -center.y * 0.9, -center.z * 0.9]}>
         <meshStandardMaterial vertexColors color="#ffffff" metalness={0.35} roughness={0.45} />
       </mesh>
@@ -1699,7 +1724,7 @@ function EndfieldScene({
       <CameraXZProbe />
       <CameraRefBridge out={cameraRef} />
       <RangeShotTracer shot={rangeShot} />
-      {model && gunEquipped && !quadSelf ? <WeaponRig character={model} firstPerson={firstPerson} visible /> : null}
+      {model && gunEquipped && !quadSelf ? <WeaponRig character={model} firstPerson={firstPerson} combat={combatAim} visible /> : null}
       {placedItems.map((item) => (
         <PlacedItemMesh
           key={item.id}
