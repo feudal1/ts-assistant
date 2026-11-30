@@ -18,6 +18,7 @@ const TOPIC_LABELS = {
   mechanical: "机械原理 / 机械设计",
   ai: "人工智能 / 机器学习",
   robotics: "机器人结构 / 机器人学",
+  legged: "足式机器人 / 步态与爬楼梯",
   mechanism: "机构运动与机械原理动画",
 };
 
@@ -60,6 +61,15 @@ function uniqSpecs(specs) {
 function fallbackQuerySpecs(topic, school, requirement) {
   const custom = cleanText(requirement, 80);
   if (custom) {
+    if (topic === "legged") {
+      return uniqSpecs([
+        { query: `${custom} 公开课`, school: "名校", topic: "足式机器人", reason: "按你的补充要求找足式机器人正式课程" },
+        { query: "足式机器人 公开课 mobility locomotion", school: "通用", topic: "足式机器人", reason: "直奔腿式移动、步态与稳定性" },
+        { query: "四足机器人 步态 爬楼梯 公开课", school: "通用", topic: "足式机器人", reason: "围绕爬楼梯场景找课" },
+        { query: "MIT 欠驱动机器人 walking running 公开课", school: "MIT", topic: "足式机器人", reason: "补行走/跑步动态与稳定性理论" },
+        { query: custom, school: "名校", topic: "自定义", reason: "保留原始关键词，防止漏掉精确匹配" },
+      ]);
+    }
     return uniqSpecs([
       { query: `${custom} 公开课`, school: "名校", topic: "自定义", reason: "按你的补充要求找正式课程" },
       { query: `${custom} 机械`, school: "名校", topic: "机械", reason: "补充机械方向相关内容" },
@@ -72,11 +82,12 @@ function fallbackQuerySpecs(topic, school, requirement) {
   if (school === "mit" || school === "any") {
     if (topic === "ai") specs.push({ query: "MIT 6.034 人工智能 公开课", school: "MIT", topic: "人工智能", reason: "麻省理工经典 AI 课，体系完整" });
     else if (topic === "robotics") specs.push({ query: "MIT 机器人学 公开课 机械臂", school: "MIT", topic: "机器人", reason: "偏机器人学和机械臂结构" });
+    else if (topic === "legged") specs.push({ query: "MIT 欠驱动机器人 walking running 公开课", school: "MIT", topic: "足式机器人", reason: "MIT 欠驱动机器人课含行走/跑步动态，适合补爬楼底层理论" });
     else specs.push({ query: "麻省理工 机械设计 公开课", school: "MIT", topic: "机械", reason: "麻省理工机械设计名校课" });
   }
   if (school === "stanford" || school === "any") {
     if (topic === "mechanical" || topic === "mechanism") specs.push({ query: "斯坦福 机械工程 机器人 公开课", school: "Stanford", topic: "机械/机器人", reason: "斯坦福工科视角补充机械与机器人" });
-    else if (topic === "robotics") specs.push({ query: "Stanford CS223A 机器人学", school: "Stanford", topic: "机器人", reason: "斯坦福机器人学经典课程" });
+    else if (topic === "robotics" || topic === "legged") specs.push({ query: "Stanford CS223A 机器人学", school: "Stanford", topic: "机器人", reason: "斯坦福机器人学经典课程，先补运动学/动力学底座" });
     else specs.push({ query: "斯坦福 CS229 机器学习 公开课", school: "Stanford", topic: "人工智能", reason: "斯坦福机器学习代表课程" });
   }
   if (school === "xjtu" || school === "any") {
@@ -87,6 +98,11 @@ function fallbackQuerySpecs(topic, school, requirement) {
   }
   if (topic === "robotics" || topic === "mixed") {
     specs.push({ query: "机器人结构设计 机械臂 机构", school: "通用", topic: "机器人结构", reason: "补机器人本体结构和机构设计" });
+  }
+  if (topic === "legged") {
+    specs.push({ query: "足式机器人 公开课 mobility locomotion", school: "通用", topic: "足式机器人", reason: "直奔腿式移动、步态与稳定性" });
+    specs.push({ query: "四足机器人 步态 爬楼梯 公开课", school: "通用", topic: "足式机器人", reason: "围绕用户关心的爬楼梯场景找课" });
+    specs.push({ query: "机器人基础原理 公开课 运动学 动力学", school: "通用", topic: "机器人学", reason: "补正逆运动学和动力学底座" });
   }
   if (topic === "ai" && specs.length < MAX_QUERY_SPECS) {
     specs.push({ query: "人工智能基础 公开课 名校", school: "名校", topic: "人工智能", reason: "补一门 AI 基础课打体系" });
@@ -115,6 +131,9 @@ function specMatchesTopic(spec, topic, requirement) {
   if (topic === "mechanical" || topic === "mechanism") return hasMech && !hasAi;
   if (topic === "ai") return hasAi;
   if (topic === "robotics") return hasRobot || /机器人结构|机械臂|本体设计/i.test(text);
+  if (topic === "legged") {
+    return hasRobot || /足式|四足|六足|双足|步态|行走|爬楼梯|locomotion|mobility|walking|running|legged/i.test(text);
+  }
   return true;
 }
 
@@ -123,7 +142,7 @@ const PLANNER_SYSTEM =
   "优先围绕麻省理工学院 MIT、斯坦福大学 Stanford、西安交通大学等名校课程，也可以补少量高质量机械原理/机构动画视频。" +
   "你的任务不是编视频标题，而是给出能在 B 站搜到真实视频的搜索词。" +
   "搜索词必须具体、短、可检索，尽量包含学校名+完整课程名/方向名；不要给泛泛的单个词，也不要只给容易撞名的课程编号。" +
-  "可用的稳妥方向示例：『机械设计基础 西安交通大学 精品课』、『麻省理工 机械设计 公开课』、『斯坦福 CS223A 机器人学』、『斯坦福 CS229 机器学习』、『MIT 6.034 人工智能』、『机械原理 连杆机构 动画』。" +
+  "可用的稳妥方向示例：『机械设计基础 西安交通大学 精品课』、『麻省理工 机械设计 公开课』、『斯坦福 CS223A 机器人学』、『斯坦福 CS229 机器学习』、『MIT 6.034 人工智能』、『MIT 欠驱动机器人 walking running』、『足式机器人 公开课 mobility locomotion』、『机械原理 连杆机构 动画』。" +
   "只返回一个 JSON 对象，格式：{\"queries\":[{\"query\":\"B站搜索词\",\"school\":\"学校\",\"topic\":\"方向\",\"reason\":\"一句话为什么值得学\"}]}，最多 5 条。";
 
 function withTimeout(promise, ms, message) {
@@ -169,6 +188,7 @@ const GOOD_TITLE_RE = /(公开课|课程|lecture|course|机械|机构|机器人|
 const MECH_TITLE_RE = /(机械原理|机械设计|机械工程|机械基础|机构|连杆|凸轮|齿轮|轮系|经典力学|飞行器制造|制造工程|设计与制造)/i;
 const AI_TITLE_RE = /(人工智能|机器学习|深度学习|神经网络|计算机视觉|natural language|(?:^|[^a-z])ai(?:[^a-z]|$))/i;
 const ROBOT_TITLE_RE = /(机器人|机械臂|robot)/i;
+const LEGGED_TITLE_RE = /(足式|四足|六足|双足|步态|行走|爬楼梯|locomotion|mobility|walking|running|legged|quadruped|hexapod)/i;
 
 /** B 站搜索常常按学校名返回同校其它学科（甚至思政/考研攻略）。
  *  这里按检索方向做硬过滤：机器人词必须真讲机器人，机械词必须真讲机械/机构。 */
@@ -199,6 +219,7 @@ function scoreVideo(video, spec) {
   if (MECH_TITLE_RE.test(text)) score += 3;
   if (AI_TITLE_RE.test(text)) score += 3;
   if (ROBOT_TITLE_RE.test(text)) score += 3;
+  if (LEGGED_TITLE_RE.test(text)) score += 3;
   if (GOOD_TITLE_RE.test(text)) score += 1;
   if (BAD_TITLE_RE.test(text)) score -= 8;
 
@@ -209,7 +230,7 @@ function scoreVideo(video, spec) {
 
   // 搜索词里的核心学科词在标题里也出现，额外加权（防止「飞行器制造」压过更对题的「机械设计基础」）
   const queryText = String(spec.query || "");
-  for (const key of ["机械设计", "机械原理", "机器人学", "机器学习", "人工智能", "深度学习", "连杆机构", "四杆机构", "凸轮", "齿轮"]) {
+  for (const key of ["机械设计", "机械原理", "机器人学", "足式机器人", "四足机器人", "欠驱动机器人", "步态", "爬楼梯", "机器学习", "人工智能", "深度学习", "连杆机构", "四杆机构", "凸轮", "齿轮"]) {
     if (queryText.includes(key) && text.includes(key)) score += 4;
   }
 

@@ -1,7 +1,7 @@
 /** AI 选课 API 客户端（后端 server/coursePicker.mjs） */
 
 export type CourseSchool = "any" | "mit" | "stanford" | "xjtu";
-export type CourseTopic = "mixed" | "mechanical" | "ai" | "robotics" | "mechanism";
+export type CourseTopic = "mixed" | "mechanical" | "ai" | "robotics" | "legged" | "mechanism";
 
 export type CourseVideo = {
   bvid: string;

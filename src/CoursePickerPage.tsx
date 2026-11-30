@@ -23,6 +23,7 @@ const TOPIC_OPTIONS: Record<CourseTopic, string> = {
   mechanical: "机械原理/机械设计",
   ai: "人工智能/机器学习",
   robotics: "机器人结构",
+  legged: "足式机器人/爬楼梯",
   mechanism: "机构运动动画",
 };
 
@@ -38,7 +39,106 @@ const QUICK_PRESETS: {
   { label: "斯坦福 AI", desc: "机器学习 / 人工智能名课", school: "stanford", topic: "ai" },
   { label: "西安交大机械原理", desc: "国内名校系统课", school: "xjtu", topic: "mechanical" },
   { label: "机器人结构", desc: "机械臂 / 机构 / 本体设计", school: "any", topic: "robotics", requirement: "机器人结构设计、机械臂机构、机器人学" },
+  { label: "足式机器人专题", desc: "步态 / 稳定性 / 爬楼梯", school: "any", topic: "legged", requirement: "足式机器人 步态 爬楼梯 支撑多边形 ZMP 运动学" },
   { label: "机械原理动画", desc: "四杆 / 凸轮 / 齿轮机构", school: "any", topic: "mechanism", requirement: "机械原理 机构运动动画 四杆机构 凸轮 齿轮" },
+];
+
+type CuratedCourseLink = {
+  title: string;
+  source: string;
+  url: string;
+  desc: string;
+  tag: "官方课程" | "视频列表" | "B站";
+};
+
+const CURATED_COURSE_CATEGORIES: {
+  label: string;
+  desc: string;
+  links: CuratedCourseLink[];
+}[] = [
+  {
+    label: "足式机器人公开课",
+    desc: "固定参考链接：配合「足式机器人：从站稳到爬楼梯」专题使用",
+    links: [
+      {
+        title: "Modern Robotics: Mechanics, Planning, and Control",
+        source: "Northwestern",
+        url: "https://hades.mech.northwestern.edu/index.php/Modern_Robotics",
+        desc: "机器人运动学、动力学、规划与控制主线教材课",
+        tag: "官方课程",
+      },
+      {
+        title: "Modern Robotics 全部视频",
+        source: "Northwestern / YouTube",
+        url: "https://www.youtube.com/playlist?list=PLggLP4f-rq02vX0OQQ5vrCxbJrzamYDfx",
+        desc: "配套完整视频播放列表，适合按章节系统补基础",
+        tag: "视频列表",
+      },
+      {
+        title: "Underactuated Robotics（2022）",
+        source: "MIT OCW / Russ Tedrake",
+        url: "https://ocw.mit.edu/courses/6-832-underactuated-robotics-spring-2022/",
+        desc: "欠驱动系统、行走、跑步、轨迹优化与学习的理论主课",
+        tag: "官方课程",
+      },
+      {
+        title: "Underactuated Robotics（2009 完整视频）",
+        source: "MIT OCW",
+        url: "https://ocw.mit.edu/courses/6-832-underactuated-robotics-spring-2009/video_galleries/video-lectures/",
+        desc: "Lecture 11/12 Walking、Lecture 13 Running 可直接对应爬楼理论",
+        tag: "视频列表",
+      },
+      {
+        title: "Optimal Control 16-745 Lectures",
+        source: "CMU",
+        url: "https://optimalcontrol.ri.cmu.edu/lectures/",
+        desc: "Hybrid Systems and Legged Robots、Walking with QPs 等进阶材料",
+        tag: "官方课程",
+      },
+      {
+        title: "Legged Robotics / Legged Locomotion",
+        source: "UIC / Pranav A. Bhounsule",
+        url: "https://pab47.github.io/legs.html",
+        desc: "被动行走、SLIP、跳跃与 CoppeliaSim 仿真，直觉入门很好",
+        tag: "官方课程",
+      },
+      {
+        title: "Autonomous Mobile Robots",
+        source: "ETH Zürich",
+        url: "https://online.ethz.ch/courses/course-v1:ETH+AMRx_FS2021+2021-T1/about",
+        desc: "移动机器人大图景：轮式、腿式、无人机、感知与规划",
+        tag: "官方课程",
+      },
+      {
+        title: "斯坦福大学公开课——机器人学",
+        source: "B站搬运",
+        url: "https://www.bilibili.com/video/BV16s411q7o7/",
+        desc: "运动学、动力学、轨迹生成、机械臂控制等经典内容",
+        tag: "B站",
+      },
+      {
+        title: "足式机器人公开课",
+        source: "B站搬运",
+        url: "https://www.bilibili.com/video/BV1wb411J7BD/",
+        desc: "动物运动、行走/奔跑模板、四足/六足/双足移动",
+        tag: "B站",
+      },
+      {
+        title: "机器人基础原理",
+        source: "东北大学 / B站",
+        url: "https://www.bilibili.com/video/BV184411i7wb/",
+        desc: "中文系统课：齐次变换、正逆运动学、雅可比、动力学",
+        tag: "B站",
+      },
+      {
+        title: "高等机器人控制",
+        source: "南方科技大学 / B站",
+        url: "https://www.bilibili.com/video/BV1CY411V74R/",
+        desc: "旋量、指数积、多刚体动力学与现代机器人控制",
+        tag: "B站",
+      },
+    ],
+  },
 ];
 
 function readShownBvids(): string[] {
@@ -178,7 +278,7 @@ export default function CoursePickerPage() {
       <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
         <div style={{ fontSize: 18, fontWeight: 700 }}>AI 选课</div>
         <span style={{ fontSize: 12, color: "#68758f" }}>
-          一次找 5~10 个名校机械 / 人工智能 / 机器人结构视频，点卡片直接看
+          一次找 5~10 个名校机械 / 人工智能 / 机器人 / 足式机器人视频，点卡片直接看
         </span>
         <div style={{ flex: 1 }} />
         <select
@@ -230,6 +330,56 @@ export default function CoursePickerPage() {
           </button>
         ))}
       </div>
+
+      {CURATED_COURSE_CATEGORIES.map((category) => (
+        <section key={category.label} style={{ marginTop: 12, padding: 12, border: "1px solid #dfe6f2", borderRadius: 10, background: "#fff" }}>
+          <div style={{ display: "flex", alignItems: "baseline", gap: 8, flexWrap: "wrap" }}>
+            <div style={{ fontSize: 14, fontWeight: 700, color: "#243047" }}>{category.label}</div>
+            <div style={{ fontSize: 11, color: "#7a869f" }}>{category.desc}</div>
+            <div style={{ flex: 1 }} />
+            <span style={{ fontSize: 11, color: ACCENT }}>{category.links.length} 个链接</span>
+          </div>
+          <div style={{ marginTop: 10, display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(250px, 1fr))", gap: 8 }}>
+            {category.links.map((link) => (
+              <a
+                key={link.url}
+                href={link.url}
+                target="_blank"
+                rel="noreferrer"
+                style={{
+                  display: "block",
+                  border: "1px solid #e1e7f0",
+                  borderRadius: 9,
+                  padding: "9px 10px",
+                  background: "#fbfcff",
+                  color: "inherit",
+                  textDecoration: "none",
+                }}
+              >
+                <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                  <span style={{ fontSize: 12, fontWeight: 650, color: "#243047", lineHeight: 1.35 }}>{link.title}</span>
+                  <div style={{ flex: 1 }} />
+                  <span
+                    style={{
+                      flex: "0 0 auto",
+                      fontSize: 10,
+                      color: link.tag === "B站" ? "#d4567a" : ACCENT,
+                      background: link.tag === "B站" ? "#fff0f5" : "#edf3ff",
+                      border: `1px solid ${link.tag === "B站" ? "#f4c6d8" : "#d5e2fb"}`,
+                      borderRadius: 999,
+                      padding: "2px 6px",
+                    }}
+                  >
+                    {link.tag}
+                  </span>
+                </div>
+                <div style={{ marginTop: 4, fontSize: 11, color: "#68758f" }}>{link.source}</div>
+                <div style={{ marginTop: 5, fontSize: 11, color: "#536786", lineHeight: 1.45 }}>{link.desc}</div>
+              </a>
+            ))}
+          </div>
+        </section>
+      ))}
 
       <div style={{ marginTop: 12, padding: 12, border: "1px solid #e2e7f0", borderRadius: 10, background: "#fbfcff" }}>
         <div style={{ display: "flex", gap: 7, flexWrap: "wrap", alignItems: "center" }}>
