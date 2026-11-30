@@ -484,7 +484,7 @@ export const ROOT_NAV_ITEMS: readonly RootNavItem[] = [
       },
       {
         label: "工作流",
-        tabs: ["workflowHall", "devinCli", "aiWorkflow", "modelingWorkflow", "chili3d", "feudal3d", "simpleRobot", "radarTeach", "hexabot", "endfield", "skyrimAi", "gtaBuddy"],
+        tabs: ["workflowHall", "aiWorkflow", "modelingWorkflow", "chili3d", "feudal3d", "simpleRobot", "radarTeach", "hexabot", "endfield", "skyrimAi", "gtaBuddy"],
       },
       {
         label: "零件",

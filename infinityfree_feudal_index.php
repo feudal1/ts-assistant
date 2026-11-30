@@ -418,7 +418,6 @@ function showDirectHome(): void
             'label' => '工作流',
             'items' => [
                 ['流程大厅', '/workflow-hall', '/page-icons/chr_1003.png', '流程大厅', 'mesh-tab'],
-                ['Devin CLI', '/devin-cli', '/page-icons/chr_1070.png', 'Devin CLI 交互页', 'mesh-tab'],
                 ['AI 工作流程', '/ai-workflow', '/page-icons/chr_1004.png', 'AI 工作流程', 'mesh-tab'],
                 ['建模工作流', '/modeling-workflow', '/page-icons/chr_1005.png', '建模工作流', 'mesh-tab'],
                 ['Chili3D', '/chili3d', '/page-icons/chr_1006.png', 'Chili3D', 'mesh-tab'],
