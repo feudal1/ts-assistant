@@ -28,6 +28,15 @@ const SESSION_STORAGE_KEY = "devin-cli-session-id";
 const CWD_STORAGE_KEY = "devin-cli-cwd";
 const DEFAULT_CWD = "E:\\code";
 
+/** 会话总览「打开对话」带过来的 ?session= / ?cwd= 参数 */
+function queryParam(name: string): string {
+  try {
+    return new URLSearchParams(window.location.search).get(name)?.trim() || "";
+  } catch {
+    return "";
+  }
+}
+
 let itemSeq = 0;
 function nextItemId(): string {
   itemSeq += 1;
@@ -85,6 +94,8 @@ export default function DevinCliPage() {
   const [working, setWorking] = useState(false);
   const [usage, setUsage] = useState<{ used: number; size: number } | null>(null);
   const [cwd, setCwd] = useState(() => {
+    const fromQuery = queryParam("cwd");
+    if (fromQuery) return fromQuery;
     try { return readScopedLocal(CWD_STORAGE_KEY) || DEFAULT_CWD; } catch { return DEFAULT_CWD; }
   });
   const [modeOpt, setModeOpt] = useState<ConfigOption | null>(null);
@@ -98,10 +109,14 @@ export default function DevinCliPage() {
   const toolIndexRef = useRef<Map<string, string>>(new Map());
   const openAgentRef = useRef<string | null>(null);
   const openThinkRef = useRef<string | null>(null);
+  const openUserRef = useRef<string | null>(null);
+  const openUserCmidRef = useRef<string>("");
 
   const closeStreams = useCallback(() => {
     openAgentRef.current = null;
     openThinkRef.current = null;
+    openUserRef.current = null;
+    openUserCmidRef.current = "";
   }, []);
 
   const applyEvent = useCallback((ev: Record<string, unknown>) => {
@@ -126,9 +141,33 @@ export default function DevinCliPage() {
     if (type === "update") {
       const u = (ev.update || {}) as Record<string, unknown>;
       const kind = u.sessionUpdate as string;
+      if (kind === "user_message_chunk") {
+        // session/load 回放历史里的用户消息：按 clientMessageId 聚成逐条气泡
+        const text = String((u.content as { text?: string })?.text ?? "");
+        if (!text) return;
+        const meta = (u._meta || {}) as Record<string, unknown>;
+        const cmid = String(meta["cognition.ai/clientMessageId"] || "");
+        if (cmid !== openUserCmidRef.current) {
+          openUserRef.current = null;
+          openUserCmidRef.current = cmid;
+        }
+        openAgentRef.current = null;
+        openThinkRef.current = null;
+        setItems((prev) => {
+          const openId = openUserRef.current;
+          if (openId && prev.some((i) => i.id === openId)) {
+            return prev.map((i) => (i.id === openId && i.kind === "user" ? { ...i, text: i.text + text } : i));
+          }
+          const id = nextItemId();
+          openUserRef.current = id;
+          return [...prev, { id, kind: "user" as const, text }];
+        });
+        return;
+      }
       if (kind === "agent_message_chunk") {
         const text = String((u.content as { text?: string })?.text ?? "");
         if (!text) return;
+        openUserRef.current = null;
         setItems((prev) => {
           const openId = openAgentRef.current;
           if (openId && prev.some((i) => i.id === openId)) {
@@ -143,6 +182,7 @@ export default function DevinCliPage() {
       if (kind === "agent_thought_chunk") {
         const text = String((u.content as { text?: string })?.text ?? "");
         if (!text) return;
+        openUserRef.current = null;
         setItems((prev) => {
           const openId = openThinkRef.current;
           if (openId && prev.some((i) => i.id === openId)) {
@@ -155,6 +195,10 @@ export default function DevinCliPage() {
         return;
       }
       if (kind === "tool_call") {
+        // 工具调用打断流式文本：其后的文本/思考属于新的块，不并入前面的气泡
+        openAgentRef.current = null;
+        openThinkRef.current = null;
+        openUserRef.current = null;
         const toolCallId = String(u.toolCallId ?? "");
         const item: ChatItem = {
           id: nextItemId(),
@@ -291,6 +335,10 @@ export default function DevinCliPage() {
     const data = await postJson("/session", { cwd: cwdToUse, sessionId: sessionIdToLoad || undefined });
     const sid = String(data.sessionId || "");
     if (!sid) throw new Error("未拿到 sessionId");
+    if (sessionIdToLoad && data.loaded === false) {
+      const reason = typeof data.loadError === "string" && data.loadError ? `：${data.loadError}` : "";
+      setNotice(`原会话 ${sessionIdToLoad} 加载失败${reason}，已改为新建会话。`);
+    }
     sessionRef.current = sid;
     setSessionId(sid);
     try { writeScopedLocal(SESSION_STORAGE_KEY, sid); writeScopedLocal(CWD_STORAGE_KEY, cwdToUse); } catch { /* ignore */ }
@@ -306,7 +354,7 @@ export default function DevinCliPage() {
     setNotice("");
     try {
       setAgentState("starting");
-      const storedSession = (() => {
+      const storedSession = queryParam("session") || (() => {
         try { return readScopedLocal(SESSION_STORAGE_KEY) || ""; } catch { return ""; }
       })();
       if (!storedSession || sessionRef.current) {
@@ -406,6 +454,7 @@ export default function DevinCliPage() {
       </div>
 
       <div className="devin-toolbar">
+        <a className="devin-back-link" href="/devin-dashboard" title="返回 Devin 会话总览">← 会话总览</a>
         <span className={`devin-state devin-state--${agentState}`}>
           {stateLabel[agentState]}
           {working ? "·工作中" : ""}

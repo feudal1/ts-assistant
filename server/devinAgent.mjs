@@ -302,6 +302,7 @@ export async function handleDevinAgent(req, res) {
       }
       let result = null;
       let loaded = false;
+      let loadError = "";
       if (requestedId) {
         // session/load 会异步回放历史事件，先注册会话避免事件丢失
         let s = acp.sessions.get(requestedId);
@@ -313,7 +314,8 @@ export async function handleDevinAgent(req, res) {
         try {
           result = await rpc("session/load", { sessionId: requestedId, cwd, mcpServers: [] }, { timeoutMs: 60_000 });
           loaded = true;
-        } catch {
+        } catch (loadErr) {
+          loadError = loadErr instanceof Error ? loadErr.message : String(loadErr);
           acp.sessions.delete(requestedId);
           result = await rpc("session/new", { cwd, mcpServers: [] }, { timeoutMs: 60_000 });
         }
@@ -340,6 +342,7 @@ export async function handleDevinAgent(req, res) {
       sendJson(res, 200, {
         sessionId,
         loaded,
+        loadError,
         modes: result?.modes || null,
         configOptions,
         ...statusPayload(),
