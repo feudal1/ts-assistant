@@ -1755,25 +1755,35 @@ function spreadChipPositions(
   h: number,
 ): { x: number; y: number }[] {
   const placed: { x1: number; y1: number; x2: number; y2: number }[] = [];
+  const hits = (r: { x1: number; y1: number; x2: number; y2: number }) =>
+    placed.some((p) => r.x1 < p.x2 + 3 && r.x2 > p.x1 - 3 && r.y1 < p.y2 + 3 && r.y2 > p.y1 - 3);
   return anchors.map((a, i) => {
     const w = widths[i] || 72;
-    const x = a.x;
-    let y = a.y - 20;
-    let dir = -1;
-    for (let tries = 0; tries < 18; tries++) {
-      const r = { x1: x - w / 2, y1: y - h, x2: x + w / 2, y2: y };
-      if (!placed.some((p) => r.x1 < p.x2 && r.x2 > p.x1 && r.y1 < p.y2 && r.y2 > p.y1)) {
-        placed.push(r);
-        return { x, y };
+    // 锚点正上方优先，撞了就左右交替横移、再逐档上抬——横着摊开引线才分得开，不会全叠成一列
+    const xStep = Math.max(52, w * 0.65);
+    const tryPlace = (down: boolean): { x: number; y: number } | null => {
+      for (let lvl = 0; lvl < 10; lvl++) {
+        const y = down ? a.y + 26 + lvl * (h + 4) : a.y - 20 - lvl * (h + 4);
+        if (!down && y - h < 44) break;
+        for (let lat = 0; lat <= 3; lat++) {
+          const dxs = lat === 0 ? [0] : [-lat * xStep, lat * xStep];
+          for (const dx of dxs) {
+            const x = a.x + dx;
+            const r = { x1: x - w / 2, y1: y - h, x2: x + w / 2, y2: y };
+            if (!hits(r)) {
+              placed.push(r);
+              return { x, y };
+            }
+          }
+        }
       }
-      y += dir * (h + 4);
-      if (dir < 0 && y - h < 44) {
-        y = a.y + 26;
-        dir = 1;
-      }
-    }
-    placed.push({ x1: x - w / 2, y1: y - h, x2: x + w / 2, y2: y });
-    return { x, y };
+      return null;
+    };
+    const spot = tryPlace(false) ?? tryPlace(true);
+    if (spot) return spot;
+    const y = a.y - 20;
+    placed.push({ x1: a.x - w / 2, y1: y - h, x2: a.x + w / 2, y2: y });
+    return { x: a.x, y };
   });
 }
 
