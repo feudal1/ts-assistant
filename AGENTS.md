@@ -179,6 +179,11 @@
 - 链路像 AI 选歌但不让 AI 编视频名：LLM 只规划 3~5 条 B 站检索词（MIT/斯坦福/西安交大 + 机械/AI/机器人结构/机械原理），服务端复用 musicRoom 的 wbi B 站搜索验证真实视频；本地再按方向硬过滤（防「同校思政/物理/考研攻略」混入）、按课程号/学科+学校去重、每个检索方向先出代表作，一次返回 5~10 个。
 - 前端点卡片用 `player.bilibili.com` 嵌入播放，封面仍走 `/api/proxy?u=` 防 hdslb 防盗链；`localStorage course-picker-shown-v1` 记最近推荐过的 bvid，「换一批」避免重复，页内可清空。
 
+## 机械原理新片
+
+- 页面「机械原理新片」= `src/MechVideoWatchPage.tsx`（固定搜 B 站「机械原理」，可按细化词追加）；接口 `server/mechVideoWatch.mjs` 的 `GET /api/mech-video-watch/latest`。
+- 搜索复用 `server/musicRoom.mjs` 的 `biliSearchVideo(keyword, { order:"pubdate", page, noShorten:true })`；B 站 wbi/buvid 与 5 秒串行软风控都在 musicRoom 里，不要在新页面另写一套直连搜索。接口默认抓 2 页、服务端缓存 5 分钟，B 站失败时有旧缓存会降级返旧数据。
+
 ## 听歌房（B站音乐室）
 
 - 页面「B 站听歌房」= `src/MusicRoomPage.tsx`；`App.tsx` 首次打开后常驻挂载（隐藏不卸），切页签不打断 `<video>` 播放。服务端 `server/musicRoom.mjs`（chat-proxy 挂 `/api/music-room/*`），状态/歌单历史存 `C:\my_data\music_room\`（`state.json` + `history.jsonl`）。

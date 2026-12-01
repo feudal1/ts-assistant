@@ -155,12 +155,18 @@ function cleanBiliTitle(s) {
 }
 
 /** 关键词搜 B 站视频，返回洗净后的列表 */
-async function searchOnce(keyword) {
+async function searchOnce(keyword, options = {}) {
   const kw = String(keyword || "").trim();
   if (!kw) throw new Error("搜索词是空的");
+  const page = Math.max(1, Math.min(50, Math.round(Number(options.page) || 1)));
+  const order = ["click", "pubdate", "stow", "dm", "scores"].includes(String(options.order || ""))
+    ? String(options.order)
+    : "";
   const cookie = await getBuvidCookie();
   const key = await getWbiKey(cookie);
-  const query = wbiSign({ search_type: "video", keyword: kw, page: 1 }, key);
+  const params = { search_type: "video", keyword: kw, page };
+  if (order) params.order = order;
+  const query = wbiSign(params, key);
   const res = await fetch(`https://api.bilibili.com/x/web-interface/wbi/search/type?${query}`, {
     headers: { "User-Agent": BILI_UA, Referer: "https://www.bilibili.com/", Cookie: cookie },
     signal: AbortSignal.timeout(15_000),
@@ -174,6 +180,14 @@ async function searchOnce(keyword) {
       author: String(v.author || ""),
       durationSec: parseBiliDuration(v.duration),
       cover: String(v.pic || "").startsWith("//") ? `https:${v.pic}` : String(v.pic || ""),
+      pubdate: Number(v.pubdate) || 0,
+      play: Number(v.play) || 0,
+      videoReview: Number(v.video_review) || 0,
+      favorites: Number(v.favorites) || 0,
+      review: Number(v.review) || 0,
+      tag: cleanBiliTitle(v.tag || ""),
+      typename: String(v.typename || ""),
+      mid: Number(v.mid) || 0,
     }))
     .filter((v) => v.bvid && v.title);
 }
@@ -207,15 +221,15 @@ function shortenQuery(q) {
   return "";
 }
 
-export async function biliSearchVideo(keyword) {
+export async function biliSearchVideo(keyword, options = {}) {
   const kw = String(keyword || "").trim();
   if (!kw) throw new Error("搜索词是空的");
   const plans = [kw];
-  const short = shortenQuery(kw);
+  const short = options.noShorten ? "" : shortenQuery(kw);
   if (short && short !== kw) plans.push(short);
   for (const plan of plans) {
     for (let round = 0; round < 2; round++) {
-      const list = await biliThrottle(() => searchOnce(plan));
+      const list = await biliThrottle(() => searchOnce(plan, options));
       if (list.length) return list;
       if (round === 0) await sleep(2500);
     }

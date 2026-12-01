@@ -6023,6 +6023,7 @@ const server = createServer(async (req, res) => {
   if (await handleSkyrimAi(req, res)) return;
   if (await handleMusicRoom(req, res)) return;
   if (await handleCoursePicker(req, res)) return;
+  if (await handleMechVideoWatch(req, res)) return;
   if (await handleKancolleFleet(req, res)) return;
   if (await handleSimpleRobot(req, res)) return;
   if (await handleGameBuddy(req, res)) return;
@@ -10268,6 +10269,7 @@ import { handleSkyrimAi } from "./skyrimAiControl.mjs";
 import { ensureSkyrimLiveProxy, handleSkyrimLive } from "./skyrimLiveProxy.mjs";
 import { handleMusicRoom } from "./musicRoom.mjs";
 import { handleCoursePicker } from "./coursePicker.mjs";
+import { handleMechVideoWatch } from "./mechVideoWatch.mjs";
 import { handleSimpleRobot } from "./simpleRobot.mjs";
 import { handleGameBuddy, startGameBuddyWatcher, startGameBuddyHotkeyStub } from "./gameBuddy.mjs";
 import { handleDevinAgent } from "./devinAgent.mjs";

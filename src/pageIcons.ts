@@ -80,6 +80,7 @@ export const PAGE_ICON_FILE_BY_TAB: Record<RootTab, string> = {
   kaoyanMechanical: "chr_1067.png", // 里见光钻
   musicRoom: "chr_1068.png", // 北部玄驹
   coursePicker: "chr_1067.png", // 里见光钻（复用：机械/课程学习）
+  mechVideoWatch: "chr_1067.png", // 里见光钻（复用：机械原理学习）
   aiMonitor: "chr_1069.png", // 樱花千代王
   devinDashboard: "chr_1070.png",
   devinCli: "chr_1070.png",

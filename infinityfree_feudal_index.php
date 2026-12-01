@@ -393,6 +393,7 @@ function showDirectHome(): void
                 ['每日两题', '/daily-quiz', '/page-icons/chr_1030.png', '每日两题', 'mesh-tab'],
                 ['B站听歌', '/music-room', '/page-icons/chr_1068.png', 'B站听歌', 'mesh-tab'],
                 ['AI 选课', '/course-picker', '/page-icons/chr_1067.png', 'AI 选课', 'mesh-tab'],
+                ['机械原理新片', '/mech-video-watch', '/page-icons/chr_1067.png', 'B站机械原理最新发布视频', 'mesh-tab'],
                 ['AI 监控室', '/ai-monitor', '/page-icons/chr_1069.png', 'AI 监控室', 'mesh-tab'],
                 ['教学视频', '/math-videos', '/page-icons/chr_1030.png', '教学视频', 'mesh-tab'],
             ],
