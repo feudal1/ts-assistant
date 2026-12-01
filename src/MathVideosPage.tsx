@@ -6,7 +6,7 @@ import { fetchMathVideoList, mathVideoFileUrl, type MathVideoItem } from "./math
  * 「教学视频」页：浏览/播放讲题视频仓库（phil_video_build 数学、mech_video_build 机械原理）
  * 生成的成片 mp4，外加服务器 .local/math-videos-online.json 里维护的在线视频
  * （mp4/m3u8 直链走 video 标签，B 站 bvid 嵌 player.bilibili.com 播放器）。
- * 列表与本地文件流来自 chat-proxy 的 /api/math-videos（带 Range，可拖进度条）。
+ * 列表与本地文件流来自 chat-proxy 的 /api/teaching-videos（带 Range，可拖进度条）。
  */
 
 function pad2(n: number): string {
@@ -79,7 +79,7 @@ export default function MathVideosPage() {
       setItems(data.items);
       setHint("");
     } catch (e) {
-      setHint(`读取 /api/math-videos 失败：${e instanceof Error ? e.message : String(e)}`);
+      setHint(`读取 /api/teaching-videos 失败：${e instanceof Error ? e.message : String(e)}`);
     } finally {
       setLoading(false);
     }

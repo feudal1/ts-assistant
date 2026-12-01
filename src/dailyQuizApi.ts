@@ -1,7 +1,7 @@
 import { fetchChatApi, getChatProxyOrigin } from "./chatProxyUrl";
 
 /** 「每日两题」开机互动视频：chat-proxy 每天从题库抽 2 道中等题，
- * 页面以分段视频（phil_video_build/_quiz/*.mp4，走 /api/math-videos/file 流）+ 暂停节点做题。 */
+ * 页面以分段视频（phil_video_build/_quiz/*.mp4，走 /api/teaching-videos/file 流）+ 暂停节点做题。 */
 
 export type DailyQuizQuestion = {
   id: string;
@@ -47,7 +47,7 @@ export async function postDailyQuizResult(id: string, correct: boolean): Promise
 
 /** 片段流地址：片段在 phil_video_build/_quiz/ 下，复用教学视频文件接口 */
 export function quizSegmentUrl(name: string): string {
-  const u = new URL(`${getChatProxyOrigin()}/api/math-videos/file`);
+  const u = new URL(`${getChatProxyOrigin()}/api/teaching-videos/file`);
   u.searchParams.set("id", `phil_video_build/_quiz/${name}.mp4`);
   return u.toString();
 }

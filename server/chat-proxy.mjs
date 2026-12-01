@@ -7657,7 +7657,7 @@ const server = createServer(async (req, res) => {
     const full = path.resolve(rootDir, rel);
     return full.startsWith(rootDir + path.sep) ? full : "";
   };
-  if (req.method === "GET" && pathname === "/api/math-videos") {
+  if (req.method === "GET" && (pathname === "/api/teaching-videos" || pathname === "/api/math-videos")) { // math-videos 是旧别名，老版 tv-player 还在用
     try {
       const items = [];
       const collect = async (root, dir, lesson) => {
@@ -7709,7 +7709,7 @@ const server = createServer(async (req, res) => {
     }
     return;
   }
-  if (req.method === "GET" && pathname === "/api/math-videos/file") {
+  if (req.method === "GET" && (pathname === "/api/teaching-videos/file" || pathname === "/api/math-videos/file")) {
     try {
       const u = new URL(req.url || "", "http://127.0.0.1");
       const filePath = mathVideoFilePath(u.searchParams.get("id") ?? "");

@@ -2,7 +2,7 @@ import { fetchChatApi, getChatProxyOrigin } from "./chatProxyUrl";
 
 /** 「教学视频」页：chat-proxy 扫描讲题视频仓库课目录下的成片 mp4（媒体不进 git，数据只读磁盘） */
 export type MathVideoItem = {
-  /** "<repo>/<仓库内相对路径>"，回放时作为 /api/math-videos/file?id= 参数 */
+  /** "<repo>/<仓库内相对路径>"，回放时作为 /api/teaching-videos/file?id= 参数 */
   id: string;
   /** 仓库名：phil_video_build（数学讲题）/ mech_video_build（机械原理） */
   repo: string;
@@ -28,7 +28,7 @@ export type MathVideoListData = {
 };
 
 export async function fetchMathVideoList(): Promise<MathVideoListData> {
-  const res = await fetchChatApi("/api/math-videos", { cache: "no-store" });
+  const res = await fetchChatApi("/api/teaching-videos", { cache: "no-store" });
   const data = (await res.json()) as MathVideoListData;
   if (!res.ok || !data.ok) {
     throw new Error(data.message || `HTTP ${res.status}`);
@@ -38,7 +38,7 @@ export async function fetchMathVideoList(): Promise<MathVideoListData> {
 
 /** 成片流地址（chat-proxy 带 Range 转发磁盘文件，video 标签可直接拖进度条） */
 export function mathVideoFileUrl(id: string): string {
-  const u = new URL(`${getChatProxyOrigin()}/api/math-videos/file`);
+  const u = new URL(`${getChatProxyOrigin()}/api/teaching-videos/file`);
   u.searchParams.set("id", id);
   return u.toString();
 }
