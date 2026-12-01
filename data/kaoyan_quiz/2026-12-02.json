@@ -1,0 +1,73 @@
+{
+  "date": "2026-12-02",
+  "questions": [
+    {
+      "id": "kq_mx5cmzkp_c4sj_n6f7",
+      "date": "2026-12-02",
+      "generatedAt": "2026-12-01T23:49:46.008Z",
+      "source": "import",
+      "origin": "每日两题 2026-12-02",
+      "folder": "fd_mwn06ahn_ko7u",
+      "subject": "math",
+      "stem": "设函数 \\(y=y(x)\\) 满足微分方程 \\[y''-2y'+2y=e^x\\sin x,\\] 且 \\(y(0)=0\\)、\\(y'(0)=0\\)，则 \\(y(\\pi)\\) 的值为（　）。",
+      "answer": "B",
+      "analysis": "令 \\(y=e^x u\\)，代入原方程得 \\(u''+u=\\sin x\\)，初始条件化为 \\(u(0)=u'(0)=0\\)。由于右端与齐次方程的解发生共振，可取特解 \\(u_p=-\\frac12 x\\cos x\\)，故通解为 \\(u=C_1\\cos x+C_2\\sin x-\\frac12 x\\cos x\\)。由初始条件得 \\(C_1=0\\)、\\(C_2=\\frac12\\)，于是 \\(y=\\frac12 e^x(\\sin x-x\\cos x)\\)，从而 \\(y(\\pi)=\\frac{\\pi e^\\pi}{2}\\)。",
+      "copyText": "设函数 \\(y=y(x)\\) 满足微分方程 \\[y''-2y'+2y=e^x\\sin x,\\] 且 \\(y(0)=0\\)、\\(y'(0)=0\\)，则 \\(y(\\pi)\\) 的值为（　）。",
+      "choices": [
+        {
+          "key": "A",
+          "text": "\\(-\\dfrac{\\pi e^\\pi}{2}\\)"
+        },
+        {
+          "key": "B",
+          "text": "\\(\\dfrac{\\pi e^\\pi}{2}\\)"
+        },
+        {
+          "key": "C",
+          "text": "\\(\\pi e^\\pi\\)"
+        },
+        {
+          "key": "D",
+          "text": "\\(0\\)"
+        }
+      ],
+      "difficulty": "中等",
+      "model": "",
+      "req": ""
+    },
+    {
+      "id": "kq_mx5cmzkp_a0pn_v2tw",
+      "date": "2026-12-02",
+      "generatedAt": "2026-12-01T23:49:46.008Z",
+      "source": "import",
+      "origin": "每日两题 2026-12-02",
+      "folder": "fd_mwn06ahn_ko7u",
+      "subject": "math",
+      "stem": "设函数 \\(y=y(x)\\) 满足微分方程 \\[y''-3y'+2y=e^x,\\] 且 \\(y(0)=0,\\ y'(0)=1\\)，则 \\(y(\\ln 2)=\\)（ ）",
+      "answer": "A",
+      "analysis": "对应齐次方程通解为 \\(y=(C_1-x)e^x+C_2e^{2x}\\)，由初值条件得 \\(C_1=-2,\\ C_2=2\\)，故 \\(y=(-2-x)e^x+2e^{2x}\\)，于是 \\(y(\\ln 2)=4-2\\ln 2\\)，选 A。",
+      "copyText": "设函数 \\(y=y(x)\\) 满足微分方程 \\[y''-3y'+2y=e^x,\\] 且 \\(y(0)=0,\\ y'(0)=1\\)，则 \\(y(\\ln 2)=\\)（ ）",
+      "choices": [
+        {
+          "key": "A",
+          "text": "\\(4-2\\ln 2\\)"
+        },
+        {
+          "key": "B",
+          "text": "\\(4-\\ln 2\\)"
+        },
+        {
+          "key": "C",
+          "text": "\\(2-2\\ln 2\\)"
+        },
+        {
+          "key": "D",
+          "text": "\\(4+2\\ln 2\\)"
+        }
+      ],
+      "difficulty": "中等",
+      "model": "",
+      "req": ""
+    }
+  ]
+}
