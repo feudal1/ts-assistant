@@ -30,6 +30,7 @@
     "sync:gist": "node scripts/sync-feudal-gist.mjs",
     "sync:lan": "node scripts/sync-lan-gist.mjs",
     "sync:lan:watch": "node scripts/sync-lan-gist.mjs --watch",
+    "deploy:ifree-index": "node scripts/deploy-ifree-index.mjs",
     "exe:feudalworld": "node scripts/build-web.mjs && node scripts/build-feudalworld-exe.mjs"
   },
   "dependencies": {

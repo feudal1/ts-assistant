@@ -366,8 +366,11 @@ function showDirectHome(): void
                 ['MangaRaw 直连漫画', 'https://feudal.ifree.page/mangaraw/', '/page-icons/mangaraw-direct.svg', '用本地网络打开，不经过组网（feudal.ifree.page/mangaraw）', 'public'],
                 ['草稿纸', 'https://feudalscratch.infy.click/?v=2026-11-23&q=1', '/page-icons/scratch-paper.svg', '每日两题草稿纸（B站互动视频配套，feudalscratch.infy.click）', 'public'],
                 ['B站', 'https://www.bilibili.com/', '/page-icons/bilibili.ico', '哔哩哔哩', 'public'],
+                ['稍后再看', 'https://www.bilibili.com/watchlater/list?spm_id_from=333.1007.0.0', '/page-icons/bilibili.ico', '哔哩哔哩稍后再看', 'public'],
                 ['DeepSeek', 'https://chat.deepseek.com/', '/page-icons/deepseek.ico', 'DeepSeek 官网对话（chat.deepseek.com）', 'public'],
                 ['懒石模型', 'https://www.lazystones.com/project?category_type=mechanical_equipment', '/page-icons/lazystones.ico', '机械设备_模型下载 – 懒石网', 'public'],
+                ['计算选型系统', 'https://www.jlcfa.com/calc', '/page-icons/jlc-calc.svg', '嘉立创FA计算选型系统（手机电脑都可以使用）', 'public'],
+                ['机械设计手册', 'https://www.jlc-jdgf.com/mcbook', '/page-icons/jlc-mcbook.svg', '嘉立创机械设计手册（手机电脑都可以使用）', 'public'],
                 ['模之屋 PlayBox', 'https://www.aplaybox.com/', '/page-icons/aplaybox.svg', '专业模型创作分享社区_模之屋_PlayBox（aplaybox.com）', 'public'],
                 ['Mod 下载站', 'https://feudalmodmake.ifree.page/', '/page-icons/mod-site.svg', '游戏 mod 自留地（feudalmodmake.ifree.page）', 'public'],
                 ['音频模型站', 'https://feudalmodmake.ifree.page/voice/', '/page-icons/voice-site.svg', 'GPT-SoVITS 角色语音模型下载（feudalmodmake.ifree.page/voice）', 'public'],
@@ -379,7 +382,19 @@ function showDirectHome(): void
             'label' => '置顶',
             'items' => [
                 ['考研数学一', '/kaoyan/', '/page-icons/chr_1065.png', '考研数学一（固定入口自动跳当前局域网地址）', 'public'],
+                ['Feudal3D', '/app/', '/page-icons/chr_1008.png', 'Feudal3D（固定入口自动跳当前局域网地址）', 'public'],
+                ['FeudalWorld', '/feudalworld-tab', '/page-icons/chr_1011.png', 'FeudalWorld', 'mesh-tab'],
                 ['懒石3D', 'svc:8897:/', '/page-icons/lazystones.ico', '本地懒石3D阅读器（列表+3D视图右键拖拽缩放）：打开 http://127.0.0.1:8897；服务未启动时先启动再打开', 'mesh-svc'],
+            ],
+        ],
+        [
+            'label' => '学习',
+            'items' => [
+                ['每日两题', '/daily-quiz', '/page-icons/chr_1030.png', '每日两题', 'mesh-tab'],
+                ['B站听歌', '/music-room', '/page-icons/chr_1068.png', 'B站听歌', 'mesh-tab'],
+                ['AI 选课', '/course-picker', '/page-icons/chr_1067.png', 'AI 选课', 'mesh-tab'],
+                ['AI 监控室', '/ai-monitor', '/page-icons/chr_1069.png', 'AI 监控室', 'mesh-tab'],
+                ['教学视频', '/math-videos', '/page-icons/chr_1030.png', '教学视频', 'mesh-tab'],
             ],
         ],
         [
@@ -392,6 +407,7 @@ function showDirectHome(): void
                 ['订阅套餐', '/plan-cards', '/page-icons/chr_1032.png', '订阅套餐', 'mesh-tab'],
                 ['用量查询', '/plan-quota', '/page-icons/chr_1033.png', '用量查询', 'mesh-tab'],
                 ['AI 能力价格', '/ai-model-price', '/page-icons/chr_1070.png', 'AI 能力价格', 'mesh-tab'],
+                ['舰C配队', '/kancolle-fleet', '/page-icons/kancolle-anchor.svg', '舰C配队 · 制空记录', 'mesh-tab'],
                 ['零件出图状态', '/part-drawing', '/page-icons/chr_1015.png', '零件出图状态', 'mesh-tab'],
                 ['自选下料（导出BOM）', '/custom-blanking-bom', '/page-icons/chr_1016.png', '自选下料（导出BOM）', 'mesh-tab'],
                 ['出图尺寸记录', '/part-drawing-dimensions', '/page-icons/chr_1017.png', '出图尺寸记录', 'mesh-tab'],
@@ -405,16 +421,6 @@ function showDirectHome(): void
             ],
         ],
         [
-            'label' => '学习',
-            'items' => [
-                ['每日两题', '/daily-quiz', '/page-icons/chr_1030.png', '每日两题', 'mesh-tab'],
-                ['B站听歌', '/music-room', '/page-icons/chr_1068.png', 'B站听歌', 'mesh-tab'],
-                ['AI 选课', '/course-picker', '/page-icons/chr_1067.png', 'AI 选课', 'mesh-tab'],
-                ['AI 监控室', '/ai-monitor', '/page-icons/chr_1069.png', 'AI 监控室', 'mesh-tab'],
-                ['数学视频', '/math-videos', '/page-icons/chr_1030.png', '数学视频', 'mesh-tab'],
-            ],
-        ],
-        [
             'label' => '工作流',
             'items' => [
                 ['流程大厅', '/workflow-hall', '/page-icons/chr_1003.png', '流程大厅', 'mesh-tab'],
@@ -425,7 +431,7 @@ function showDirectHome(): void
                 ['简易机器人', '/simple-robot', '/page-icons/chr_1009.png', '简易机器人', 'mesh-tab'],
                 ['雷达避让', '/radar-teach', '/page-icons/chr_1010.png', '雷达避让', 'mesh-tab'],
                 ['六足机器人', '/hexabot', '/page-icons/chr_1007.png', '六足机器人', 'mesh-tab'],
-                ['FeudalWorld', '/endfield', '/page-icons/chr_1011.png', 'FeudalWorld', 'mesh-tab'],
+                ['FeudalWorld', '/feudalworld-tab', '/page-icons/chr_1011.png', 'FeudalWorld', 'mesh-tab'],
                 ['老滚5随从', '/skyrim-ai', '/page-icons/chr_1012.png', '老滚5随从', 'mesh-tab'],
                 ['GTA陪玩', '/gta-buddy', '/page-icons/chr_1013.png', 'GTA陪玩', 'mesh-tab'],
             ],
