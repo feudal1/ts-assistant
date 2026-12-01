@@ -60,6 +60,7 @@ const Chili3dPage = lazy(() => import("./Chili3dPage"));
 const Feudal3dPage = lazy(() => import("./Feudal3dPage"));
 const SimpleRobotPage = lazy(() => import("./SimpleRobotPage"));
 const RadarTeachPage = lazy(() => import("./RadarTeachPage"));
+const KancolleFleetPage = lazy(() => import("./KancolleFleetPage"));
 const HexabotPage = lazy(() => import("./HexabotPage"));
 const EndfieldPage = lazy(() => import("./EndfieldPage"));
 const SkyrimAiPage = lazy(() => import("./SkyrimAiPage"));
@@ -565,6 +566,8 @@ export default function App() {
       <SimpleRobotPage />
     ) : tab === "radarTeach" ? (
       <RadarTeachPage />
+    ) : tab === "kancolleFleet" ? (
+      <KancolleFleetPage />
     ) : tab === "hexabot" ? (
       <HexabotPage />
     ) : tab === "feudalworld" ? (

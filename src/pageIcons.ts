@@ -16,6 +16,7 @@ export const PAGE_ICON_FILE_BY_TAB: Record<RootTab, string> = {
   feudal3d: "chr_1008.png", // 伏特加
   simpleRobot: "chr_1009.png", // 大和赤骥
   radarTeach: "chr_1010.png", // 大树快车
+  kancolleFleet: "kancolle-anchor.svg", // 舰C锚图标
   feudalworld: "chr_1011.png", // 草上飞
   skyrimAi: "chr_1012.png", // 菱亚马逊
   gtaBuddy: "chr_1013.png", // 目白麦昆

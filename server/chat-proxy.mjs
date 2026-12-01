@@ -37,6 +37,7 @@ import { ensureDshWeb } from "./dshWeb.mjs";
 import { ensureStockWeb } from "./stockWeb.mjs";
 import { ensureLazy3dWeb } from "./lazy3dWeb.mjs";
 import { ensureDevinDashboard, proxyDevinDashboard } from "./devinDashboardWeb.mjs";
+import { handleKancolleFleet } from "./kancolleFleet.mjs";
 import { ensureDufsWeb } from "./dufsWeb.mjs";
 import { handleChatLite, handleChatLiteCapture, handleChatLiteHistory } from "./chatLiteHarness.mjs";
 import dotenv from "dotenv";
@@ -6022,6 +6023,7 @@ const server = createServer(async (req, res) => {
   if (await handleSkyrimAi(req, res)) return;
   if (await handleMusicRoom(req, res)) return;
   if (await handleCoursePicker(req, res)) return;
+  if (await handleKancolleFleet(req, res)) return;
   if (await handleSimpleRobot(req, res)) return;
   if (await handleGameBuddy(req, res)) return;
   if (await handleDevinAgent(req, res)) return;

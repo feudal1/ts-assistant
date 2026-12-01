@@ -12,6 +12,7 @@ export type RootTab =
   | "feudal3d"
   | "simpleRobot"
   | "radarTeach"
+  | "kancolleFleet"
   | "hexabot"
   | "feudalworld"
   | "skyrimAi"
@@ -95,6 +96,7 @@ export const ROOT_TAB_IDS: readonly RootTab[] = [
   "feudal3d",
   "simpleRobot",
   "radarTeach",
+  "kancolleFleet",
   "hexabot",
   "feudalworld",
   "skyrimAi",
@@ -179,6 +181,7 @@ export const ROOT_TAB_LABELS: Record<RootTab, string> = {
   feudal3d: "Feudal3D",
   simpleRobot: "简易机器人",
   radarTeach: "雷达避让",
+  kancolleFleet: "舰C配队",
   hexabot: "六足机器人",
   feudalworld: "FeudalWorld",
   skyrimAi: "老滚5随从",
@@ -461,6 +464,7 @@ export const ROOT_NAV_ITEMS: readonly RootNavItem[] = [
           "planCards",
           "planQuota",
           "aiModelPrice",
+          "kancolleFleet",
           "partDrawing",
           "customBlankingBom",
           "partDrawingDimensions",
