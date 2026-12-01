@@ -427,7 +427,7 @@ export default function App() {
   const isFeudal3dTab = tab === "feudal3d";
   const isRadarTeachTab = tab === "radarTeach";
   const isHexabotTab = tab === "hexabot";
-  const isEndfieldTab = tab === "endfield";
+  const isFeudalWorldTab = tab === "feudalworld";
   const isSketchTab = tab === "sketch";
   const isKagurataisenTab = tab === "kagurataisen";
   const isGithubTab = tab === "github";
@@ -522,7 +522,7 @@ export default function App() {
           ? "root-main root-main--radar-teach-tab"
           : isHexabotTab
             ? "root-main root-main--hexabot-tab"
-          : isEndfieldTab
+          : isFeudalWorldTab
             ? "root-main root-main--endfield-tab"
             : isSketchTab
               ? "root-main root-main--sketch-tab"
@@ -567,7 +567,7 @@ export default function App() {
       <RadarTeachPage />
     ) : tab === "hexabot" ? (
       <HexabotPage />
-    ) : tab === "endfield" ? (
+    ) : tab === "feudalworld" ? (
       <EndfieldPage />
     ) : tab === "skyrimAi" ? (
       <SkyrimAiPage />

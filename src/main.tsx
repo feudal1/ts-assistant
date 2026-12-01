@@ -3,7 +3,7 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { isAssemblyBomStandaloneRoute } from "./assemblyBomRoute";
 import { isPartDrawingDimensionsStandaloneRoute } from "./partDrawingDimensionsRoute";
-import { isRootTab, requestRootTab } from "./rootTabs";
+import { normalizeRootTabId, requestRootTab } from "./rootTabs";
 
 declare global {
   interface Window {
@@ -12,7 +12,8 @@ declare global {
 }
 
 window.__requestRootTab = (tab) => {
-  if (isRootTab(tab)) requestRootTab(tab);
+  const normalized = normalizeRootTabId(tab);
+  if (normalized) requestRootTab(normalized);
 };
 
 /**

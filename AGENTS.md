@@ -132,7 +132,7 @@
 
 - 内置轻量场景「河湾小镇（轻量）」在 `src/feudalworld/villageWorld.ts`；碰撞 `worldPhysics.ts` 与完整角色控制器共享。独立试玩 `npm run build:feudalworld` 输出 `dist-feudalworld`，不依赖 API。详见 `docs/feudalworld.md`。
 - 大模型与场景单独存在私有 `feudal_1/feudalworld-assets`（本机 `E:\code\feudalworld-assets`），不要提交进源码仓库。其他电脑运行 `python scripts/feudalworld-assets.py update --all` 下载更新；默认还原 `C:\my_data\endfield_mods`。资源变更用同脚本 `pack --output E:/code/feudalworld-assets` 后在资源仓库提交推送；保留原模型说明，排除备份缓存。
-- 用户所说的 FeudalWorld = `src/EndfieldPage.tsx` 的角色与场景页；页签显示名已改，旧 `initialTab=endfield`、`/api/endfield/*` 和 `C:\my_data\endfield_mods` 路径保留兼容。
+- 用户所说的 FeudalWorld = `src/EndfieldPage.tsx` 的角色与场景页；页签 id 已统一为 `feudalworld`（独立地址 `/feudalworld-tab`、`?initialTab=feudalworld`；`/feudalworld` 是独立试玩页 feudalworld.html），旧 `initialTab=endfield`、`/endfield`、`/api/endfield/*` 和 `C:\my_data\endfield_mods` 路径保留兼容。
 - VMD 导入在「人物 → 导入 VMD 动作」，后端 `server/endfieldMotionImport.mjs` 校验文件并保存到动作库，同名自动编号。PMX + VMD 是当前支持的动作组合，FBX/GLB 模型的通用骨架重定向尚未实现，不可只改骨名就宣称兼容。
 - 动作缓存必须保存原始 VMD 数据；别缓存绑定某个角色后的 AnimationClip。先按当前角色骨名映射原始帧，再用 PMX 原始 bindPose 建动画，避免加载器把上一段动作姿势叠加进新动作。位置控制由 CharacterController 负责，动画根骨只保留竖直起伏。换角色默认选角色自己的跑步/走路动作。
 - 骨架可在「人物 → 显示骨架」检查；同页显示动作匹配结果。专项检查：`node --import tsx --test tests/endfield-rig-binding.test.ts tests/endfield-motion-import.test.mjs`。

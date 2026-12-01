@@ -685,7 +685,7 @@ export default function KaoyanQuizPage({ subject, initialQuestion, onQuestionCha
             } else if (window.history.length > 1) {
               window.history.back();
             } else {
-              window.location.assign("/index.html?initialTab=endfield");
+              window.location.assign("/index.html?initialTab=feudalworld");
             }
           }}
           style={{

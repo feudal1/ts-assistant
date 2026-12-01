@@ -4,6 +4,7 @@ import {
   ROOT_TAB_IDS,
   ROOT_TAB_PATHS,
   isRootTab,
+  normalizeRootTabId,
   rootTabAddressUrl,
   rootTabFromPath,
   rootTabPath,
@@ -18,6 +19,7 @@ test("考研数学等页面的 kebab 路径映射", () => {
   assert.equal(rootTabPath("kaoyanMechanical"), "/kaoyan-mechanical");
   assert.equal(rootTabPath("todoTask"), "/todo-task");
   assert.equal(rootTabPath("feudal3d"), "/feudal3d");
+  assert.equal(rootTabPath("feudalworld"), "/feudalworld-tab");
   assert.equal(rootTabPath("aiMonitor"), "/ai-monitor");
 });
 
@@ -44,12 +46,21 @@ test("路径反查：结尾斜杠/大小写宽容，多段与未知路径不匹�
   assert.equal(rootTabFromPath("/kaoyan-math"), "kaoyanMath");
   assert.equal(rootTabFromPath("/kaoyan-math/"), "kaoyanMath");
   assert.equal(rootTabFromPath("/Kaoyan-Math"), "kaoyanMath");
+  assert.equal(rootTabFromPath("/feudalworld-tab"), "feudalworld");
+  assert.equal(rootTabFromPath("/feudalworld"), null); // 独立试玩页 feudalworld.html 占用
   assert.equal(rootTabFromPath("/"), null);
   assert.equal(rootTabFromPath("/no-such-page"), null);
   assert.equal(rootTabFromPath("/hina-story/sub/page"), null);
   assert.equal(rootTabFromPath("/index.html"), null);
   // Electron file:// 的 pathname 是文件路径，不能误判成页签
   assert.equal(rootTabFromPath("/E:/code/ts-assistant/index.html"), null);
+});
+
+test("FeudalWorld 改名前的 endfield 入口继续兼容", () => {
+  assert.equal(normalizeRootTabId("endfield"), "feudalworld");
+  assert.equal(rootTabFromPath("/endfield"), "feudalworld");
+  assert.equal(rootTabFromPath("/endfield/"), "feudalworld");
+  assert.equal(isRootTab("endfield"), false);
 });
 
 test("hinaStory 例外：避开被代理占用的 /hina-story 前缀", () => {

@@ -13,7 +13,7 @@ export type RootTab =
   | "simpleRobot"
   | "radarTeach"
   | "hexabot"
-  | "endfield"
+  | "feudalworld"
   | "skyrimAi"
   | "gtaBuddy"
   | "assemblyBom"
@@ -96,7 +96,7 @@ export const ROOT_TAB_IDS: readonly RootTab[] = [
   "simpleRobot",
   "radarTeach",
   "hexabot",
-  "endfield",
+  "feudalworld",
   "skyrimAi",
   "gtaBuddy",
   "assemblyBom",
@@ -180,7 +180,7 @@ export const ROOT_TAB_LABELS: Record<RootTab, string> = {
   simpleRobot: "简易机器人",
   radarTeach: "雷达避让",
   hexabot: "六足机器人",
-  endfield: "FeudalWorld",
+  feudalworld: "FeudalWorld",
   skyrimAi: "老滚5随从",
   gtaBuddy: "GTA陪玩",
   assemblyBom: "装配体 BOM",
@@ -424,7 +424,7 @@ export const ROOT_NAV_ITEMS: readonly RootNavItem[] = [
       },
       {
         label: "置顶",
-        tabs: ["kaoyanMath"],
+        tabs: ["kaoyanMath", "feudal3d", "feudalworld"],
         links: [
           {
             id: "lazy3d-web",
@@ -484,7 +484,7 @@ export const ROOT_NAV_ITEMS: readonly RootNavItem[] = [
       },
       {
         label: "工作流",
-        tabs: ["workflowHall", "aiWorkflow", "modelingWorkflow", "chili3d", "feudal3d", "simpleRobot", "radarTeach", "hexabot", "endfield", "skyrimAi", "gtaBuddy"],
+        tabs: ["workflowHall", "aiWorkflow", "modelingWorkflow", "chili3d", "feudal3d", "simpleRobot", "radarTeach", "hexabot", "feudalworld", "skyrimAi", "gtaBuddy"],
       },
       {
         label: "零件",
@@ -615,13 +615,14 @@ export function readOpenTabsStorage(): OpenTabsStorage {
     const tabs: RootTab[] = [];
     if (Array.isArray(obj.tabs)) {
       for (const id of obj.tabs) {
-        if (typeof id === "string" && isRootTab(id) && !tabs.includes(id)) {
-          tabs.push(id);
+        const normalized = typeof id === "string" ? normalizeRootTabId(id) : null;
+        if (normalized && !tabs.includes(normalized)) {
+          tabs.push(normalized);
         }
       }
     }
     const active =
-      typeof obj.active === "string" && isRootTab(obj.active) ? obj.active : null;
+      typeof obj.active === "string" ? normalizeRootTabId(obj.active) : null;
     // active 可以是主页（不在 tabs 里），普通页必须已在 tabs 中
     return { tabs, active: active && active !== DEFAULT_ROOT_TAB && !tabs.includes(active) ? null : active };
   } catch {
@@ -639,6 +640,16 @@ export function writeOpenTabsStorage(storage: OpenTabsStorage): void {
 
 export function isRootTab(value: string): value is RootTab {
   return (ROOT_TAB_IDS as readonly string[]).includes(value);
+}
+
+/** 改名前的页签 id：老书签、已保存页签和外部脚本继续落到新 id */
+const LEGACY_ROOT_TAB_IDS: Readonly<Record<string, RootTab>> = {
+  endfield: "feudalworld",
+};
+
+export function normalizeRootTabId(value: string): RootTab | null {
+  if (isRootTab(value)) return value;
+  return LEGACY_ROOT_TAB_IDS[value] ?? null;
 }
 
 /** 子页面请求切换主导航（如手动备料 → 备料计算） */
@@ -659,13 +670,15 @@ export function parseRootTabFromUrl(): RootTab | null {
     const fromPath = rootTabFromPath(window.location.pathname);
     if (fromPath) return fromPath;
     const raw = new URLSearchParams(window.location.search).get("initialTab");
-    if (raw && isRootTab(raw)) {
-      return raw;
+    const fromQuery = raw ? normalizeRootTabId(raw) : null;
+    if (fromQuery) {
+      return fromQuery;
     }
     // APK 离线包构建时烘的默认页（VITE_DEFAULT_TAB，如考研数学包）：无 URL 指定时顶上
     const baked = String(import.meta.env.VITE_DEFAULT_TAB ?? "").trim();
-    if (baked && isRootTab(baked)) {
-      return baked;
+    const fromBaked = baked ? normalizeRootTabId(baked) : null;
+    if (fromBaked) {
+      return fromBaked;
     }
     return null;
   } catch {
@@ -682,11 +695,13 @@ function rootTabKebab(id: RootTab): string {
  * 路径与 Vite 代理/独立入口冲突时的例外：
  * - home：菜单主页的地址就是根路径 /
  * - hinaStory：/hina-story 已被代理给日奈剧情工坊应用（vite.config.ts proxy）
+ * - feudalworld：/feudalworld 已被独立试玩页 feudalworld.html 占用
  * - /assembly-bom、/part-drawing-dimensions 与独立入口同路径，main.tsx 里独立页优先，视为同一地址
  */
 const ROOT_TAB_PATH_OVERRIDES: Partial<Record<RootTab, string>> = {
   home: "/",
   hinaStory: "/hina-story-tab",
+  feudalworld: "/feudalworld-tab",
 };
 
 /** 每个页签的独立入口路径（每个页面一个地址），如 /kaoyan-math */
@@ -719,7 +734,7 @@ export function rootTabFromPath(pathname: string): RootTab | null {
   try {
     const seg = pathname.replace(/\/+$/, "").slice(1).toLowerCase();
     if (!seg || seg.includes("/")) return null;
-    return ROOT_TAB_BY_PATH.get(seg) ?? null;
+    return ROOT_TAB_BY_PATH.get(seg) ?? LEGACY_ROOT_TAB_IDS[seg] ?? null;
   } catch {
     return null;
   }

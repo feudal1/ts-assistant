@@ -64,7 +64,7 @@ AI输入包含职业技能清单、可用材料、正在执行的工作和最近
 
 角色可以从高层边缘走落或按空格起跳落到底层，下落保持连续重力运动；上坡台阶限制和墙体碰撞仍生效。验证：`node --import tsx --test tests/feudalworld-residents.test.ts tests/feudalworld-physics.test.ts tests/feudalworld-locomotion.test.ts`；启动 API/Vite 后运行 `node tests/feudalworld-residents-ui.mjs`，检查七位居民、对话、跟随、休眠停止轮询和真实角色下落。
 
-工作助手的 FeudalWorld 页签沿用 `initialTab=endfield` 和 `/api/endfield/*`。内置「河湾小镇（轻量）」由代码生成：底层可活动占地限定为 68 × 72 个建筑单位，人物与房屋维持原有比例；中央广场、街巷和河岸都收在这片底层范围内。西侧折返楼梯逐层通往五层街面，架空桥巷连通东西住宅，桥下仍留有地面通道。各层住宅使用不同墙色、屋脊、屋檐、窗户、门廊和室内陈设，包含旅舍、商铺、工坊与学堂；斜阳投影、暖色灯光、广场和河畔组成场景。无需下载外部贴图或模型。
+工作助手的 FeudalWorld 页签 canonical 入口是 `initialTab=feudalworld` / `/feudalworld-tab`（`/feudalworld` 是独立试玩页）；旧 `initialTab=endfield` / `/endfield` 仍兼容，接口继续沿用 `/api/endfield/*`。内置「河湾小镇（轻量）」由代码生成：底层可活动占地限定为 68 × 72 个建筑单位，人物与房屋维持原有比例；中央广场、街巷和河岸都收在这片底层范围内。西侧折返楼梯逐层通往五层街面，架空桥巷连通东西住宅，桥下仍留有地面通道。各层住宅使用不同墙色、屋脊、屋檐、窗户、门廊和室内陈设，包含旅舍、商铺、工坊与学堂；斜阳投影、暖色灯光、广场和河畔组成场景。无需下载外部贴图或模型。
 
 外部场景库：`C:/my_data/endfield_mods/scenes/<场景名>/` 下放 `.glb/.gltf/.pmx/.obj` 即成为可选场景（`/api/endfield/scenes` 自动列出，glb 优先于 pmx/obj）。GLB 场景加载时整体缩放 ×12.5 并把顶点最密地面挪到原点；场景目录里放 `scene.json`（`{"scale":20}`）可按场景覆盖缩放（工坊即 ×20）。外部场景没有碰撞数据，角色在 y=0 平面自由行走。场景「工坊」(`scenes/工坊/workshop.glb`) = 仓库厂房内放大型发电机与叉车，由三个 poly.pizza 模型缩放落地居中后合并为单文件（厂房 Warehouse by Lavender Harmony、发电机 Large Electric Generator by miro_art_studio、叉车 Forklift by KolosStudios，均 CC-BY，链接与处理说明见场景目录 `README.txt`）。拼装/检查 GLB 场景可用 `scripts/glb-preview.mjs`（离屏拼图）、`scripts/glb-analyze.mjs`（射线可行走性分析）、`scripts/glb-playerview.mjs`（按游戏视角渲染）。
 
