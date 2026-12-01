@@ -406,20 +406,7 @@ export const ROOT_NAV_ITEMS: readonly RootNavItem[] = [
             title: "嘉立创机械设计手册（手机电脑都可以使用）",
             icon: "jlc-mcbook.svg",
           },
-          {
-            id: "jlc-mechmaster",
-            label: "机械大师",
-            url: "https://www.jlcfa.com/marketing/17",
-            title: "嘉立创FA机械大师",
-            icon: "jlc-mechmaster.svg",
-          },
-          {
-            id: "jlc-toolbox",
-            label: "FA工具百宝箱",
-            url: "https://www.jlc-jdgf.com/tools",
-            title: "更多免费应用访问嘉立创FA工具百宝箱",
-            icon: "jlc-toolbox.svg",
-          },
+
           {
             id: "aplaybox",
             label: "模之屋 PlayBox",
