@@ -243,7 +243,7 @@ export const ROOT_TAB_LABELS: Record<RootTab, string> = {
   musicRoom: "B站听歌",
   coursePicker: "AI 选课",
   aiMonitor: "AI 监控室",
-  mathVideos: "数学视频",
+  mathVideos: "教学视频",
   dailyQuiz: "每日两题",
   fileBrowser: "文件浏览器",
   modMonitor: "Mod 监控",

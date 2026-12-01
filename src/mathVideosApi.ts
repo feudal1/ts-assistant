@@ -1,6 +1,6 @@
 import { fetchChatApi, getChatProxyOrigin } from "./chatProxyUrl";
 
-/** 「数学视频」页：chat-proxy 扫描讲题视频仓库课目录下的成片 mp4（媒体不进 git，数据只读磁盘） */
+/** 「教学视频」页：chat-proxy 扫描讲题视频仓库课目录下的成片 mp4（媒体不进 git，数据只读磁盘） */
 export type MathVideoItem = {
   /** "<repo>/<仓库内相对路径>"，回放时作为 /api/math-videos/file?id= 参数 */
   id: string;

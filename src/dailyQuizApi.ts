@@ -45,7 +45,7 @@ export async function postDailyQuizResult(id: string, correct: boolean): Promise
   if (!res.ok || !data.ok) throw new Error(data.message || `HTTP ${res.status}`);
 }
 
-/** 片段流地址：片段在 phil_video_build/_quiz/ 下，复用数学视频文件接口 */
+/** 片段流地址：片段在 phil_video_build/_quiz/ 下，复用教学视频文件接口 */
 export function quizSegmentUrl(name: string): string {
   const u = new URL(`${getChatProxyOrigin()}/api/math-videos/file`);
   u.searchParams.set("id", `phil_video_build/_quiz/${name}.mp4`);

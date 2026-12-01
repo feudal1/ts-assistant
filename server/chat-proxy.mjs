@@ -7604,7 +7604,7 @@ const server = createServer(async (req, res) => {
     return;
   }
 
-  // 「数学视频」页：讲题视频仓库（phil_video_build / mech_video_build / mech_course_3d，媒体不进 git，只扫磁盘）
+  // 「教学视频」页：讲题视频仓库（phil_video_build / mech_video_build / mech_course_3d，媒体不进 git，只扫磁盘）
   // mech_course_3d 的成片在 lessons/<课>/ 下，多一层，直接以 lessons 为根扫
   const mathVideoRepoRoots = () => {
     const codeRoot = path.resolve(PROJECT_ROOT, "..");
@@ -7880,7 +7880,7 @@ const server = createServer(async (req, res) => {
   }
 
   // 「每日两题」开机互动视频：每天抽 2 道中等题，分段视频 + 暂停做题 + 自评对错分支。
-  // 片段 mp4 在 phil_video_build/_quiz/（下划线目录不进「数学视频」列表），复用 /api/math-videos/file 流。
+  // 片段 mp4 在 phil_video_build/_quiz/（下划线目录不进「教学视频」列表），复用 /api/math-videos/file 流。
   if (req.method === "GET" && pathname === "/api/daily-quiz") {
     try {
       const { getDailyQuiz } = await import("./dailyQuiz.mjs");
