@@ -412,7 +412,6 @@ export const ROOT_NAV_ITEMS: readonly RootNavItem[] = [
             title: "嘉立创机械设计手册（手机电脑都可以使用）",
             icon: "jlc-mcbook.svg",
           },
-
           {
             id: "aplaybox",
             label: "模之屋 PlayBox",
@@ -440,6 +439,13 @@ export const ROOT_NAV_ITEMS: readonly RootNavItem[] = [
             url: "https://zh.kcwiki.cn/wiki/首页",
             title: "舰娘百科（舰队Collection 中文 wiki，zh.kcwiki.cn）",
             icon: "kcwiki.ico",
+          },
+          {
+            id: "kanlog",
+            label: "kanlog 掉落统计",
+            url: "https://kanlog.info/",
+            title: "kanlog.info 舰C掉落统计",
+            icon: "kanlog.ico",
           },
         ],
       },
