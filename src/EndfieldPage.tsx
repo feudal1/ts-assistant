@@ -747,16 +747,27 @@ function assemblyParentComponent(item: PlacedItem) {
   return comp?.parentId ? item.assembly?.components.find((row) => row.id === comp.parentId) : undefined;
 }
 
-function assemblyParentLabel(item: PlacedItem): string {
-  return assemblyParentComponent(item)?.name ?? assemblyDisplayName(item.key);
+/** 父级界面当前作用域组件 id；null=总装根。未显式选择时（undefined）用目标零件的直接父级。 */
+function assemblyParentScopeId(data: Feudal3dAssemblyData | undefined, item: PlacedItem, selectedComponentId?: string | null): string | null {
+  const fallback = assemblyParentComponent(item)?.id ?? null;
+  if (!data) return null;
+  if (selectedComponentId === null) return null;
+  const validFallback = fallback && data.components.some((comp) => comp.id === fallback) ? fallback : null;
+  if (selectedComponentId === undefined) return validFallback;
+  return data.components.some((comp) => comp.id === selectedComponentId) ? selectedComponentId : validFallback;
 }
 
-/** 父级组件及其全部后代组件 id；没有父级（总装）返回 null，表示作用域是整套装配。 */
-function assemblyParentScopeComponentIds(data: Feudal3dAssemblyData | undefined, item: PlacedItem): Set<string> | null {
+function assemblyScopeLabel(data: Feudal3dAssemblyData | undefined, item: PlacedItem, selectedComponentId?: string | null): string {
+  const id = assemblyParentScopeId(data, item, selectedComponentId);
+  return (id ? assemblyComponent(data, id)?.name : undefined) ?? assemblyDisplayName(item.key);
+}
+
+/** 父级组件及其全部后代组件 id；作用域是总装根时返回 null，表示作用域是整套装配。 */
+function assemblyParentScopeComponentIds(data: Feudal3dAssemblyData | undefined, item: PlacedItem, selectedComponentId?: string | null): Set<string> | null {
   if (!data) return null;
-  const parent = assemblyParentComponent(item);
-  if (!parent) return null;
-  const ids = new Set<string>([parent.id]);
+  const scopeId = assemblyParentScopeId(data, item, selectedComponentId);
+  if (!scopeId) return null;
+  const ids = new Set<string>([scopeId]);
   let grew = true;
   while (grew) {
     grew = false;
@@ -770,10 +781,10 @@ function assemblyParentScopeComponentIds(data: Feudal3dAssemblyData | undefined,
   return ids;
 }
 
-/** 父级组件作用域内的电机；没有父级（总装）就是全部。子装配内的电机也算进去。 */
-function motorsForParentScope(data: Feudal3dAssemblyData | undefined, item: PlacedItem): AssemblyMotor[] {
+/** 父级组件作用域内的电机；作用域是总装根时就是全部。子装配内的电机也算进去。 */
+function motorsForParentScope(data: Feudal3dAssemblyData | undefined, item: PlacedItem, selectedComponentId?: string | null): AssemblyMotor[] {
   if (!data) return [];
-  const ids = assemblyParentScopeComponentIds(data, item);
+  const ids = assemblyParentScopeComponentIds(data, item, selectedComponentId);
   if (!ids) return data.motors;
   return data.motors.filter((motor) => ids.has(motor.componentId) || Boolean(motor.componentIds?.some((id) => ids.has(id))));
 }
@@ -2316,6 +2327,9 @@ export default function EndfieldPage() {
   const [objectItemIds, setObjectItemIds] = useState<string[]>([]);
   /** 当前选中的子件序号（装配体） */
   const [objectPart, setObjectPart] = useState(0);
+  /** 父级界面当前选中的组件 id；undefined=直接父级，null=总装根 */
+  const [objectAssemblyComponentId, setObjectAssemblyComponentId] = useState<string | null | undefined>(undefined);
+  useEffect(() => setObjectAssemblyComponentId(undefined), [objectTargetId]);
   const [heldItem, setHeldItem] = useState<HeldItem | null>(null);
   const [heldOffset, setHeldOffset] = useState<readonly [number, number]>([0, 0]);
   /** 手持物品的放置旋转量（相对角色朝向，LB/RB 或 ,/. 调整） */
@@ -3138,6 +3152,7 @@ export default function EndfieldPage() {
     objectStage: "actions" as "items" | "actions" | "parts" | "part" | "size" | "assembly" | "move",
     objectItemIds: [] as string[],
     objectPart: 0,
+    objectAssemblyComponentId: undefined as string | null | undefined,
     wheel: 0,
     charCol: 0,
     charIndex: 0,
@@ -3170,6 +3185,7 @@ export default function EndfieldPage() {
     objectStage,
     objectItemIds,
     objectPart,
+    objectAssemblyComponentId,
     wheel: wheelIndex,
     charCol,
     charIndex,
@@ -3571,8 +3587,8 @@ export default function EndfieldPage() {
   };
 
   /** 当前父级作用域里的已放置零件：真子装配只含其后代；顶层父级是整组装配。 */
-  const assemblyParentItems = (target: PlacedItem, asm = assemblyInfoFor(target)) => {
-    const scopeIds = assemblyParentScopeComponentIds(asm.data, target);
+  const assemblyParentItems = (target: PlacedItem, asm = assemblyInfoFor(target), scopeComponentId?: string | null) => {
+    const scopeIds = assemblyParentScopeComponentIds(asm.data, target, scopeComponentId);
     const scoped = scopeIds
       ? asm.group.filter((it) => it.componentId && scopeIds.has(it.componentId))
       : asm.group;
@@ -3580,11 +3596,11 @@ export default function EndfieldPage() {
   };
 
   /** 删除当前父级作用域：真子装配只删其后代零件；顶层父级则删除整组装配。 */
-  const deleteAssemblyParent = (target: PlacedItem) => {
+  const deleteAssemblyParent = (target: PlacedItem, scopeComponentId?: string | null) => {
     const asm = assemblyInfoFor(target);
-    const victims = assemblyParentItems(target, asm);
+    const victims = assemblyParentItems(target, asm, scopeComponentId);
     const ids = new Set(victims.map((it) => it.id));
-    const label = assemblyParentLabel(target);
+    const label = assemblyScopeLabel(asm.data, target, scopeComponentId);
     assemblySimsRef.current.delete(asm.key);
     setPlacedItems((list) => list.filter((it) => !ids.has(it.id)));
     setObjectTargetId(null);
@@ -3631,8 +3647,12 @@ export default function EndfieldPage() {
         ...(target.partIndex != null
           ? [{
             id: "parent",
-            label: `选中父级：${assemblyParentLabel(target)}（零件 ${assemblyParentItems(target, asm).length}）`,
-            run: () => { setObjectStage("assembly"); setObjectIndex(0); },
+            label: `选中父级：${assemblyScopeLabel(asm.data, target)}（零件 ${assemblyParentItems(target, asm).length}）`,
+            run: () => {
+              setObjectAssemblyComponentId(assemblyParentScopeId(asm.data, target));
+              setObjectStage("assembly");
+              setObjectIndex(0);
+            },
           }]
           : []),
         ...(target.partIndex == null && allMotors.length
@@ -3672,12 +3692,25 @@ export default function EndfieldPage() {
     if (st.objectStage === "assembly") {
       const asm = assemblyInfoFor(target);
       const data = asm.data;
-      const motors = motorsForParentScope(data, target);
+      const scopeId = assemblyParentScopeId(data, target, st.objectAssemblyComponentId);
+      const motors = motorsForParentScope(data, target, scopeId);
       const sim = data ? assemblySimsRef.current.get(asm.key) : undefined;
       const oneOn = (motor: AssemblyMotor) => Boolean(sim?.playing && (!sim.running || sim.running.has(motor.id)));
       const allOn = motors.length > 0 && motors.every(oneOn);
-      const parentItems = assemblyParentItems(target, asm);
+      const parentItems = assemblyParentItems(target, asm, scopeId);
+      const scopeComponent = scopeId ? assemblyComponent(data, scopeId) : undefined;
+      const upperId = scopeComponent?.parentId || null;
+      const upperItems = scopeComponent ? assemblyParentItems(target, asm, upperId) : [];
+      const upperComponent = upperId ? assemblyComponent(data, upperId) : undefined;
+      const upperLabel = upperComponent?.name ?? assemblyDisplayName(target.key);
       return [
+        ...(scopeComponent
+          ? [{
+            id: "asm-up",
+            label: `选中父级的父级：${upperLabel}（零件 ${upperItems.length}）`,
+            run: () => { setObjectAssemblyComponentId(upperId); setObjectIndex(0); },
+          }]
+          : []),
         ...(motors.length
           ? [
             {
@@ -3701,7 +3734,7 @@ export default function EndfieldPage() {
         {
           id: "asm-delete",
           label: `删除父级（${parentItems.length} 个零件）`,
-          run: () => deleteAssemblyParent(target),
+          run: () => deleteAssemblyParent(target, scopeId),
         },
         { id: "asm-back", label: "返回零件", run: () => { setObjectStage("actions"); setObjectIndex(0); } },
       ];
@@ -3709,7 +3742,7 @@ export default function EndfieldPage() {
     if (st.objectStage === "move") {
       // 整组移动父级作用域：方向相对镜头（前移=朝镜头看的方向），按住连移；升高/降低走菜单行
       const asm = assemblyInfoFor(target);
-      const ids = new Set(assemblyParentItems(target, asm).map((it) => it.id));
+      const ids = new Set(assemblyParentItems(target, asm, st.objectAssemblyComponentId).map((it) => it.id));
       const step = 1;
       const shift = (dx: number, dz: number, dy: number) => {
         setPlacedItems((list) =>
@@ -3861,7 +3894,7 @@ export default function EndfieldPage() {
   const objectSubtitle = () => {
     const target = placedItems.find((it) => it.id === objectTargetId);
     if (!target) return undefined;
-    if (objectStage === "assembly" || objectStage === "move") return `父级：${assemblyParentLabel(target)}`;
+    if (objectStage === "assembly" || objectStage === "move") return `父级：${assemblyScopeLabel(assemblyInfoFor(target).data, target, objectAssemblyComponentId)}`;
     if (objectStage === "part") return target.subParts?.[objectPart]?.name;
     return target.name;
   };
