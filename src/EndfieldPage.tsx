@@ -956,6 +956,27 @@ function quadSeatNearPlayer(pos: THREE.Vector3, items: PlacedItem[]): PlacedItem
   return mountedQuadSeat(items);
 }
 
+/** 静态四足摆件（Feudal3D 装配体，纯装饰）的零件判定。 */
+function isStaticQuadPart(item: PlacedItem): boolean {
+  return item.source === "project" && typeof item.key === "string" && /quadruped/i.test(item.key);
+}
+
+/** 落点附近有没有静态四足摆件：有就返回那一整台装配体的零件 id 集合（摆件很大，按最近零件而不是质心算距离）。 */
+function staticQuadAssemblyNear(items: PlacedItem[], x: number, z: number, radius = 14): Set<string> | null {
+  let best: { assemblyId: string; d: number } | null = null;
+  for (const item of items) {
+    if (!isStaticQuadPart(item)) continue;
+    const d = Math.hypot(item.position[0] - x, item.position[1] - z);
+    if (d < radius && (!best || d < best.d)) best = { assemblyId: item.assemblyId ?? "", d };
+  }
+  if (!best) return null;
+  const ids = new Set<string>();
+  for (const item of items) {
+    if (isStaticQuadPart(item) && (item.assemblyId ?? "") === best.assemblyId) ids.add(item.id);
+  }
+  return ids.size ? ids : null;
+}
+
 /** 无贴图物品（feudal3d 零件/建筑件/工程件）的表面纹理：canvas 程序化生成的灰泥噪点+风斑块，
  * 近白灰底——乘上零件自带顶点色后色相不变，只加表面细节，零件之间也不会一块塑料感。 */
 let buildingTex: THREE.Texture | null = null;
@@ -1895,7 +1916,7 @@ function EndfieldScene({
       {model && stage?.userData.feudalworldBuiltin ? <VillageCar player={model} stage={stage} /> : null}
       {stage?.userData.feudalworldBuiltin ? <VillageClassroom stage={stage} /> : null}
       {model && stage?.userData.feudalworldBuiltin && companionEnabled && !companionSleeping ? <AiCompanion player={model} stage={stage} command={companionCommand} onStatus={onCompanionStatus} modelPath={companionModel} /> : null}
-      {stage?.userData.feudalworldStairGym ? <QuadRobot player={model} stage={stage} placedItems={placedItems} itemMeshes={itemMeshes} onStatus={onCompanionStatus} /> : null}
+      <QuadRobot player={model} stage={stage} placedItems={placedItems} itemMeshes={itemMeshes} onStatus={onCompanionStatus} />
       {model && showSkeleton ? <CharacterSkeleton object={model} /> : null}
       {model ? (
         <CharacterController
@@ -4433,14 +4454,23 @@ export default function EndfieldPage() {
             const held = st.held;
             if (mesh) {
               const anchor = dropPose(mesh, st.heldOffset, st.heldRot, st.held?.key);
+              // 驾驶台落点吸不上活四足时，看看是不是放在了静态四足摆件上：
+              // 吞噬那台摆件，在落点唤醒活机器人——之后正常吸附流程就能成立。
+              let convertedIds: Set<string> | null = null;
+              if (held.key === DRIVING_SEAT_KEY && !quadMountForDrop(anchor.position[0], st.heldPosY, anchor.position[1])) {
+                const victim = staticQuadAssemblyNear(st.placed, anchor.position[0], anchor.position[1]);
+                if (victim && quadControl.spawnEntityAt(anchor.position[0], anchor.position[1])) convertedIds = victim;
+              }
               const dropped = dropHeldItems(held, anchor, st.heldPosY, Date.now(), st.placed);
-              setPlacedItems((list) => [...list, ...dropped]);
+              setPlacedItems((list) => [...list.filter((it) => !convertedIds?.has(it.id)), ...dropped]);
               setHeldItem(null);
               setHeldOffset([0, 0]);
               setHeldRot(0);
               const n = held.members?.length ?? (held.source === "project" && held.subParts?.length ? held.subParts.length : 1);
               const mounted = dropped.some((item) => item.quadMount);
-              setStatus({ kind: "ready", fileName: held.name, message: `已放置：${held.name}${n > 1 ? ` ×${n}` : ""}${mounted ? "（已吸附到四足机器人，走近按 R 坐上驾驶）" : st.heldPosY ? `（高度 ${Math.round(st.heldPosY)}）` : ""}` });
+              setStatus({ kind: "ready", fileName: held.name, message: convertedIds
+                ? "静态摆件变成活机器人了！驾驶台已装上，走近按 R 驾驶"
+                : `已放置：${held.name}${n > 1 ? ` ×${n}` : ""}${mounted ? "（已吸附到四足机器人，走近按 R 坐上驾驶）" : st.heldPosY ? `（高度 ${Math.round(st.heldPosY)}）` : ""}` });
             }
           } else {
             // 十字键上下 / PgUpPgDn 调高度（按住连调）；LB/RB 或 ,/. 旋转（按一下 45°，按住连转）

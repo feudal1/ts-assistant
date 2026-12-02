@@ -23,11 +23,12 @@ export class QuadPhysics {
   private jointCount: number;
   constructor(readonly root: THREE.Object3D, readonly rig: HexapodRig, world: WorldCollision | undefined,
     readonly command: () => number[], readonly walk: () => readonly number[], readonly gait: () => string,
-    readonly onStatus: (text: string) => void) {
+    readonly onStatus: (text: string) => void, autostart = true) {
     this.jointCount = rig.joints.length * 3;
     this.resetPose = root.position.clone(); this.terrain = physicsTerrain(world);
     root.visible = false;
-    void this.start();
+    if (autostart) { this.stopped = false; void this.start(); }
+    else this.stopped = true;
   }
   private async rpc(data: object) {
     const response = await fetch("/api/endfield/quad/simulation", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...data, session: this.session }), signal: this.abort.signal });

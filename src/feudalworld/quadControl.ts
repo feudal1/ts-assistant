@@ -44,6 +44,8 @@ export const quadControl = {
   placeCarriedEntity: () => false as boolean,
   cancelCarriedEntity: () => false as boolean,
   removeEntity: () => false as boolean,
+  /** Wired by QuadRobot：在指定地面位置唤醒/重置活四足（静态摆件变活、存档恢复用）。 */
+  spawnEntityAt: (_x: number, _z: number) => false as boolean,
   /** 手柄当前驱动的腿：-1=全腿，0..3 = legs 顺序 */
   selLeg: -1,
   /** 手柄当前驱动的关节：-1=全关节（摇杆三轴分管偏航/髋/膝），0..2=单关节（只左摇杆Y驱动那一路电机） */

@@ -533,6 +533,15 @@ function sanitizePlacedItems(raw) {
       }
       if (Object.keys(vis).length) row.partVis = vis;
     }
+    // 驾驶台吸附四足的局部安装位：白名单里没有它会被吃掉，刷新后椅子脱钩
+    if (item.quadMount && typeof item.quadMount === 'object' && !Array.isArray(item.quadMount)
+      && Array.isArray(item.quadMount.localPosition) && item.quadMount.localPosition.length === 3
+      && item.quadMount.localPosition.every((v) => Number.isFinite(Number(v)))) {
+      row.quadMount = {
+        localPosition: item.quadMount.localPosition.map((v) => Number(v)),
+        localRotY: Number(item.quadMount.localRotY) || 0,
+      };
+    }
     out.push(row);
   }
   return out;

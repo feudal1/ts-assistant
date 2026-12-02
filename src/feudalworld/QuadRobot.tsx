@@ -20,10 +20,11 @@ const carryTarget = new THREE.Vector3();
 export function QuadRobot({ player, stage, placedItems, itemMeshes, onStatus }: {
   player: THREE.Object3D | null; stage: THREE.Object3D | null;
   /** 场景里已摆放的物品：找带 quadMount 的驾驶台 */
-  placedItems: { id: string; key?: string; quadMount?: unknown }[];
+  placedItems: { id: string; key?: string; quadMount?: unknown; position?: [number, number] }[];
   itemMeshes?: Map<string, THREE.Object3D>;
   onStatus: (text: string) => void;
 }) {
+  const [physicsOn, setPhysicsOn] = useState(false);
   const body = useMemo(() => {
     const root = new THREE.Group();
     root.name = "四足机器人（舵机直控）";
@@ -49,10 +50,18 @@ export function QuadRobot({ player, stage, placedItems, itemMeshes, onStatus }: 
       quadControl.legNames = data.definition.legs.map((leg: { name: string }) => leg.name);
       quadControl.limits = data.definition.actuators.limitsRad;
       setQuadTargets(new Array(JOINT_COUNT).fill(0));
+      // 非试验场场景（村庄等）：机器人默认休眠——看不见、物理不启动；
+      // 等「静态摆件+驾驶台」变活或存档里有吸附驾驶台时再由 spawnEntityAt 唤醒。
+      const inGym = Boolean(stage?.userData.feudalworldStairGym);
       body.physics = new QuadPhysics(body.root, loaded, stage?.userData.feudalworldCollision,
         () => quadControl.targets, () => quadControl.walk, () => quadControl.gait,
-        text => { setQuadStatus(text); onStatus(text); });
+        text => { setQuadStatus(text); onStatus(text); }, inGym);
+      if (!inGym) {
+        body.root.visible = false;
+        setQuadEntityMode("removed");
+      }
       body.bodyHeight = loaded.definition.body.heightM * ROBOT_WORLD_SCALE;
+      setPhysicsOn(true);
       const groundOfRoot = () => {
         const ground = body.root.position.clone();
         ground.y -= body.bodyHeight;
@@ -65,6 +74,14 @@ export function QuadRobot({ player, stage, placedItems, itemMeshes, onStatus }: 
         setQuadTargets(new Array(JOINT_COUNT).fill(0));
         body.physics?.resumeAtGround(ground);
         onStatus(message);
+      };
+      quadControl.spawnEntityAt = (x, z) => {
+        if (!body.physics || quadControl.entityMode === "carried") return false;
+        const collision = stage?.userData.feudalworldCollision;
+        const ground = new THREE.Vector3(x, collision ? groundHeight(x, z, collision, player?.position.y) : 0, z);
+        body.root.position.set(x, ground.y + body.bodyHeight, z);
+        resumeAt(ground, "四足机器人苏醒");
+        return true;
       };
       quadControl.pickupEntity = () => {
         if (quadControl.entityMode !== "active" || !body.physics || quadControl.seatMode) return false;
@@ -134,10 +151,19 @@ export function QuadRobot({ player, stage, placedItems, itemMeshes, onStatus }: 
     quadControl.requestReset = () => {}; quadControl.teleport = () => {};
     quadControl.pickupEntity = () => false; quadControl.placeCarriedEntity = () => false;
     quadControl.cancelCarriedEntity = () => false; quadControl.removeEntity = () => false;
+    quadControl.spawnEntityAt = () => false;
     setQuadEntityMode("active");
     setQuadSelfMode(false); quadControl.selfRoot = null;
     setQuadStatus("四足仿真未启动");
   }, [body]);
+  // 存档恢复/跨场景持久化：场景里有「已吸附四足」的驾驶台，说明这里有一台活机器人——
+  // 在椅子位置唤醒它（休眠态才有意义；试验场/已激活时是 no-op）。物理就绪前水合就可能完成，所以依赖 physicsOn 重扫。
+  useEffect(() => {
+    if (!physicsOn || quadControl.entityMode !== "removed" || !body.physics) return;
+    const seat = placedItems.find((item) => item.key === DRIVING_SEAT_KEY && item.quadMount);
+    if (!seat?.position) return;
+    quadControl.spawnEntityAt(seat.position[0], seat.position[1]);
+  }, [body, placedItems, physicsOn]);
   // 「进入载具」交互：走近出浮标，R / 手柄 X 进入自机，R / 手柄 B 退出
   const [nearQuad, setNearQuad] = useState(false);
   const [nearSeat, setNearSeat] = useState(false);
