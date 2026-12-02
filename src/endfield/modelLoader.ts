@@ -457,6 +457,64 @@ export async function loadSceneFromPmxUrl(url: string): Promise<THREE.Group> {
 const pmxCache = new Map<string, THREE.SkinnedMesh>();
 
 /**
+ * 大多数 PMX/PMD 在 three.js 里实际可视前脸朝 -Z；控制器和轻量方块人统一用 +Z 当前方。
+ * 「标准身体」和「莉莉」这两套模型本身已经朝 +Z；后续若有同样修过的模型，在这里登记。
+ */
+const PMX_FORWARD_ALREADY_POSITIVE_Z = /(^|\/)(?:标准身体|莉莉)\//;
+
+export function visualYawOffsetForPmxPath(modelPath: string): number {
+  let decoded = modelPath;
+  try {
+    decoded = decodeURIComponent(modelPath);
+  } catch {
+    // 非编码 URL 原样判断
+  }
+  const normalized = decoded.replaceAll("\\", "/");
+  return PMX_FORWARD_ALREADY_POSITIVE_Z.test(normalized) ? 0 : Math.PI;
+}
+
+/** 找到角色逻辑根内部的蒙皮网格；未包装的旧路径传入 SkinnedMesh 时原样返回。 */
+export function skinnedMeshOf(object: THREE.Object3D): THREE.SkinnedMesh | null {
+  const direct = object as THREE.SkinnedMesh;
+  if (direct.isSkinnedMesh) return direct;
+  let found: THREE.SkinnedMesh | null = null;
+  object.traverse((child) => {
+    const skinned = child as THREE.SkinnedMesh;
+    if (!found && skinned.isSkinnedMesh) found = skinned;
+  });
+  return found;
+}
+
+/**
+ * 给朝向反了的 PMX 包一层“逻辑根”：控制器/掉落物/小地图继续读写外层 yaw，
+ * 内层蒙皮网格只负责把视觉前脸转正。这样 MMD 物理仍跟着整只网格走，
+ * 不会像只转骨骼那样把头发和裙摆扯飞。
+ */
+export function logicalRootForPmx(mesh: THREE.SkinnedMesh, modelPath: string): THREE.Object3D {
+  const yawOffset = visualYawOffsetForPmxPath(modelPath);
+  if (!yawOffset) return mesh;
+  let root = mesh.userData.logicalRoot as THREE.Group | undefined;
+  let pivot = mesh.userData.visualYawPivot as THREE.Group | undefined;
+  if (!root || !pivot) {
+    root = new THREE.Group();
+    root.name = `${mesh.name || "pmx"} · 逻辑朝向`;
+    pivot = new THREE.Group();
+    pivot.name = "pmx · 视觉朝向";
+    root.add(pivot);
+    root.userData.visualMesh = mesh;
+    mesh.userData.logicalRoot = root;
+    mesh.userData.visualYawPivot = pivot;
+  }
+  if (pivot.parent !== root) root.add(pivot);
+  if (mesh.parent !== pivot) pivot.add(mesh);
+  pivot.position.set(0, 0, 0);
+  pivot.rotation.set(0, yawOffset, 0);
+  mesh.position.set(0, 0, 0);
+  mesh.rotation.set(0, 0, 0);
+  return root;
+}
+
+/**
  * three-stdlib 的 MMDLoader 仍走 MeshToonMaterial，且把 PMX ambient 写成高 emissive。
  * 户外谷地的强平行光一叠，整个人就洗成白模；贴图 colorSpace 也没设。
  * 这里改成 Standard，贴图按 sRGB，发光清零，透明部分留 alphaTest。
@@ -542,10 +600,10 @@ export async function loadPmxFromUrl(url: string): Promise<THREE.SkinnedMesh> {
 }
 
 /** 把 MMD 模型骨骼复位到静立（绑定位姿：四元数恒等 + 原始位置） */
-export function resetToBindPose(mesh: THREE.Object3D): void {
-  const skinned = mesh as THREE.SkinnedMesh;
-  const bind = skinned.userData?.bindPose as THREE.Vector3[] | undefined;
-  if (!skinned.skeleton || !bind) return;
+export function resetToBindPose(object: THREE.Object3D): void {
+  const skinned = skinnedMeshOf(object);
+  const bind = skinned?.userData?.bindPose as THREE.Vector3[] | undefined;
+  if (!skinned?.skeleton || !bind) return;
   skinned.skeleton.bones.forEach((bone, i) => {
     bone.quaternion.set(0, 0, 0, 1);
     if (bind[i]) bone.position.copy(bind[i]);
@@ -630,6 +688,7 @@ export async function loadVmdClipFromUrl(
     build(data: VmdData, target: typeof bindingMesh): THREE.AnimationClip;
   };
   const clip = builder.build(vmd, bindingMesh);
+  if (shouldYawCorrectVmdForRig(mesh)) yawRotateRootMotion(clip, mesh);
   rig.auxFollowBones = augmentClipWithAuxFollow(clip, mesh);
   rig.rootMotionSuppressed = suppressHorizontalRootMotion(clip, mesh);
   return { clip, rig };
@@ -853,6 +912,80 @@ export function augmentClipWithAuxFollow(clip: THREE.AnimationClip, mesh: THREE.
     added++;
   }
   return added;
+}
+
+/** 绑定位姿下脚尖相对脚踝的 Z 向：+Z 模型和 MMD 传统 -Z 动作的走跑相位相反。 */
+export function bindPoseForwardZ(mesh: THREE.SkinnedMesh): number {
+  const bind = mesh.userData.bindPose as THREE.Vector3[] | undefined;
+  if (!mesh.skeleton?.bones.length || !bind) return 0;
+  const index = new Map(mesh.skeleton.bones.map((bone, i) => [bone, i]));
+  const world = new Map<THREE.Bone, THREE.Vector3>();
+  const positionOf = (bone: THREE.Bone): THREE.Vector3 => {
+    const cached = world.get(bone);
+    if (cached) return cached;
+    const own = bind[index.get(bone) ?? -1] ?? bone.position;
+    const parent = bone.parent as THREE.Bone | null;
+    const pos = parent?.isBone ? positionOf(parent).clone().add(own) : own.clone();
+    world.set(bone, pos);
+    return pos;
+  };
+  const byKey = new Map<string, THREE.Bone>();
+  for (const bone of mesh.skeleton.bones) {
+    const key = normalizeBoneKey(bone.name);
+    if (!byKey.has(key)) byKey.set(key, bone);
+  }
+  let z = 0;
+  let count = 0;
+  for (const side of ["L", "R"] as const) {
+    const foot = byKey.get(`foot${side}`);
+    const toe = byKey.get(`toe${side}`);
+    if (!foot || !toe) continue;
+    z += positionOf(toe).z - positionOf(foot).z;
+    count += 1;
+  }
+  return count ? z / count : 0;
+}
+
+/** 把走跑动作的整根骨骼 yaw 转半圈：保持四肢相对相位不变，只改正整只身体的朝向/步法方向。 */
+export function yawRotateRootMotion(clip: THREE.AnimationClip, mesh: THREE.SkinnedMesh, yaw = Math.PI): THREE.AnimationClip {
+  const topBones = mesh.skeleton.bones.filter((bone) => !(bone.parent as THREE.Bone | null)?.isBone);
+  if (!topBones.length) return clip;
+  const yawQuat = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), yaw);
+  const bindPose = mesh.userData.bindPose as THREE.Vector3[] | undefined;
+  const scratch = new THREE.Vector3();
+  const rest = new THREE.Vector3();
+  for (const bone of topBones) {
+    const quaternionName = `.bones[${bone.name}].quaternion`;
+    let quaternionTrack = clip.tracks.find((track) => track.name === quaternionName);
+    if (!quaternionTrack) {
+      quaternionTrack = new THREE.QuaternionKeyframeTrack(quaternionName, [0], [yawQuat.x, yawQuat.y, yawQuat.z, yawQuat.w]);
+      clip.tracks.push(quaternionTrack);
+    } else {
+      const q = new THREE.Quaternion();
+      for (let i = 0; i < quaternionTrack.values.length; i += 4) {
+        q.fromArray(quaternionTrack.values, i).premultiply(yawQuat);
+        q.toArray(quaternionTrack.values, i);
+      }
+    }
+
+    const positionName = `.bones[${bone.name}].position`;
+    const positionTrack = clip.tracks.find((track) => track.name === positionName);
+    const boneIndex = mesh.skeleton.bones.indexOf(bone);
+    const base = bindPose?.[boneIndex] ?? bone.position;
+    if (positionTrack && base) {
+      rest.copy(base);
+      for (let i = 0; i + 2 < positionTrack.values.length; i += 3) {
+        scratch.fromArray(positionTrack.values, i).sub(rest).applyQuaternion(yawQuat).add(rest);
+        scratch.toArray(positionTrack.values, i);
+      }
+    }
+  }
+  clip.resetDuration();
+  return clip;
+}
+
+function shouldYawCorrectVmdForRig(mesh: THREE.SkinnedMesh): boolean {
+  return bindPoseForwardZ(mesh) > 0.05;
 }
 
 export function suppressHorizontalRootMotion(clip: THREE.AnimationClip, mesh?: THREE.SkinnedMesh): boolean {

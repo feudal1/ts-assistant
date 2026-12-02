@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as THREE from "three";
 import { MMDLoader } from "three-stdlib";
-import { bindVmdToRig, chooseMotionForModel, evictClipCache, loadVmdClipFromUrl, suppressHorizontalRootMotion, type VmdData } from "../src/endfield/modelLoader";
+import { bindPoseForwardZ, bindVmdToRig, chooseMotionForModel, evictClipCache, loadVmdClipFromUrl, logicalRootForPmx, skinnedMeshOf, suppressHorizontalRootMotion, visualYawOffsetForPmxPath, yawRotateRootMotion, type VmdData } from "../src/endfield/modelLoader";
 
 function fakeRig(...names: string[]) {
   return { skeleton: { bones: names.map((name) => ({ name })) } } as unknown as Pick<THREE.SkinnedMesh, "skeleton">;
@@ -118,4 +118,68 @@ test("root motion keeps vertical bounce and removes horizontal travel", () => {
 
   assert.equal(suppressHorizontalRootMotion(clip), true);
   assert.deepEqual(Array.from(track.values), [1, 2, 3, 1, 5, 3]);
+});
+
+test("ordinary PMX rigs get a visual half-turn while forward-corrected rigs do not", () => {
+  assert.equal(visualYawOffsetForPmxPath("/api/endfield/models/%E8%8E%89%E8%8E%89/%E9%B8%A3%E6%BD%AE_%E8%8E%89%E8%8E%891.05.pmx"), 0);
+  assert.equal(visualYawOffsetForPmxPath("祀/祀.pmx"), Math.PI);
+  assert.equal(visualYawOffsetForPmxPath("标准身体/标准身体.pmx"), 0);
+});
+
+test("reversed PMX models are wrapped so logical yaw and visual yaw stay independent", () => {
+  const mesh = new THREE.SkinnedMesh();
+  mesh.name = "莉莉";
+
+  const root = logicalRootForPmx(mesh, "祀/祀.pmx");
+  assert.notEqual(root, mesh);
+  const pivot = mesh.parent;
+  assert.equal(pivot?.parent, root);
+  assert.equal(pivot?.rotation.y, Math.PI);
+  assert.equal(mesh.rotation.y, 0);
+  assert.equal(root.rotation.y, 0);
+  assert.equal(skinnedMeshOf(root), mesh);
+
+  assert.equal(logicalRootForPmx(mesh, "祀/祀.pmx"), root);
+  assert.equal(pivot?.children.filter((child) => child === mesh).length, 1);
+
+  const standard = new THREE.SkinnedMesh();
+  assert.equal(logicalRootForPmx(standard, "标准身体/标准身体.pmx"), standard);
+});
+
+test("bind pose forward uses the ankle-to-toe direction in the model's own rig", () => {
+  const mesh = new THREE.SkinnedMesh();
+  const foot = new THREE.Bone();
+  const toe = new THREE.Bone();
+  foot.name = "左足首";
+  toe.name = "左つま先";
+  foot.position.set(0, 5, 1);
+  toe.position.set(0, -4, 2);
+  foot.add(toe);
+  mesh.add(foot);
+  mesh.skeleton = new THREE.Skeleton([foot, toe]);
+  mesh.userData.bindPose = [foot.position.clone(), toe.position.clone()];
+
+  assert.equal(bindPoseForwardZ(mesh), 2);
+});
+
+test("walk/run correction yaws the top-level root bone instead of twisting limb tracks", () => {
+  const mesh = new THREE.SkinnedMesh();
+  const root = new THREE.Bone();
+  const thigh = new THREE.Bone();
+  root.name = "全ての親";
+  thigh.name = "左足";
+  root.add(thigh);
+  mesh.add(root);
+  mesh.skeleton = new THREE.Skeleton([root, thigh]);
+  const clip = new THREE.AnimationClip("run", 1, [
+    new THREE.QuaternionKeyframeTrack(".bones[左足].quaternion", [0], [0, 0, 0, 1]),
+  ]);
+
+  yawRotateRootMotion(clip, mesh);
+
+  const rootTrack = clip.tracks.find((track) => track.name === ".bones[全ての親].quaternion");
+  const thighTrack = clip.tracks.find((track) => track.name === ".bones[左足].quaternion");
+  assert.ok(rootTrack);
+  assert.deepEqual(Array.from(rootTrack.values).map((value) => Math.abs(value) < 1e-7 ? 0 : value), [0, 1, 0, 0]);
+  assert.deepEqual(Array.from(thighTrack!.values), [0, 0, 0, 1]);
 });

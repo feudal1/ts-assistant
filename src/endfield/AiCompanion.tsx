@@ -12,7 +12,7 @@ import { carOf, enterCarPassenger, exitCar, syncCarRider } from "../feudalworld/
 import { seatRider, standable } from "../feudalworld/horse";
 import { groundHeight, moveInWorld, type WorldCollision } from "../feudalworld/worldPhysics";
 import { createLocomotionClips, installLocomotion, LIGHTWEIGHT_CHARACTER, updateLocomotion, type LocomotionRuntime } from "./locomotion";
-import { loadObjFromUrl, loadPmxFromUrl, resetToBindPose } from "./modelLoader";
+import { loadObjFromUrl, loadPmxFromUrl, resetToBindPose, visualYawOffsetForPmxPath } from "./modelLoader";
 
 type Decision = { action: "follow" | "wait" | "explore" | "jump"; say: string; sticker?: string; model?: string };
 export type CompanionCommand = { id: number; message: string };
@@ -85,7 +85,7 @@ async function loadHumanoidCompanion(modelPath: string): Promise<HumanoidVisual>
   visual.name = `AI 小伴 · ${modelPath.split("/").pop()}`;
   // SkeletonUtils copies the source object's world pose too; the controller root owns position/rotation.
   visual.position.set(0, 0, 0);
-  visual.rotation.set(0, 0, 0);
+  visual.rotation.set(0, visualYawOffsetForPmxPath(modelPath), 0);
   visual.visible = true;
   visual.frustumCulled = false;
   const sourceBind = source.userData.bindPose as THREE.Vector3[] | undefined;

@@ -100,6 +100,8 @@ export function installLocomotion(
   actions.jump.clampWhenFinished = true;
   const runtime: LocomotionRuntime = { mixer, actions, ik };
   object.userData.feudalLocomotion = runtime;
+  const logicalRoot = object.userData.logicalRoot as THREE.Object3D | undefined;
+  if (logicalRoot) logicalRoot.userData.feudalLocomotion = runtime;
   return runtime;
 }
 

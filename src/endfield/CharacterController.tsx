@@ -3,7 +3,7 @@ import { carOf, stepCar, syncCarCollider, type CarState } from "../feudalworld/c
 import { useFrame, useThree } from "@react-three/fiber";
 import { useCallback, useEffect, useRef } from "react";
 import * as THREE from "three";
-import { resetToBindPose } from "./modelLoader";
+import { resetToBindPose, skinnedMeshOf } from "./modelLoader";
 import { groundHeight, moveInWorld, type WorldCollision } from "../feudalworld/worldPhysics";
 import { itemMeshHeight, itemRampHeight, type WorldRamp } from "./itemRamps";
 import { updateRunToggle } from "../feudalworld/playerInput";
@@ -545,16 +545,17 @@ export function CharacterController({
     // ---- 动作速度联动：跑动必播；「自动播放」只管原地慢速播；停下且自动播放关闭时复位站立 ----
     const moving = characterMoving;
     const locomotion = object.userData.feudalLocomotion as LocomotionRuntime | undefined;
+    const skinned = skinnedMeshOf(object);
     if (locomotion) {
       const state = seated ? "sit" : riding || driving ? "idle" : jump.time >= 0 ? "jump" : moving ? (running || actualSpeed > RUN_SPEED_THRESHOLD ? "run" : "walk") : playing ? "walk" : "idle";
       const animSpeed = state === "run" ? RUN_ANIM_SPEED : WALK_ANIM_SPEED;
       updateLocomotion(locomotion, state, moving ? actualSpeed / animSpeed : 0.5);
-      if (helper?.objects.has(object)) {
+      if (skinned && helper?.objects.has(skinned)) {
         helper.enable?.("ik", Boolean(locomotion.ik[state]));
         helper.update(dt);
       } else locomotion.mixer.update(dt);
-    } else if (helper && helper.objects.has(object)) {
-      const entry = helper.objects.get(object);
+    } else if (skinned && helper && helper.objects.has(skinned)) {
+      const entry = helper.objects.get(skinned);
       const mixer = entry?.mixer;
       if (lastMixerRef.current !== mixer) {
         lastMixerRef.current = mixer;
@@ -587,9 +588,9 @@ export function CharacterController({
       if (standKey !== standAppliedKeyRef.current && !moving && !playing && stopBlendRef.current === 0) {
         if (action && action.isRunning()) action.stop();
         mixer && (mixer.timeScale = 0);
-        const entryAny = helper.objects.get(object) as { backupBones?: Float32Array } | undefined;
+        const entryAny = helper.objects.get(skinned) as { backupBones?: Float32Array } | undefined;
         resetToBindPose(object);
-        const skeleton = (object as THREE.SkinnedMesh).skeleton;
+        const skeleton = skinned.skeleton;
         if (restPose && skeleton) {
           for (const [name, quat] of Object.entries(restPose)) {
             skeleton.getBoneByName(name)?.quaternion.set(quat[0], quat[1], quat[2], quat[3]);

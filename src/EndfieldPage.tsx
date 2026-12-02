@@ -45,7 +45,9 @@ import {
   loadSceneFromGlbUrl,
   loadSceneFromPmxUrl,
   loadVmdClipFromUrl,
+  logicalRootForPmx,
   resetToBindPose,
+  skinnedMeshOf,
 } from "./endfield/modelLoader";
 import { disposeObject3D } from "./endfield/disposeObject";
 import { openFeudal3dWithMesh, type Feudal3dEditRequest } from "./endfield/showInFeudal3d";
@@ -278,7 +280,8 @@ function attachLocomotion(mesh: THREE.SkinnedMesh, clips = createLocomotionClips
   resetToBindPose(mesh);
   helper.enable("grant", true);
   helper.enable("ik", false);
-  const wantsPhysics = pmxRigidBodyCount(mesh) > 0;
+  // 朝向包装层里的刚体物理会按错误坐标系拉扯头发/裙摆；未包装的模型保持原有 MMD 物理。
+  const wantsPhysics = !mesh.userData.visualYawPivot && pmxRigidBodyCount(mesh) > 0;
   const ammoReady = Boolean((window as { Ammo?: unknown }).Ammo);
   helper.add(mesh, { animation: clips.walk, physics: wantsPhysics && ammoReady, warmup: 45 });
   const mixer = helper.objects.get(mesh)?.mixer;
@@ -2503,8 +2506,9 @@ export default function EndfieldPage() {
   const detachModel = useCallback(() => {
     motionRequestRef.current += 1;
     const helper = getSharedHelper() as unknown as MmdHelperLike;
-    if (modelRef.current && helper.objects.has(modelRef.current)) {
-      helper.remove(modelRef.current);
+    const skinned = modelRef.current ? skinnedMeshOf(modelRef.current) : null;
+    if (skinned && helper.objects.has(skinned)) {
+      helper.remove(skinned);
     }
     modelRef.current = null;
     setModel(null);
@@ -2526,7 +2530,7 @@ export default function EndfieldPage() {
   const loadMotion = useCallback(
     async (file: string, target?: THREE.Object3D, mtimeMs?: number) => {
       const candidate = target ?? modelRef.current;
-      const mesh = candidate as THREE.SkinnedMesh | null;
+      const mesh = candidate ? skinnedMeshOf(candidate) : null;
       if (!mesh?.isSkinnedMesh || !mesh.skeleton?.bones.length) {
         setStatus({
           kind: "error",
@@ -2560,7 +2564,7 @@ export default function EndfieldPage() {
             } catch { /* Built-in FK motion remains available if every VMD fails to bind. */ }
           }
         }
-        if (!mountedRef.current || requestId !== motionRequestRef.current || modelRef.current !== mesh) return;
+        if (!mountedRef.current || requestId !== motionRequestRef.current || modelRef.current !== candidate) return;
         attachLocomotion(mesh, clips, ik);
         setLoadedMotion(file);
         loadedMotionRef.current = file;
@@ -2611,7 +2615,8 @@ export default function EndfieldPage() {
         const mesh = await loadPmxFromUrl(apiUrl(["models", ...pmxPath.split("/")]));
         if (!mountedRef.current) return;
         detachModel();
-        applyObject(mesh);
+        const controlRoot = logicalRootForPmx(mesh, pmxPath);
+        applyObject(controlRoot);
         loadedModelPathRef.current = pmxPath;
         attachLocomotion(mesh);
         setStatus({
@@ -2620,7 +2625,7 @@ export default function EndfieldPage() {
           message: `已加载：${pmxPath}`,
         });
         if (wantMotionFile) {
-          await loadMotion(wantMotionFile, mesh, wantMotionMtime);
+          await loadMotion(wantMotionFile, controlRoot, wantMotionMtime);
         }
       } catch (err) {
         if (!mountedRef.current) return;
