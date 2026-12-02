@@ -944,6 +944,18 @@ function dropPose(character: THREE.Object3D, offset?: readonly [number, number],
   };
 }
 
+/** 对象菜单里的四足机器人伪目标：机器人本体不是 PlacedItem，但装了驾驶台后要作为一台整体设备操作。 */
+const QUAD_OBJECT_ID = "__quad_robot__";
+function mountedQuadSeat(items: PlacedItem[]): PlacedItem | null {
+  return items.find((item) => item.key === DRIVING_SEAT_KEY && item.quadMount) ?? null;
+}
+function quadSeatNearPlayer(pos: THREE.Vector3, items: PlacedItem[]): PlacedItem | null {
+  const root = quadControl.selfRoot;
+  if (!root || quadControl.entityMode !== "active" || !root.visible) return null;
+  if (Math.hypot(root.position.x - pos.x, root.position.z - pos.z) > 10.5) return null;
+  return mountedQuadSeat(items);
+}
+
 /** 无贴图物品（feudal3d 零件/建筑件/工程件）的表面纹理：canvas 程序化生成的灰泥噪点+风斑块，
  * 近白灰底——乘上零件自带顶点色后色相不变，只加表面细节，零件之间也不会一块塑料感。 */
 let buildingTex: THREE.Texture | null = null;
@@ -1923,7 +1935,8 @@ function EndfieldScene({
       ) : null}
       <PickupPromptWatcher
         object={model}
-        items={placedItems}
+        // 吸附到四足上的驾驶台在环境浮标里不再作为单独配件出现，统一显示成整台四足机器人。
+        items={placedItems.map((item) => item.key === DRIVING_SEAT_KEY && item.quadMount ? { ...item, name: "四足机器人" } : item)}
         companion={companionEnabled && !companionSleeping ? (window as unknown as { __feudalCompanion?: THREE.Object3D }).__feudalCompanion ?? null : null}
         onPickup={onPickupCritter}
         enabled={pickupEnabled && !quadSelf}
@@ -3651,6 +3664,64 @@ export default function EndfieldPage() {
           },
         }));
     }
+    if (st.objectId === QUAD_OBJECT_ID) {
+      const seat = mountedQuadSeat(st.placed);
+      if (!seat) return [];
+      const close = () => {
+        setObjectTargetId(null);
+        setItemMode("normal");
+      };
+      return [
+        {
+          id: "drive",
+          label: "驾驶",
+          run: () => {
+            const chair = placedMeshMap.current.get(seat.id);
+            if (setQuadSeatMode(true, chair, seat.id)) {
+              close();
+              setStatus({ kind: "idle", message: "已坐上驾驶台：WASD/左摇杆驾驶四足，R/手柄 B 下车" });
+            } else {
+              setStatus({ kind: "error", message: "现在不能坐上驾驶台" });
+            }
+          },
+        },
+        {
+          id: "pickup",
+          label: "拿起",
+          run: () => {
+            if (quadControl.pickupEntity()) {
+              close();
+              setStatus({ kind: "idle", message: "已拿起四足机器人：Y/F 放下 · B/Esc 取消" });
+            } else {
+              setStatus({ kind: "error", message: "现在不能拿起四足机器人" });
+            }
+          },
+        },
+        {
+          id: "delete",
+          label: "删除",
+          run: () => {
+            if (!quadControl.removeEntity()) {
+              setStatus({ kind: "error", message: "四足机器人已经移除" });
+              return;
+            }
+            const seatIds = new Set(st.placed.filter((it) => it.key === DRIVING_SEAT_KEY && it.quadMount).map((it) => it.id));
+            if (seatIds.size) setPlacedItems((list) => list.filter((it) => !seatIds.has(it.id)));
+            close();
+            setStatus({ kind: "idle", message: "已删除四足机器人和驾驶台（四足面板「复位仿真」可恢复机器人）" });
+          },
+        },
+        {
+          id: "delete-seat",
+          label: "删除驾驶台",
+          run: () => {
+            setPlacedItems((list) => list.filter((it) => it.id !== seat.id));
+            close();
+            setStatus({ kind: "idle", message: "已删除驾驶台" });
+          },
+        },
+      ];
+    }
     const target = st.placed.find((it) => it.id === st.objectId);
     if (!target) return [];
     if (st.objectStage === "actions") {
@@ -3932,6 +4003,7 @@ export default function EndfieldPage() {
   objectBackRef.current = objectBack;
 
   const objectSubtitle = () => {
+    if (objectTargetId === QUAD_OBJECT_ID) return "四足机器人";
     const target = placedItems.find((it) => it.id === objectTargetId);
     if (!target) return undefined;
     if (objectStage === "assembly" || objectStage === "move") return `父级：${assemblyScopeLabel(assemblyInfoFor(target).data, target, objectAssemblyComponentId)}`;
@@ -4150,6 +4222,14 @@ export default function EndfieldPage() {
     let lastRotDir = 0; // 手持物品旋转的上一次方向
     let rotRepeat = 0; // 旋转按住连转计时
     const prev = { menu: false, rs: false, a: false, b: false, y: false, lt: false, rt: false, lb: false, rb: false };
+    const openQuadObjectMenu = () => {
+      setObjectItemIds([]);
+      setObjectTargetId(QUAD_OBJECT_ID);
+      setObjectPart(0);
+      setObjectIndex(0);
+      setObjectStage("actions");
+      setItemMode("object");
+    };
     const loop = () => {
       raf = requestAnimationFrame(loop);
       const rawDt = (performance.now() - last) / 1000;
@@ -4398,6 +4478,15 @@ export default function EndfieldPage() {
             }
           }
         } else if (mesh) {
+          // 四足被拿起时是一次临时搬运态：Y/F/回车放下，B/Esc 取消；别再用同一个键打开附近物品菜单。
+          if (quadControl.entityMode === "carried") {
+            if (edge("y") || fNow || enterNow) {
+              if (quadControl.placeCarriedEntity()) setStatus({ kind: "idle", message: "已放下四足机器人，仿真在新位置重启" });
+            } else if (edge("b") || escNow) {
+              if (quadControl.cancelCarriedEntity()) setStatus({ kind: "idle", message: "已取消移动，四足机器人放回原位" });
+            }
+            return;
+          }
           // 电梯：站在轿厢上 = 乘坐升降；站在旁边（轿厢悬空）= 拉绳降下（优先于选物）
           const lift = liftUnder(mesh.position, st.placed, placedMeshMap.current);
           const pull = lift ? null : pullLiftNear(mesh.position, st.placed, placedMeshMap.current);
@@ -4464,7 +4553,9 @@ export default function EndfieldPage() {
               lastSelDir = liftSelDir;
               if (liftSelDir && !blocked.includes(liftSelDir)) {
                 const near = nearbyPickupItems(st.placed, mesh.position);
-                if (near.length === 1) {
+                if (quadSeatNearPlayer(mesh.position, st.placed)) {
+                  openQuadObjectMenu();
+                } else if (near.length === 1) {
                   setObjectItemIds([near[0].id]);
                   setObjectTargetId(near[0].id);
                   setObjectPart(0);
@@ -4493,7 +4584,9 @@ export default function EndfieldPage() {
             lastSelDir = selDir;
             if (selDir) {
               const near = nearbyPickupItems(st.placed, mesh.position);
-              if (near.length === 1) {
+              if (quadSeatNearPlayer(mesh.position, st.placed)) {
+                openQuadObjectMenu();
+              } else if (near.length === 1) {
                 setObjectItemIds([near[0].id]);
                 setObjectTargetId(near[0].id);
                 setObjectPart(0);
@@ -4550,7 +4643,9 @@ export default function EndfieldPage() {
           }
           if (edge("y") || fNow) {
             const near = nearbyPickupItems(st.placed, mesh.position);
-            if (near.length) {
+            if (quadSeatNearPlayer(mesh.position, st.placed)) {
+              openQuadObjectMenu();
+            } else if (near.length) {
               setObjectItemIds(near.map((it) => it.id));
               setObjectTargetId(near[0].id);
               setObjectPart(0);
@@ -5119,8 +5214,17 @@ export default function EndfieldPage() {
             promptEl={promptElRef}
             labelsEl={nearLabelsRef}
             onLabelPick={(id) => {
-              setObjectItemIds([id]);
-              setObjectTargetId(id);
+              const target = placedItems.find((it) => it.id === id);
+              const quadSeat = target?.key === DRIVING_SEAT_KEY && target.quadMount && modelRef.current
+                ? quadSeatNearPlayer(modelRef.current.position, placedItems)
+                : null;
+              if (quadSeat) {
+                setObjectItemIds([]);
+                setObjectTargetId(QUAD_OBJECT_ID);
+              } else {
+                setObjectItemIds([id]);
+                setObjectTargetId(id);
+              }
               setObjectStage("actions");
               setObjectIndex(0);
               setObjectPart(0);

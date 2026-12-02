@@ -2,15 +2,19 @@ import { Html } from "@react-three/drei";
 import { useFrame } from "@react-three/fiber";
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import * as THREE from "three";
-import { buildHexapod } from "./hexapod";
+import { buildHexapod, ROBOT_WORLD_SCALE } from "./hexapod";
 import { QuadPhysics } from "./quadPhysics";
-import { JOINT_COUNT, JOINT_LABELS, onQuadChange, quadControl, quadNotify, setQuadGait, setQuadSeatMode, setQuadSelfMode, setQuadStatus, setQuadTargets } from "./quadControl";
+import { JOINT_COUNT, JOINT_LABELS, onQuadChange, quadControl, quadNotify, setQuadEntityMode, setQuadGait, setQuadSeatMode, setQuadSelfMode, setQuadStatus, setQuadTargets } from "./quadControl";
 import { stepQuadPad } from "./quadPad";
 import { DRIVING_SEAT_KEY } from "../endfield/engItems";
 import { WORLD_SCALE } from "./villageWorld";
+import { groundHeight } from "./worldPhysics";
 
 /** 靠近到这个距离内出现「进入四足」浮标（世界单位，9 ≈ 机身中心 0.72m，站旁边就能上） */
 const ENTER_RANGE = 9;
+/** 拿起时躯干中心在地面高度之外再抬这么高：机器人小，贴地跟随不像被拿起来。 */
+const CARRY_LIFT = 6;
+const carryTarget = new THREE.Vector3();
 
 /** Servo-direct quadruped in the stair gym: real CAD body driven by MuJoCo through 12 radian targets. */
 export function QuadRobot({ player, stage, placedItems, itemMeshes, onStatus }: {
@@ -24,7 +28,14 @@ export function QuadRobot({ player, stage, placedItems, itemMeshes, onStatus }: 
     const root = new THREE.Group();
     root.name = "四足机器人（舵机直控）";
     root.position.set(0, 0, -2.0 * WORLD_SCALE);
-    return { root, physics: undefined as QuadPhysics | undefined };
+    return {
+      root,
+      physics: undefined as QuadPhysics | undefined,
+      /** 仿真躯干中心离地高度（世界单位），拿在手上时保持这个视觉高度 */
+      bodyHeight: 2.5,
+      spawnGround: root.position.clone(),
+      carryHome: null as null | { ground: THREE.Vector3; quaternion: THREE.Quaternion; playerQuaternion: THREE.Quaternion },
+    };
   }, []);
   useEffect(() => {
     let alive = true;
@@ -41,9 +52,70 @@ export function QuadRobot({ player, stage, placedItems, itemMeshes, onStatus }: 
       body.physics = new QuadPhysics(body.root, loaded, stage?.userData.feudalworldCollision,
         () => quadControl.targets, () => quadControl.walk, () => quadControl.gait,
         text => { setQuadStatus(text); onStatus(text); });
-      quadControl.requestReset = () => {
+      body.bodyHeight = loaded.definition.body.heightM * ROBOT_WORLD_SCALE;
+      const groundOfRoot = () => {
+        const ground = body.root.position.clone();
+        ground.y -= body.bodyHeight;
+        return ground;
+      };
+      const resumeAt = (ground: THREE.Vector3, message: string) => {
+        body.carryHome = null;
+        setQuadEntityMode("active");
+        body.root.visible = true;
         setQuadTargets(new Array(JOINT_COUNT).fill(0));
-        body.physics?.reset();
+        body.physics?.resumeAtGround(ground);
+        onStatus(message);
+      };
+      quadControl.pickupEntity = () => {
+        if (quadControl.entityMode !== "active" || !body.physics || quadControl.seatMode) return false;
+        body.carryHome = {
+          ground: groundOfRoot(),
+          quaternion: body.root.quaternion.clone(),
+          playerQuaternion: player?.quaternion.clone() ?? new THREE.Quaternion(),
+        };
+        body.physics.pause();
+        setQuadEntityMode("carried");
+        body.root.visible = true;
+        onStatus("已拿起四足机器人：Y/F 放下 · B/Esc 取消");
+        return true;
+      };
+      quadControl.placeCarriedEntity = () => {
+        if (quadControl.entityMode !== "carried") return false;
+        const ground = groundOfRoot();
+        const collision = stage?.userData.feudalworldCollision;
+        // 拿着时躯干会比地面再高 CARRY_LIFT；落下前先按当前水平位置重新算真实支撑面。
+        ground.y = collision ? groundHeight(ground.x, ground.z, collision, player?.position.y) : (player?.position.y ?? ground.y - CARRY_LIFT);
+        resumeAt(ground, "已放下四足机器人，仿真在新位置重启");
+        return true;
+      };
+      quadControl.cancelCarriedEntity = () => {
+        const home = body.carryHome;
+        if (quadControl.entityMode !== "carried" || !home) return false;
+        body.root.position.copy(home.ground);
+        body.root.position.y += body.bodyHeight;
+        body.root.quaternion.copy(home.quaternion);
+        resumeAt(home.ground.clone(), "已取消移动，四足机器人放回原位");
+        return true;
+      };
+      quadControl.removeEntity = () => {
+        if (quadControl.entityMode === "removed" || !body.physics) return false;
+        if (quadControl.seatMode) setQuadSeatMode(false);
+        body.carryHome = null;
+        body.physics.pause();
+        setQuadEntityMode("removed");
+        body.root.visible = false;
+        onStatus("已删除四足机器人（面板「复位仿真」可恢复）");
+        return true;
+      };
+      quadControl.requestReset = () => {
+        if (quadControl.entityMode === "active") {
+          setQuadTargets(new Array(JOINT_COUNT).fill(0));
+          body.physics?.reset();
+          return;
+        }
+        body.root.position.copy(body.spawnGround);
+        body.root.position.y += body.bodyHeight;
+        resumeAt(body.spawnGround.clone(), "四足机器人已恢复到初始位置");
       };
       quadControl.teleport = () => {
         if (!player) return;
@@ -60,6 +132,9 @@ export function QuadRobot({ player, stage, placedItems, itemMeshes, onStatus }: 
     });
     quadControl.ready = false; quadControl.fallen = false;
     quadControl.requestReset = () => {}; quadControl.teleport = () => {};
+    quadControl.pickupEntity = () => false; quadControl.placeCarriedEntity = () => false;
+    quadControl.cancelCarriedEntity = () => false; quadControl.removeEntity = () => false;
+    setQuadEntityMode("active");
     setQuadSelfMode(false); quadControl.selfRoot = null;
     setQuadStatus("四足仿真未启动");
   }, [body]);
@@ -87,7 +162,19 @@ export function QuadRobot({ player, stage, placedItems, itemMeshes, onStatus }: 
     };
   }, []);
   useFrame((_, delta) => {
-    body.physics?.update(delta);
+    // 拿起状态：物理暂停，整台机器人像手持物一样浮在角色面前；驾驶台仍按安装位贴在背上。
+    if (quadControl.entityMode === "carried" && player) {
+      const yaw = player.rotation.y;
+      const x = player.position.x + Math.sin(yaw) * 5.5;
+      const z = player.position.z + Math.cos(yaw) * 5.5;
+      const collision = stage?.userData.feudalworldCollision;
+      const groundY = collision ? groundHeight(x, z, collision, player.position.y) : player.position.y;
+      carryTarget.set(x, groundY + body.bodyHeight + CARRY_LIFT, z);
+      body.root.position.lerp(carryTarget, 1 - Math.exp(-Math.min(delta, 0.05) * 14));
+      body.root.visible = true;
+    } else {
+      body.physics?.update(delta);
+    }
     const keys = driveKeysRef.current;
     const keyX = (keys.has("KeyD") || keys.has("ArrowRight") ? 1 : 0) - (keys.has("KeyA") || keys.has("ArrowLeft") ? 1 : 0);
     const keyY = (keys.has("KeyS") || keys.has("ArrowDown") ? 1 : 0) - (keys.has("KeyW") || keys.has("ArrowUp") ? 1 : 0);
@@ -100,7 +187,8 @@ export function QuadRobot({ player, stage, placedItems, itemMeshes, onStatus }: 
     const rNow = enterKeyRef.current;
     const padXEdge = padX && !enterPadRef.current;
     enterKeyRef.current = false; enterPadRef.current = padX;
-    const near = player !== null && Math.hypot(
+    const entityActive = quadControl.entityMode === "active" && body.root.visible;
+    const near = entityActive && player !== null && Math.hypot(
       player.position.x - body.root.position.x,
       player.position.z - body.root.position.z) < ENTER_RANGE;
 
@@ -115,7 +203,7 @@ export function QuadRobot({ player, stage, placedItems, itemMeshes, onStatus }: 
       const d = Math.hypot(player.position.x - object.position.x, player.position.z - object.position.z);
       if (d < seatDist) { seatDist = d; seatId = item.id; seatObject = object; }
     }
-    const seatNear = Boolean(seatObject && seatDist < ENTER_RANGE + 1.5);
+    const seatNear = Boolean(entityActive && seatObject && seatDist < ENTER_RANGE + 1.5);
 
     // 椅子被拿起/删除时自动下车；R 或手柄 B 的正常退出由这里/quadPad 清状态。
     if (quadControl.seatMode && !quadControl.seatObject?.parent) {

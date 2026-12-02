@@ -68,7 +68,27 @@ export class QuadPhysics {
   }
   /** Re-run reset at the spawn pose (fallen recovery / teleport back). */
   reset() {
+    if (this.stopped) return;
     clearTimeout(this.timer);
+    this.state = undefined;
+    void this.start();
+  }
+  /** 暂停物理会话（拿起/删除四足）。视觉模型仍留在页面里，由调用方决定怎么摆。 */
+  pause() {
+    if (this.stopped) return;
+    this.stopped = true;
+    clearTimeout(this.timer);
+    this.abort.abort();
+    this.state = undefined;
+    delete this.root.userData.physics;
+  }
+  /** 在一个新的地面位置重启物理会话；position 是地面基准，躯干高度由仿真自己加。 */
+  resumeAtGround(position: THREE.Vector3) {
+    clearTimeout(this.timer);
+    this.abort.abort();
+    this.stopped = false;
+    this.abort = new AbortController();
+    this.resetPose.copy(position);
     this.state = undefined;
     void this.start();
   }

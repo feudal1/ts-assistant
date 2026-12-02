@@ -37,6 +37,13 @@ export const quadControl = {
   seatMode: false,
   seatObject: null as THREE.Object3D | null,
   seatItemId: null as string | null,
+  /** 四足实体编辑态：active=正常仿真，carried=被玩家拿起挪位，removed=本场景内删除隐藏 */
+  entityMode: "active" as "active" | "carried" | "removed",
+  /** Wired by QuadRobot：对象菜单里的拿起/放下/取消/删除四足。 */
+  pickupEntity: () => false as boolean,
+  placeCarriedEntity: () => false as boolean,
+  cancelCarriedEntity: () => false as boolean,
+  removeEntity: () => false as boolean,
   /** 手柄当前驱动的腿：-1=全腿，0..3 = legs 顺序 */
   selLeg: -1,
   /** 手柄当前驱动的关节：-1=全关节（摇杆三轴分管偏航/髋/膝），0..2=单关节（只左摇杆Y驱动那一路电机） */
@@ -48,6 +55,12 @@ export const quadControl = {
   /** 步行模式使用的仿真步态：crawl=quadruped-stairs 平地冠军爬行，baseline=默认爬行 */
   gait: "crawl" as "crawl" | "baseline",
 };
+
+export function setQuadEntityMode(mode: "active" | "carried" | "removed") {
+  if (quadControl.entityMode === mode) return;
+  quadControl.entityMode = mode;
+  quadNotify();
+}
 
 export function setQuadGait(gait: "crawl" | "baseline") {
   if (quadControl.gait === gait) return;
@@ -92,7 +105,7 @@ export function setQuadSeatMode(on: boolean, object?: THREE.Object3D | null, ite
 /** 放下驾驶台时尝试吸附：落点水平接近四足躯干就固定到背架标准位。 */
 export function quadMountForDrop(x: number, y: number, z: number): QuadMount | null {
   const root = quadControl.selfRoot;
-  if (!root) return null;
+  if (!root || quadControl.entityMode === "removed" || !root.visible) return null;
   root.updateWorldMatrix(true, false);
   const local = root.worldToLocal(new THREE.Vector3(x, y, z));
   // 驾驶台比 0.2m 级机体宽，判定放宽到椅子边沿；真正安装位始终收在躯干中心。
@@ -108,7 +121,7 @@ const mountUp = new THREE.Vector3(0, 1, 0);
 /** 把一个场景物体按 QuadMount 贴到当前四足根节点上；返回 false=四足尚未挂载。 */
 export function applyQuadMount(mount: QuadMount, target: THREE.Object3D): boolean {
   const root = quadControl.selfRoot;
-  if (!root) return false;
+  if (!root || quadControl.entityMode === "removed" || !root.visible) return false;
   root.updateWorldMatrix(true, false);
   mountWorld.fromArray(mount.localPosition).applyMatrix4(root.matrixWorld);
   target.position.copy(mountWorld);
