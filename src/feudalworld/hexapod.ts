@@ -12,7 +12,7 @@ type ComponentRow = { name: string; parent: string; transform: number[]; meshes:
 export type HexapodRig = ReturnType<typeof buildHexapod>;
 export const ROBOT_WORLD_SCALE = 12.5;
 /** Meshes are baked in CAD millimetres; joints use exactly the simulator's SI definition. */
-export function buildHexapod(components: ComponentRow[], definition: RobotDefinition) {
+export function buildHexapod(components: ComponentRow[], definition: RobotDefinition, scale = ROBOT_WORLD_SCALE) {
   const model = new THREE.Group();
   const materials = new Map<string, THREE.MeshStandardMaterial>();
   const l = definition.links;
@@ -51,7 +51,7 @@ export function buildHexapod(components: ComponentRow[], definition: RobotDefini
     }
   }
   model.rotation.x = -Math.PI / 2;
-  model.scale.setScalar(ROBOT_WORLD_SCALE / 1000);
+  model.scale.setScalar(scale / 1000);
   const apply = (angles: number[]) => {
     if (angles.length !== joints.length * 3 || !angles.every(Number.isFinite)) throw new Error("关节角度数量与仿真定义不符");
     joints.forEach((leg, i) => { leg.yaw.rotation.z = leg.homeYaw + angles[i*3]; leg.hip.rotation.y = angles[i*3+1]; leg.knee.rotation.y = angles[i*3+2]; });

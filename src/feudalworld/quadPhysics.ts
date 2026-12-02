@@ -23,9 +23,9 @@ export class QuadPhysics {
   private jointCount: number;
   constructor(readonly root: THREE.Object3D, readonly rig: HexapodRig, world: WorldCollision | undefined,
     readonly command: () => number[], readonly walk: () => readonly number[], readonly gait: () => string,
-    readonly onStatus: (text: string) => void, autostart = true) {
+    readonly onStatus: (text: string) => void, autostart = true, readonly scale: number = S) {
     this.jointCount = rig.joints.length * 3;
-    this.resetPose = root.position.clone(); this.terrain = physicsTerrain(world);
+    this.resetPose = root.position.clone(); this.terrain = physicsTerrain(world, scale);
     root.visible = false;
     if (autostart) { this.stopped = false; void this.start(); }
     else this.stopped = true;
@@ -38,7 +38,7 @@ export class QuadPhysics {
   }
   private accept(state: QuadState) {
     if (state.position?.length !== 3 || state.quaternion?.length !== 4 || state.joints?.length !== this.jointCount || ![...state.position, ...state.quaternion, ...state.joints].every(Number.isFinite)) throw new Error("物理引擎返回无效关节状态");
-    this.position.set(state.position[0] * S, state.position[2] * S, -state.position[1] * S);
+    this.position.set(state.position[0] * this.scale, state.position[2] * this.scale, -state.position[1] * this.scale);
     this.quaternion.set(state.quaternion[1], state.quaternion[2], state.quaternion[3], state.quaternion[0]);
     this.quaternion.premultiply(basis).multiply(inverseBasis);
     if (!this.state) { this.root.position.copy(this.position); this.root.quaternion.copy(this.quaternion); this.angles = [...state.joints]; }
@@ -49,7 +49,7 @@ export class QuadPhysics {
   private async start() {
     try {
       this.onStatus("正在启动 MuJoCo 四足物理仿真…");
-      this.accept(await this.rpc({ op: "reset", start: [this.resetPose.x / S, -this.resetPose.z / S, this.resetPose.y / S], terrain: this.terrain, gait: this.gait() }));
+      this.accept(await this.rpc({ op: "reset", start: [this.resetPose.x / this.scale, -this.resetPose.z / this.scale, this.resetPose.y / this.scale], terrain: this.terrain, gait: this.gait() }));
       this.onStatus("MuJoCo 四足已就绪 · 舵机目标为弧度直控，实机参数待校准");
       this.last = performance.now();
       if (!this.stopped) this.timer = setTimeout(() => void this.tick(), 100);

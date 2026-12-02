@@ -44,6 +44,8 @@ export const quadControl = {
   placeCarriedEntity: () => false as boolean,
   cancelCarriedEntity: () => false as boolean,
   removeEntity: () => false as boolean,
+  /** 体型倍数：试验场=1，村庄等普通场景放大到可骑乘级别。安装位高度/吸附半径随它缩放。 */
+  bodyScale: 1,
   /** Wired by QuadRobot：在指定地面位置唤醒/重置活四足（静态摆件变活、存档恢复用）。 */
   spawnEntityAt: (_x: number, _z: number) => false as boolean,
   /** 手柄当前驱动的腿：-1=全腿，0..3 = legs 顺序 */
@@ -111,8 +113,8 @@ export function quadMountForDrop(x: number, y: number, z: number): QuadMount | n
   root.updateWorldMatrix(true, false);
   const local = root.worldToLocal(new THREE.Vector3(x, y, z));
   // 驾驶台比 0.2m 级机体宽，判定放宽到椅子边沿；真正安装位始终收在躯干中心。
-  if (Math.hypot(local.x, local.z) > 8) return null;
-  return { localPosition: [0, 0.45, 0], localRotY: 0 };
+  if (Math.hypot(local.x, local.z) > 8 * quadControl.bodyScale) return null;
+  return { localPosition: [0, 0.45 * quadControl.bodyScale, 0], localRotY: 0 };
 }
 
 const mountWorld = new THREE.Vector3();

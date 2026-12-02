@@ -5,19 +5,19 @@ import { ROBOT_WORLD_SCALE as S, type HexapodRig } from "./hexapod";
 export type PhysicsState = { position: number[]; quaternion: number[]; joints: number[]; contactForces: number[]; fallen: boolean; time: number; ikErrorM: number; calibrated: false; modelHash: string; policy?: string };
 const basis = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), -Math.PI / 2);
 const inverseBasis = basis.clone().invert();
-export function physicsTerrain(world?: WorldCollision) {
+export function physicsTerrain(world: WorldCollision | undefined, scale: number = S) {
   const terrain: { min: number[]; max: number[] }[] = [];
   if (!world) return terrain;
   for (const wall of world.colliders) {
-    const height = (wall.maxY ?? 40) / S;
+    const height = (wall.maxY ?? 40) / scale;
     if (height <= 0) continue;
-    terrain.push({ min: [wall.minX/S, -wall.maxZ/S, 0], max: [wall.maxX/S, -wall.minZ/S, height] });
+    terrain.push({ min: [wall.minX/scale, -wall.maxZ/scale, 0], max: [wall.maxX/scale, -wall.minZ/scale, height] });
   }
   for (const surface of world.surfaces ?? []) {
     if (surface.height <= 0) continue;
-    const height = surface.height / S;
+    const height = surface.height / scale;
     const base = surface.plate ? height - 0.025 : surface.elevated ? Math.max(0, height - .12) : 0;
-    terrain.push({ min: [surface.minX/S, -surface.maxZ/S, base], max: [surface.maxX/S, -surface.minZ/S, height] });
+    terrain.push({ min: [surface.minX/scale, -surface.maxZ/scale, base], max: [surface.maxX/scale, -surface.minZ/scale, height] });
   }
   return terrain;
 }

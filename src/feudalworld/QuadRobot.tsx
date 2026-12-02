@@ -45,22 +45,27 @@ export function QuadRobot({ player, stage, placedItems, itemMeshes, onStatus }: 
       const data = await response.json();
       if (!response.ok) throw new Error(data.message || "模型加载失败");
       if (!alive) return;
-      const loaded = buildHexapod(data.components, data.definition);
+      // 体型：试验场保持原尺寸贴合楼梯；普通场景放大到可骑乘级别（座椅是角色尺寸）。
+      const inGymScene = Boolean(stage?.userData.feudalworldStairGym);
+      const scaleMult = inGymScene ? 1 : 3;
+      const worldScale = ROBOT_WORLD_SCALE * scaleMult;
+      const loaded = buildHexapod(data.components, data.definition, worldScale);
       body.root.add(loaded.model);
       quadControl.legNames = data.definition.legs.map((leg: { name: string }) => leg.name);
       quadControl.limits = data.definition.actuators.limitsRad;
       setQuadTargets(new Array(JOINT_COUNT).fill(0));
       // 非试验场场景（村庄等）：机器人默认休眠——看不见、物理不启动；
       // 等「静态摆件+驾驶台」变活或存档里有吸附驾驶台时再由 spawnEntityAt 唤醒。
-      const inGym = Boolean(stage?.userData.feudalworldStairGym);
+      const inGym = inGymScene;
+      quadControl.bodyScale = scaleMult;
       body.physics = new QuadPhysics(body.root, loaded, stage?.userData.feudalworldCollision,
         () => quadControl.targets, () => quadControl.walk, () => quadControl.gait,
-        text => { setQuadStatus(text); onStatus(text); }, inGym);
+        text => { setQuadStatus(text); onStatus(text); }, inGym, worldScale);
       if (!inGym) {
         body.root.visible = false;
         setQuadEntityMode("removed");
       }
-      body.bodyHeight = loaded.definition.body.heightM * ROBOT_WORLD_SCALE;
+      body.bodyHeight = loaded.definition.body.heightM * worldScale;
       setPhysicsOn(true);
       const groundOfRoot = () => {
         const ground = body.root.position.clone();
@@ -152,6 +157,7 @@ export function QuadRobot({ player, stage, placedItems, itemMeshes, onStatus }: 
     quadControl.pickupEntity = () => false; quadControl.placeCarriedEntity = () => false;
     quadControl.cancelCarriedEntity = () => false; quadControl.removeEntity = () => false;
     quadControl.spawnEntityAt = () => false;
+    quadControl.bodyScale = 1;
     setQuadEntityMode("active");
     setQuadSelfMode(false); quadControl.selfRoot = null;
     setQuadStatus("四足仿真未启动");
