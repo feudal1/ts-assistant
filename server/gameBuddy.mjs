@@ -25,6 +25,7 @@ import { fileURLToPath } from "node:url";
 
 const GB_PAGE_PORT = 8797; // autoshots 记录页 + /api/idle-cam
 const GB_PUSH_PORT = 8796; // 推字幕/命令口（收完整段再解析：发完要关写端）
+const GB_AIPED_PORT = 8809; // 游戏人物「身体」HTTP 口 /aiped/state
 // 同级仓库 ../game-buddy：start-on-boot.ps1 是启动正本（顺带起 gsv-lite TTS）
 const GB_REPO = fileURLToPath(new URL("../../game-buddy", import.meta.url));
 
@@ -59,6 +60,40 @@ async function fetchIdleCamStatus() {
     return { ok: true, online: true, ...data };
   } catch (error) {
     return { ok: true, online: false, message: error instanceof Error ? error.message : String(error) };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function forwardAipedState(body, port = GB_AIPED_PORT) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 75_000);
+  try {
+    const upstream = await fetch(`http://127.0.0.1:${port}/aiped/state`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json; charset=utf-8" },
+      body: JSON.stringify(body ?? {}),
+      signal: ctrl.signal,
+    });
+    const text = await upstream.text();
+    let data;
+    try {
+      data = text ? JSON.parse(text) : {};
+    } catch {
+      data = { raw: text };
+    }
+    if (!upstream.ok) {
+      return {
+        status: 502,
+        body: { ok: false, online: true, message: `game-buddy aiped HTTP ${upstream.status}`, detail: text.slice(0, 500) },
+      };
+    }
+    return { status: 200, body: { ok: true, online: true, ...(data && typeof data === "object" ? data : {}) } };
+  } catch (error) {
+    return {
+      status: 503,
+      body: { ok: false, online: false, message: error instanceof Error ? error.message : String(error) },
+    };
   } finally {
     clearTimeout(timer);
   }
@@ -152,13 +187,25 @@ const SIFU_BRIDGE_SCRIPT = fileURLToPath(
 const SIFU_BRIDGE_CHECK_MS = 60000; // 游戏进行中每分钟确认桥还活着，避免进程拉起抖动
 
 const WATCH_INTERVAL_MS = 8000;
+// FeudalWorld 是浏览器游戏，没有可枚举进程；前端心跳经本代理转发时登记在这里。
+// 一次 aiped LLM 请求最长可能约 75 秒，活跃窗口必须覆盖这个间隙。
+const FEUDALWORLD_ACTIVE_MS = 90_000;
 
+let feudalworldHeartbeatAt = 0;
 let watchGameRunning = false;
 let watchAutoStarted = false;
 let watchSuppressed = false;
 let watchTimer = null;
 let sifuBridgeSeen = false;
 let sifuBridgeCheckedAt = 0;
+
+function noteFeudalWorldHeartbeat() {
+  feudalworldHeartbeatAt = Date.now();
+}
+
+function feudalworldActive() {
+  return Date.now() - feudalworldHeartbeatAt <= FEUDALWORLD_ACTIVE_MS;
+}
 
 /** 枚举当前进程名集合；失败返回 null（保持原状，绝不能当成"没游戏"误杀）。 */
 function listRunningProcessNames() {
@@ -253,6 +300,7 @@ async function gameBuddyWatchTick() {
     }
     if (game) break;
   }
+  if (feudalworldActive()) game = true;
 
   if (!game) {
     watchSuppressed = false;
@@ -353,8 +401,22 @@ export function startGameBuddyWatcher() {
   watchTimer.unref();
 }
 
-export async function handleGameBuddy(req, res) {
+export async function handleGameBuddy(req, res, options = {}) {
   const url = new URL(req.url || "/", "http://127.0.0.1");
+  if (url.pathname === "/api/game-buddy/aiped-state" && req.method === "POST") {
+    let body;
+    try {
+      body = await readJsonBody(req);
+    } catch (error) {
+      sendJson(res, 400, { ok: false, message: error instanceof Error ? error.message : String(error) });
+      return true;
+    }
+    if (body?.context?.source === "feudalworld") noteFeudalWorldHeartbeat();
+    const result = await forwardAipedState(body, options.aipedPort);
+    if (body?.context?.source === "feudalworld") noteFeudalWorldHeartbeat();
+    sendJson(res, result.status, result.body);
+    return true;
+  }
   if (url.pathname === "/api/game-buddy/start" && req.method === "POST") {
     // 任务栏「陪玩程序」启动键：和开机任务同一入口（start-on-boot.ps1，顺带起 gsv-lite 8791）
     if (await pushPortAlive()) {

@@ -9,6 +9,7 @@ try {
   const errors = [];
   let decisions = 0;
   let sceneImage = "";
+  await page.route("**/api/game-buddy/aiped-state", (route) => route.fulfill({ status: 503, json: { ok: false, online: false, message: "test offline" } }));
   await page.route("**/api/endfield/companion", (route) => {
     decisions++;
     const request = route.request().postDataJSON();
@@ -47,6 +48,9 @@ try {
   await page.waitForFunction(() => window.__endfieldMesh?.userData.feudalLocomotion, null, { timeout: 60000 });
   console.log("Lightweight character loaded");
   await page.waitForFunction(() => document.querySelectorAll('.feudalworld-resident').length === 8);
+  // 小伴的首次决策要先探 game-buddy 桥再回落本地接口，两轮 HTTP 晚于居民面板渲染，等它完成
+  const firstDecisionDeadline = Date.now() + 10000;
+  while (decisions === 0 && Date.now() < firstDecisionDeadline) await page.waitForTimeout(100);
   assert.equal(decisions, 1, 'only the following robot wakes initially');
   await page.getByRole('button', { name: '镇民 · 七职业街区', exact: true }).click();
   await page.getByRole('button', { name: '与阿禾（农夫）对话', exact: true }).click();

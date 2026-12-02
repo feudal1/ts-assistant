@@ -25,6 +25,7 @@ try {
     if (route.request().method() === "PUT") view = { ...view, ...route.request().postDataJSON() };
     await route.fulfill({ json: view });
   });
+  await page.route("**/api/game-buddy/aiped-state", (route) => route.fulfill({ status: 503, json: { ok: false, online: false, message: "test offline" } }));
   await page.route("**/api/endfield/companion", (route) => route.fulfill({ json: { action: "follow", say: "", model: "test" } }));
   await page.route("**/@vite/client", (route) => route.fulfill({ contentType: "text/javascript", body: "export const createHotContext = () => ({accept(){},prune(){},dispose(){},invalidate(){},on(){},send(){},data:{}}); export const injectQuery = (url) => url; export const updateStyle = () => {}; export const removeStyle = () => {};" }));
   await page.route("**/__feudalworld_viewer_test__", (route) => route.fulfill({ contentType: "text/html", body: `

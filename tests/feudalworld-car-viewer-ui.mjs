@@ -7,6 +7,7 @@ const browser = await chromium.launch({ headless: true, channel: "msedge" });
 try {
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   const errors = [];
+  await page.route("**/api/game-buddy/aiped-state", (route) => route.fulfill({ status: 503, json: { ok: false, online: false, message: "test offline" } }));
   await page.route("**/api/endfield/companion", (route) => route.fulfill({ json: { action: "follow", say: "", model: "test-model" } }));
   await page.addInitScript(() => {
     window.__testButtons = Array.from({ length: 17 }, () => ({ pressed: false, value: 0 }));

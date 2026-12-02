@@ -8,6 +8,7 @@ try {
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   const errors = [];
   page.on("pageerror", (error) => { if (!errors.length) console.error(error.stack); errors.push(error.message); });
+  await page.route("**/api/game-buddy/aiped-state", (route) => route.fulfill({ status: 503, json: { ok: false, online: false, message: "test offline" } }));
   await page.route("**/api/endfield/companion", (route) =>
     route.fulfill({ json: { action: "follow", say: "我跟着你。", model: "test-model" } }));
   await page.addInitScript(() => {

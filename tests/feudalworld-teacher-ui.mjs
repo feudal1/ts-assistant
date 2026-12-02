@@ -9,6 +9,7 @@ try {
   const errors = [];
   let decisions = 0;
   let sceneImage = "";
+  await page.route("**/api/game-buddy/aiped-state", (route) => route.fulfill({ status: 503, json: { ok: false, online: false, message: "test offline" } }));
   await page.route("**/api/endfield/companion", (route) => {
     decisions++;
     const request = route.request().postDataJSON();

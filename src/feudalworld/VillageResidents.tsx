@@ -228,8 +228,16 @@ function Resident({ npc, index, player, stage, work, talking, near, padConnected
     if (following && !document.hidden) {
       const dx = player.position.x - root.position.x, dz = player.position.z - root.position.z;
       const distance = Math.hypot(dx, dz);
-      if (distance > 22 + index * 3) {
-        const step = Math.min(delta, .05) * 32;
+      const stop = 22 + index * 3;
+      if (distance > 650) {
+        // 玩家跑图/传送甩太远时直接归队，避免永久跟丢
+        const rx = player.position.x + 8 + index * 2, rz = player.position.z + 8;
+        const collision = stage.userData.feudalworldCollision as WorldCollision;
+        root.position.set(rx, groundHeight(rx, rz, collision, player.position.y), rz);
+      } else if (distance > stop) {
+        // 玩家步行 85/秒、跑步 255/秒：跟随速度必须分档，落后越多追得越快，否则永远跟不上
+        const speed = distance > 120 ? 260 : distance > 40 ? 170 : 92;
+        const step = Math.min(delta, .05) * speed;
         const collision = stage.userData.feudalworldCollision as WorldCollision;
         const next = moveInWorld(root.position.x, root.position.z, dx / distance * step, dz / distance * step, 3, collision, root.position.y);
         moving = Math.hypot(next.x-root.position.x, next.z-root.position.z) > .001;

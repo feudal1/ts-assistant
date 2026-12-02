@@ -191,40 +191,152 @@ export function AiCompanion({ player, stage, command, onStatus, modelPath }: {
     let alive = true, busy = false;
     let timer: ReturnType<typeof setTimeout>;
     const controller = new AbortController();
+    let gameBuddyOnline = false;
+    let gameBuddyEverOnline = false;
+    let gameBuddyOfflineSince = 0;
     const canThink = () => context.current.stage?.userData.feudalworldBuiltin === true && !document.hidden;
+    const markGameBuddyOffline = () => {
+      gameBuddyOnline = false;
+      if (!gameBuddyOfflineSince) gameBuddyOfflineSince = Date.now();
+    };
+    const markGameBuddyOnline = () => {
+      gameBuddyOnline = true;
+      gameBuddyEverOnline = true;
+      gameBuddyOfflineSince = 0;
+    };
+    const gameBuddyStartupGrace = () => !gameBuddyEverOnline && gameBuddyOfflineSince > 0 && Date.now() - gameBuddyOfflineSince < 30_000;
+    const roundedPosition = (object: THREE.Object3D) => ({
+      x: Number(object.position.x.toFixed(2)),
+      y: Number(object.position.y.toFixed(2)),
+      z: Number(object.position.z.toFixed(2)),
+    });
+    const jumpOnce = () => {
+      if (modelPath !== HEXAPOD_COMPANION && !carOf(context.current.body.root)) {
+        jump.current.velocity = 66;
+        jump.current.offset = Math.max(jump.current.offset, 0.01);
+      }
+      action.current = "wait";
+    };
+    const exploreNearPlayer = () => {
+      target.current.copy(context.current.player.position).add(new THREE.Vector3(Math.random() * 60 - 30, 0, Math.random() * 60 - 30));
+      action.current = "explore";
+    };
+    // 用户最近一次明确指令锁定的行动：自主思考（无用户消息的周期决策）不许覆盖，
+    // 否则「跟着我」几分钟后被 AI 自己的下一轮决策改成 wait/explore，跟随就断了。
+    let standingOrder: Decision["action"] | null = null;
+    const applyGameBuddyCommands = (commands: unknown, fromUserMessage: boolean) => {
+      if (!Array.isArray(commands)) return;
+      if (!fromUserMessage && standingOrder !== null) {
+        action.current = standingOrder;
+        return;
+      }
+      for (const item of commands) {
+        const name = String((item as { action?: unknown } | null)?.action ?? "").trim().toLowerCase();
+        if (name === "follow") action.current = "follow";
+        else if (name === "wait" || name === "stop") action.current = "wait";
+        else if (name === "explore" || name === "wander") exploreNearPlayer();
+        else if (name === "jump") jumpOnce();
+        if (fromUserMessage && ["follow", "wait", "stop", "explore", "wander"].includes(name)) {
+          standingOrder = name === "stop" ? "wait" : name === "wander" ? "explore" : name as Decision["action"];
+        }
+      }
+    };
+    const gameBuddyState = (message?: string) => {
+      const current = context.current;
+      const playerCar = carOf(current.player);
+      const companionCar = carOf(current.body.root);
+      return {
+        you: {
+          pos: roundedPosition(current.player),
+          in_vehicle: Boolean(playerCar),
+          health: 100,
+        },
+        ped: {
+          pos: roundedPosition(current.body.root),
+          in_vehicle: Boolean(companionCar),
+          action: action.current,
+        },
+        context: {
+          source: "feudalworld",
+          scene: current.stage?.userData.feudalworldBuiltin ? "河湾小镇" : "当前场景",
+          same_vehicle: Boolean(playerCar && companionCar && playerCar.car === companionCar.car),
+          vehicle: playerCar ? "赛车" : null,
+          model: modelPath,
+          units: "FeudalWorld 世界单位；x/z 为水平坐标，y 为高度",
+        },
+        events: message ? [{ type: "user_text", text: message }] : [],
+      };
+    };
+    const decideGameBuddy = async (message: string | undefined, current: typeof context.current) => {
+      const response = await fetch("/api/game-buddy/aiped-state", {
+        method: "POST", headers: { "Content-Type": "application/json" }, signal: controller.signal,
+        body: JSON.stringify(gameBuddyState(message)),
+      });
+      const data = await response.json() as { online?: boolean; say?: string; commands?: unknown; message?: string };
+      if (!response.ok || data.online === false) {
+        markGameBuddyOffline();
+        return false;
+      }
+      markGameBuddyOnline();
+      if (!alive) return true;
+      applyGameBuddyCommands(data.commands, Boolean(message));
+      const text = String(data.say ?? "").trim();
+      if (text) {
+        setSay(text);
+        history.current = [...history.current, `小伴：${text}`].slice(-8);
+        current.onStatus(`AI陪玩 · ${text}`);
+      } else if (message) {
+        current.onStatus("AI陪玩已收到");
+      }
+      return true;
+    };
+    const decideLocal = async (message: string | undefined, current: typeof context.current) => {
+      const hexapod = modelPath === HEXAPOD_COMPANION;
+      const response = await fetch("/api/endfield/companion", {
+        method: "POST", headers: { "Content-Type": "application/json" }, signal: controller.signal,
+        body: JSON.stringify({ player: current.player.position, companion: current.body.root.position,
+          identity: hexapod ? "hexapod" : "companion", scene: current.stage?.userData.feudalworldBuiltin ? "河湾小镇" : "当前场景",
+          playerInVehicle: Boolean(carOf(current.player)), companionInVehicle: Boolean(carOf(current.body.root)),
+          image: message ? current.captureView() : undefined,
+          previousAction: action.current, message, history: history.current }),
+      });
+      const data = await response.json() as Decision & { message?: string };
+      if (!response.ok) throw new Error(data.message || `HTTP ${response.status}`);
+      if (!alive) return;
+      if (!message && standingOrder !== null) {
+        // 自主思考只允许说话，不许擅自改变用户交代过的行动
+        action.current = standingOrder;
+      } else {
+        action.current = data.action;
+        if (data.action === "jump") jumpOnce();
+        if (data.action === "explore") exploreNearPlayer();
+        if (message) standingOrder = data.action === "jump" ? "wait" : data.action;
+      }
+      const text = stickerText(data.say, data.sticker);
+      setSay(text);
+      history.current = [...history.current, `小伴：${data.say}（${data.action}）`].slice(-8);
+      current.onStatus(`${data.model || "AI"} · ${text}`);
+    };
     const decide = async (message?: string) => {
-      if (!canThink() || (!message && action.current !== "follow")) return;
+      if (!canThink()) return;
       if (busy) { if (message) pending.current = message; return; }
       busy = true;
       clearTimeout(timer);
       const current = context.current;
-      current.onStatus("小伴思考中…");
+      if (message) {
+        current.onStatus("小伴思考中…");
+        history.current = [...history.current, `用户：${message}`].slice(-8);
+      }
       try {
-        const hexapod = modelPath === HEXAPOD_COMPANION;
-        const response = await fetch("/api/endfield/companion", {
-          method: "POST", headers: { "Content-Type": "application/json" }, signal: controller.signal,
-          body: JSON.stringify({ player: current.player.position, companion: current.body.root.position,
-            identity: hexapod ? "hexapod" : "companion", scene: current.stage?.userData.feudalworldBuiltin ? "河湾小镇" : "当前场景",
-            playerInVehicle: Boolean(carOf(current.player)), companionInVehicle: Boolean(carOf(current.body.root)),
-            image: message ? current.captureView() : undefined,
-            previousAction: action.current, message, history: history.current }),
-        });
-        const data = await response.json() as Decision & { message?: string };
-        if (!response.ok) throw new Error(data.message || `HTTP ${response.status}`);
-        if (!alive) return;
-        history.current = [...history.current, ...(message ? [`用户：${message}`] : [])].slice(-8);
-        action.current = data.action;
-        if (data.action === "jump") {
-          if (modelPath !== HEXAPOD_COMPANION && !carOf(current.body.root)) {
-            jump.current.velocity = 66;
-            jump.current.offset = Math.max(jump.current.offset, 0.01);
+        let routed = false;
+        if (modelPath !== HEXAPOD_COMPANION) {
+          try {
+            routed = await decideGameBuddy(message, current);
+          } catch {
+            markGameBuddyOffline();
           }
-          action.current = "wait";
         }
-        if (data.action === "explore") target.current.copy(current.player.position).add(new THREE.Vector3(Math.random() * 60 - 30, 0, Math.random() * 60 - 30));
-        setSay(stickerText(data.say, data.sticker));
-        history.current = [...history.current, `小伴：${data.say}（${data.action}）`].slice(-8);
-        current.onStatus(`${data.model || "AI"} · ${stickerText(data.say, data.sticker)}`);
+        if (!routed && (message || (!gameBuddyStartupGrace() && action.current === "follow"))) await decideLocal(message, current);
       } catch (error) {
         if (alive) { current.onStatus(`小伴暂时无法思考：${error instanceof Error ? error.message : String(error)}`); }
       } finally {
@@ -232,7 +344,7 @@ export function AiCompanion({ player, stage, command, onStatus, modelPath }: {
         if (alive && canThink()) {
           const queued = pending.current; pending.current = undefined;
           if (queued) void decide(queued);
-          else if (action.current === "follow") timer = setTimeout(() => void decide(), 20000);
+          else timer = setTimeout(() => void decide(), gameBuddyOnline || gameBuddyStartupGrace() ? 3000 : 20000);
         }
       }
     };
