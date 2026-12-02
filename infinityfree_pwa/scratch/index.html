@@ -1,7 +1,7 @@
 <!doctype html>
 <!--
   每日两题草稿纸：B站互动视频配套手写草稿页。
-  ?v=2026-11-19&q=1 → 每天每题一张独立草稿纸；?q=1/2 页头可互切。
+  ?v=2026-11-19&q=1 → 每天每题一张独立草稿纸；页头可切日期（前一天/后一天/日历）和 q=1/2 题。
   「题目」面板列当天题卡（管线每天 FTP 传 q/<日期>/q1.png q2.png），
   点一下或拖到纸面 = 悬浮题卡层（可拖可缩放可关，橡皮擦不掉，存图时合进 PNG）。
   笔迹与题卡摆放只存访客 localStorage，服务器不写数据。
@@ -21,8 +21,10 @@
   #bar { display:flex; align-items:center; gap:6px; padding:6px 8px;
     background:#141a2a; color:#f6f1e8; flex-wrap:wrap; user-select:none; }
   #bar .t { font-size:14px; font-weight:600; margin-right:2px; white-space:nowrap; }
-  #bar .qs { font-size:12px; color:#b0b8cc; white-space:nowrap; }
+  #bar .qs { font-size:12px; color:#b0b8cc; white-space:nowrap; display:inline-flex; align-items:center; }
   #bar .qs a { color:#e3b97e; text-decoration:none; margin-left:6px; }
+  #bar .qs input[type="date"] { width:124px; margin:0 5px 0 8px; border:1px solid #3a4258;
+    border-radius:6px; background:#1e2536; color:#f6f1e8; padding:3px 4px; font-size:12px; }
   #bar .sp { flex:1; }
   .btn { border:1px solid #3a4258; background:#1e2536; color:#f6f1e8;
     border-radius:7px; padding:6px 10px; font-size:13px; cursor:pointer; }
@@ -69,6 +71,9 @@
 <body>
 <div id="bar">
   <span class="t" id="title">草稿纸</span>
+  <span class="qs" id="ds" style="display:none">
+    <a id="prevday" href="#">←前一天</a><input id="daypick" type="date" aria-label="选择日期"><a id="nextday" href="#">后一天→</a>
+  </span>
   <span class="qs" id="qs"></span>
   <button class="btn" id="qbtn" style="display:none">题目</button>
   <span class="sp"></span>
@@ -90,6 +95,37 @@
   var q = (P.get("q") || "").replace(/[^\w-]/g, "").slice(0, 8) || "1";
   var KEY = "scratchpad:" + v + ":" + q;
   var CARD_KEY = KEY + ":cards";
+  var DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+  function pad2(n) { return (n < 10 ? "0" : "") + n; }
+  function fmtDate(d) { return d.getFullYear() + "-" + pad2(d.getMonth() + 1) + "-" + pad2(d.getDate()); }
+  function parseDate(s) {
+    var m = DATE_RE.exec(s);
+    if (!m) return null;
+    var parts = s.split("-");
+    return new Date(Number(parts[0]), Number(parts[1]) - 1, Number(parts[2]));
+  }
+  function addDays(d, n) {
+    var out = new Date(d.getFullYear(), d.getMonth(), d.getDate());
+    out.setDate(out.getDate() + n);
+    return out;
+  }
+  function dateUrl(dstr) { return "?v=" + dstr + "&q=" + encodeURIComponent(q); }
+
+  // 日期切换：前/后一天一键翻，日历框可跳任意日期；换日期后仍留在当前题号。
+  if (DATE_RE.test(v)) {
+    var curDate = parseDate(v);
+    var ds = document.getElementById("ds");
+    var daypick = document.getElementById("daypick");
+    ds.style.display = "";
+    daypick.value = v;
+    document.getElementById("prevday").href = dateUrl(fmtDate(addDays(curDate, -1)));
+    document.getElementById("nextday").href = dateUrl(fmtDate(addDays(curDate, 1)));
+    daypick.addEventListener("change", function () {
+      if (DATE_RE.test(daypick.value) && daypick.value !== v) location.href = dateUrl(daypick.value);
+      else daypick.value = v;
+    });
+  }
 
   document.getElementById("title").textContent =
     "草稿纸 · " + (v === "misc" ? "自由" : v) + " · 第 " + q + " 题";
