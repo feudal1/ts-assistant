@@ -1,4 +1,4 @@
-import { useMemo, useState, type CSSProperties } from "react";
+import { useMemo, useRef, useState, type CSSProperties } from "react";
 import ModelPicker from "./ModelPicker";
 import MathText from "./MathText";
 import { requestRootTab } from "./rootTabs";
@@ -14,12 +14,12 @@ const DIFFICULTY_LABEL: Record<MechChallengeDifficulty, string> = {
 };
 
 const PRESETS = [
-  { label: "四杆轨迹", text: "平面四杆机构连杆点的闭合轨迹" },
-  { label: "近似直线", text: "执行端一段近似直线运动，可用于导向或送料" },
-  { label: "间歇停顿", text: "轨迹中带近似停顿段或低速段" },
-  { label: "足端轨迹", text: "步行机器人足端轨迹，前进段近似平直、回程抬高" },
-  { label: "凸轮需求", text: "由从动件位移轨迹反推凸轮建模需求" },
-  { label: "书写曲线", text: "机构末端描出字母、花瓣或闭合曲线" },
+  { label: "螺旋轨迹", text: "圆柱螺旋线轨迹，旋转同时匀速升降" },
+  { label: "空间8字", text: "执行端走空间8字或立体李萨如曲线" },
+  { label: "倾斜闭合环", text: "倾斜平面上的闭合椭圆环轨迹" },
+  { label: "足端轨迹", text: "步行机器人足端空间轨迹，前进段平直、回程抬高" },
+  { label: "拾放轨迹", text: "机械臂/机构末端拾放轨迹，升降+平移+转向复合" },
+  { label: "空间凸轮", text: "空间凸轮从动件端点的三维摆动轨迹" },
 ];
 
 const card: CSSProperties = {
@@ -75,7 +75,7 @@ function challengeText(c: MechChallenge): string {
     c.trajectory.equation ? `方程/几何描述：${c.trajectory.equation}` : "",
     c.trajectory.direction ? `方向：${c.trajectory.direction}` : "",
     c.trajectory.phase ? `相位/时间：${c.trajectory.phase}` : "",
-    `采样点（mm）：${c.trajectory.points.map((p) => `(${p.x}, ${p.y})`).join(" → ")}`,
+    `采样点（mm）：${c.trajectory.points.map((p) => `(${p.x}, ${p.y}, ${p.z ?? 0})`).join(" → ")}`,
     "",
     `## 约束`,
     ...c.constraints.map((x, i) => `${i + 1}. ${x}`),
@@ -90,69 +90,125 @@ function challengeText(c: MechChallenge): string {
 }
 
 function TrajectoryPlot({ points, closed }: { points: MechTrajectoryPoint[]; closed: boolean }) {
+  const [view, setView] = useState({ yaw: 0.72, pitch: 0.58 });
+  const dragRef = useRef<{ x: number; y: number } | null>(null);
+
   const plot = useMemo(() => {
     const w = 680;
-    const h = 390;
-    const pad = 42;
-    let minX = Math.min(...points.map((p) => p.x));
-    let maxX = Math.max(...points.map((p) => p.x));
-    let minY = Math.min(...points.map((p) => p.y));
-    let maxY = Math.max(...points.map((p) => p.y));
-    if (maxX - minX < 1) { minX -= 1; maxX += 1; }
-    if (maxY - minY < 1) { minY -= 1; maxY += 1; }
-    const spanX = maxX - minX;
-    const spanY = maxY - minY;
-    const scale = Math.min((w - pad * 2) / spanX, (h - pad * 2) / spanY);
-    const cx = (minX + maxX) / 2;
-    const cy = (minY + maxY) / 2;
-    const sx = (x: number) => w / 2 + (x - cx) * scale;
-    const sy = (y: number) => h / 2 - (y - cy) * scale;
-    const pts = points.map((p) => ({ ...p, px: sx(p.x), py: sy(p.y) }));
-    const poly = pts.map((p) => `${p.px.toFixed(1)},${p.py.toFixed(1)}`).join(" ");
-    return { w, h, pad, minX, maxX, minY, maxY, sx, sy, pts, poly };
-  }, [points]);
+    const h = 400;
+    const pts3 = points.map((p) => ({ x: p.x, y: p.y, z: p.z ?? 0 }));
+    const minX = Math.min(...pts3.map((p) => p.x));
+    const maxX = Math.max(...pts3.map((p) => p.x));
+    const minY = Math.min(...pts3.map((p) => p.y));
+    const maxY = Math.max(...pts3.map((p) => p.y));
+    const minZ = Math.min(...pts3.map((p) => p.z));
+    const maxZ = Math.max(...pts3.map((p) => p.z));
+    const cx0 = (minX + maxX) / 2;
+    const cy0 = (minY + maxY) / 2;
+    const cz0 = (minZ + maxZ) / 2;
+    const span = Math.max(maxX - minX, maxY - minY, maxZ - minZ, 1);
+    // 包围盒比轨迹本身大半圈，缩放按包围盒+余量算
+    const scale = (Math.min(w, h) - 96) / (span * 1.45);
+    const cyaw = Math.cos(view.yaw);
+    const syaw = Math.sin(view.yaw);
+    const cp = Math.cos(view.pitch);
+    const sp = Math.sin(view.pitch);
+    const project = (x: number, y: number, z: number) => {
+      const dx = x - cx0;
+      const dy = y - cy0;
+      const dz = z - cz0;
+      const x1 = dx * cyaw - dy * syaw;
+      const y1 = dx * syaw + dy * cyaw;
+      const y2 = y1 * cp - dz * sp;
+      const z2 = y1 * sp + dz * cp;
+      return { sx: w / 2 + x1 * scale, sy: h / 2 - z2 * scale, depth: y2 };
+    };
+    const pts = pts3.map((p) => ({ ...p, ...project(p.x, p.y, p.z) }));
+    // 底面投影（阴影）：把每个点压到 minZ 平面
+    const shadow = pts3.map((p) => project(p.x, p.y, minZ));
+    // 包围盒：底面矩形 + 四角竖边，给三维参照
+    const bx = [minX - span * 0.08, maxX + span * 0.08];
+    const by = [minY - span * 0.08, maxY + span * 0.08];
+    const bz = [minZ - span * 0.08, maxZ + span * 0.08];
+    const corner = (xi: number, yi: number, zi: number) => project(bx[xi], by[yi], bz[zi]);
+    const bottom = [corner(0, 0, 0), corner(1, 0, 0), corner(1, 1, 0), corner(0, 1, 0)];
+    const top = [corner(0, 0, 1), corner(1, 0, 1), corner(1, 1, 1), corner(0, 1, 1)];
+    // 坐标轴：原点沿三轴画 40mm 左右的轴线
+    const axisLen = span * 0.45;
+    const o = project(0, 0, 0);
+    const ax = project(axisLen, 0, 0);
+    const ay = project(0, axisLen, 0);
+    const az = project(0, 0, axisLen);
+    return { w, h, pts, shadow, bottom, top, o, ax, ay, az, spanX: maxX - minX, spanY: maxY - minY, spanZ: maxZ - minZ };
+  }, [points, view]);
 
   if (!points.length) return null;
-  const xAxisY = plot.minY <= 0 && plot.maxY >= 0 ? plot.sy(0) : null;
-  const yAxisX = plot.minX <= 0 && plot.maxX >= 0 ? plot.sx(0) : null;
   const first = plot.pts[0];
-  const last = plot.pts[plot.pts.length - 1];
+  const pathPoints = `${plot.pts.map((p) => `${p.sx.toFixed(1)},${p.sy.toFixed(1)}`).join(" ")}${closed && first ? ` ${first.sx.toFixed(1)},${first.sy.toFixed(1)}` : ""}`;
+  const shadowPoints = `${plot.shadow.map((p) => `${p.sx.toFixed(1)},${p.sy.toFixed(1)}`).join(" ")}${closed && plot.shadow[0] ? ` ${plot.shadow[0].sx.toFixed(1)},${plot.shadow[0].sy.toFixed(1)}` : ""}`;
+  const boxLine = (a: { sx: number; sy: number }, b: { sx: number; sy: number }, key: string) => (
+    <line key={key} x1={a.sx} y1={a.sy} x2={b.sx} y2={b.sy} stroke="#ddd3ec" strokeWidth="1" />
+  );
 
   return (
-    <svg viewBox={`0 0 ${plot.w} ${plot.h}`} style={{ display: "block", width: "100%", height: "auto", background: "#fbfaff", borderRadius: 10 }}>
-      <defs>
-        <marker id="mech-traj-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
-          <path d="M 0 0 L 10 5 L 0 10 z" fill={ACCENT} />
-        </marker>
-      </defs>
-      {Array.from({ length: 9 }, (_, i) => {
-        const x = plot.pad + ((plot.w - plot.pad * 2) / 8) * i;
-        return <line key={`v${i}`} x1={x} y1={plot.pad} x2={x} y2={plot.h - plot.pad} stroke="#eee7f8" strokeWidth="1" />;
-      })}
-      {Array.from({ length: 7 }, (_, i) => {
-        const y = plot.pad + ((plot.h - plot.pad * 2) / 6) * i;
-        return <line key={`h${i}`} x1={plot.pad} y1={y} x2={plot.w - plot.pad} y2={y} stroke="#eee7f8" strokeWidth="1" />;
-      })}
-      {xAxisY != null ? <line x1={plot.pad} y1={xAxisY} x2={plot.w - plot.pad} y2={xAxisY} stroke="#b8a8d4" strokeWidth="1.4" /> : null}
-      {yAxisX != null ? <line x1={yAxisX} y1={plot.pad} x2={yAxisX} y2={plot.h - plot.pad} stroke="#b8a8d4" strokeWidth="1.4" /> : null}
-      <polyline
-        points={`${plot.poly}${closed && first && last ? ` ${first.px.toFixed(1)},${first.py.toFixed(1)}` : ""}`}
-        fill="none"
-        stroke={ACCENT}
-        strokeWidth="3"
-        strokeLinejoin="round"
-        strokeLinecap="round"
-        markerEnd="url(#mech-traj-arrow)"
-      />
-      {plot.pts.map((p, i) => (
-        <g key={`${p.x}-${p.y}-${i}`}>
-          <circle cx={p.px} cy={p.py} r={i === 0 ? 5.5 : 3.6} fill={i === 0 ? "#2a9d68" : i === plot.pts.length - 1 ? "#d94f5c" : "#fff"} stroke={i === 0 ? "#1d744c" : ACCENT} strokeWidth="1.8" />
-          {i === 0 ? <text x={p.px + 8} y={p.py - 8} fontSize="12" fill="#1d744c" fontWeight="700">起点</text> : null}
-        </g>
-      ))}
-      <text x={plot.pad} y={22} fontSize="12" fill="#756790">目标轨迹采样（单位 mm，按运动顺序连线）</text>
-      <text x={plot.w - plot.pad - 120} y={plot.h - 14} fontSize="12" fill="#756790">x范围 {plot.minX.toFixed(0)}~{plot.maxX.toFixed(0)}</text>
-    </svg>
+    <div>
+      <svg
+        viewBox={`0 0 ${plot.w} ${plot.h}`}
+        style={{ display: "block", width: "100%", height: "auto", background: "#fbfaff", borderRadius: 10, cursor: "grab", touchAction: "none", userSelect: "none" }}
+        onPointerDown={(e) => {
+          dragRef.current = { x: e.clientX, y: e.clientY };
+          (e.target as Element).setPointerCapture?.(e.pointerId);
+        }}
+        onPointerMove={(e) => {
+          const d = dragRef.current;
+          if (!d) return;
+          const dx = e.clientX - d.x;
+          const dy = e.clientY - d.y;
+          dragRef.current = { x: e.clientX, y: e.clientY };
+          setView((v) => ({ yaw: v.yaw + dx * 0.009, pitch: Math.max(-1.45, Math.min(1.45, v.pitch + dy * 0.009)) }));
+        }}
+        onPointerUp={() => { dragRef.current = null; }}
+        onPointerLeave={() => { dragRef.current = null; }}
+      >
+        <defs>
+          <marker id="mech-traj-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+            <path d="M 0 0 L 10 5 L 0 10 z" fill={ACCENT} />
+          </marker>
+        </defs>
+        {plot.bottom.map((p, i) => boxLine(p, plot.bottom[(i + 1) % 4], `b${i}`))}
+        {plot.top.map((p, i) => boxLine(p, plot.top[(i + 1) % 4], `t${i}`))}
+        {plot.bottom.map((p, i) => boxLine(p, plot.top[i], `v${i}`))}
+        <polyline points={shadowPoints} fill="none" stroke="#c9bcd9" strokeWidth="1.6" strokeDasharray="5 4" strokeLinejoin="round" />
+        <line x1={plot.o.sx} y1={plot.o.sy} x2={plot.ax.sx} y2={plot.ax.sy} stroke="#d95f5f" strokeWidth="1.5" />
+        <line x1={plot.o.sx} y1={plot.o.sy} x2={plot.ay.sx} y2={plot.ay.sy} stroke="#4e9e5f" strokeWidth="1.5" />
+        <line x1={plot.o.sx} y1={plot.o.sy} x2={plot.az.sx} y2={plot.az.sy} stroke="#4a7fd6" strokeWidth="1.5" />
+        <text x={plot.ax.sx + 4} y={plot.ax.sy} fontSize="11" fill="#d95f5f" fontWeight="700">x</text>
+        <text x={plot.ay.sx + 4} y={plot.ay.sy} fontSize="11" fill="#4e9e5f" fontWeight="700">y</text>
+        <text x={plot.az.sx + 4} y={plot.az.sy} fontSize="11" fill="#4a7fd6" fontWeight="700">z</text>
+        <polyline
+          points={pathPoints}
+          fill="none"
+          stroke={ACCENT}
+          strokeWidth="3"
+          strokeLinejoin="round"
+          strokeLinecap="round"
+          markerEnd="url(#mech-traj-arrow)"
+        />
+        {plot.pts.map((p, i) => (
+          <g key={`${p.x}-${p.y}-${p.z}-${i}`}>
+            <circle cx={p.sx} cy={p.sy} r={i === 0 ? 5.5 : 3.6} fill={i === 0 ? "#2a9d68" : i === plot.pts.length - 1 ? "#d94f5c" : "#fff"} stroke={i === 0 ? "#1d744c" : ACCENT} strokeWidth="1.8" />
+            {i === 0 ? <text x={p.sx + 8} y={p.sy - 8} fontSize="12" fill="#1d744c" fontWeight="700">起点</text> : null}
+          </g>
+        ))}
+        <text x={14} y={20} fontSize="12" fill="#756790">三维目标轨迹（按住拖动旋转视角，虚线为底面投影）</text>
+        <text x={plot.w - 14} y={plot.h - 12} textAnchor="end" fontSize="12" fill="#756790">
+          跨度 x {plot.spanX.toFixed(0)} / y {plot.spanY.toFixed(0)} / z {plot.spanZ.toFixed(0)} mm
+        </text>
+      </svg>
+      <div style={{ marginTop: 7, fontSize: 11, fontFamily: "Consolas, monospace", color: "#8a7d9e", lineHeight: 1.7, wordBreak: "break-all" }}>
+        {plot.pts.map((p, i) => `${i + 1}.(${points[i].x}, ${points[i].y}, ${points[i].z ?? 0})`).join("  ")}
+      </div>
+    </div>
   );
 }
 
@@ -226,7 +282,7 @@ export default function MechChallengePage() {
     <div style={{ padding: "16px 20px 46px", maxWidth: 1220, margin: "0 auto" }}>
       <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
         <div style={{ fontSize: 18, fontWeight: 760 }}>AI 机械需求</div>
-        <span style={{ fontSize: 12, color: "#756790" }}>AI 出「机构要完成后什么轨迹」的 Feudal3D 建模任务书</span>
+        <span style={{ fontSize: 12, color: "#756790" }}>AI 出「机构要完成什么三维空间轨迹」的 Feudal3D 建模任务书</span>
         <div style={{ flex: 1 }} />
         <ModelPicker page="quiz" />
         <button type="button" onClick={() => requestRootTab("feudal3d")} style={{ ...btn, background: "#efe7fb", color: ACCENT }}>
@@ -247,7 +303,7 @@ export default function MechChallengePage() {
           <input
             value={requirement}
             onChange={(e) => setRequirement(e.target.value)}
-            placeholder="选填方向，例如：四杆机构连杆点、足端轨迹、近似直线…"
+            placeholder="选填方向，例如：螺旋线、空间8字、机械臂拾放轨迹…"
             style={{ flex: "1 1 340px", minWidth: 220, padding: "8px 10px", borderRadius: 8, border: "1px solid #d7cdeb", font: "inherit", fontSize: 13 }}
           />
           <button type="button" disabled={busy} onClick={() => void generate()} style={{ ...btn, background: busy ? "#b9a9cf" : ACCENT, color: "#fff", padding: "9px 18px" }}>
@@ -268,7 +324,7 @@ export default function MechChallengePage() {
       {!current ? (
         <div style={{ ...card, marginTop: 14, padding: "42px 24px", textAlign: "center", color: "#756790" }}>
           <div style={{ fontSize: 17, fontWeight: 700, color: "#493a66" }}>还没有题目</div>
-          <div style={{ marginTop: 8, fontSize: 13 }}>点上方按钮，让 AI 出一份带目标轨迹、约束和验收标准的机械建模需求。</div>
+          <div style={{ marginTop: 8, fontSize: 13 }}>点上方按钮，让 AI 出一份带三维空间目标轨迹、约束和验收标准的机械建模需求。</div>
         </div>
       ) : (
         <div style={{ display: "flex", flexWrap: "wrap", gap: 14, marginTop: 14, alignItems: "flex-start" }}>

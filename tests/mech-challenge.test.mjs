@@ -13,14 +13,14 @@ const base = {
     type: "闭合卵形曲线",
     equation: "x=80cosθ，y=45sinθ+18sin2θ",
     points: [
-      { x: 80, y: 0 },
-      { x: 56, y: 38 },
-      { x: 0, y: 45 },
-      { x: -56, y: 38 },
-      { x: -80, y: 0 },
-      { x: -56, y: -38 },
-      { x: 0, y: -45 },
-      { x: 56, y: -38 },
+      { x: 80, y: 0, z: 0 },
+      { x: 56, y: 38, z: 15 },
+      { x: 0, y: 45, z: 30 },
+      { x: -56, y: 38, z: 15 },
+      { x: -80, y: 0, z: 0 },
+      { x: -56, y: -38, z: -15 },
+      { x: 0, y: -45, z: -30 },
+      { x: 56, y: -38, z: -15 },
     ],
     direction: "逆时针",
     phase: "曲柄一周完成一遍",
@@ -53,19 +53,32 @@ test("机械轨迹需求必须有足够采样点和验收标准", () => {
   );
 });
 
-test("轨迹点过滤非法值并限制坐标范围，兼容 [x,y] 数组格式", () => {
+test("轨迹点过滤非法值并限制坐标范围，兼容 [x,y,z] 数组格式", () => {
   const c = finalizeMechChallenge({
     ...base,
     trajectory: {
       ...base.trajectory,
       points: [
-        ...base.trajectory.points.slice(0, 6).map((p) => [p.x, p.y]),
-        { x: "bad", y: 10 },
-        [999, -999],
+        ...base.trajectory.points.slice(0, 6).map((p) => [p.x, p.y, p.z]),
+        { x: "bad", y: 10, z: 5 },
+        [999, -999, 999],
       ],
     },
   });
   const last = c.trajectory.points[c.trajectory.points.length - 1];
-  assert.deepEqual(last, { x: 500, y: -500 });
-  assert.equal(c.trajectory.points.some((p) => !Number.isFinite(p.x) || !Number.isFinite(p.y)), false);
+  assert.deepEqual(last, { x: 500, y: -500, z: 500 });
+  assert.equal(c.trajectory.points.some((p) => !Number.isFinite(p.x) || !Number.isFinite(p.y) || !Number.isFinite(p.z)), false);
+});
+
+test("平面二维轨迹被拒绝：z 向跨度不足", () => {
+  assert.throws(
+    () => finalizeMechChallenge({
+      ...base,
+      trajectory: {
+        ...base.trajectory,
+        points: base.trajectory.points.map((p) => ({ x: p.x, y: p.y, z: 0 })),
+      },
+    }),
+    /不是三维/,
+  );
 });

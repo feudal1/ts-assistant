@@ -2,7 +2,7 @@ import { fetchChatApi } from "./chatProxyUrl";
 
 export type MechChallengeDifficulty = "easy" | "medium" | "hard";
 
-export type MechTrajectoryPoint = { x: number; y: number };
+export type MechTrajectoryPoint = { x: number; y: number; z?: number };
 
 export type MechChallenge = {
   id: string;

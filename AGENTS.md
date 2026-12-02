@@ -183,7 +183,7 @@
 ## AI 机械需求（轨迹建模题）
 
 - 页面「AI 机械需求」= `src/MechChallengePage.tsx`（页签 id `mechChallenge`，路径 `/mech-challenge`）；前端 API `src/mechChallengeApi.ts`；服务端 `server/mechChallenge.mjs`（chat-proxy 挂 `POST /api/mech-challenge/generate`）。
-- 生成内容不是笔试题，而是 Feudal3D 建模任务书：目标轨迹坐标系/类型/方程/正好 8 个有序二维采样点（服务端兼容对象/[x,y] 并清洗）、主动输入、设计约束、交付物、量化验收标准；提示与参考实现方向默认折叠，避免直接泄题。出题模型复用「模型设置」quiz 链候选，但在 `mechChallenge.mjs` 内跨供应商小并发竞速、只接受 JSON 解析与字段校验通过的赢家（2026-12-02：串行 `chatWithFallback` 最坏会连续等免费模型超时，接口卡数分钟；不要把这页改回纯串行）。
+- 生成内容不是笔试题，而是 Feudal3D 建模任务书：三维空间目标轨迹（坐标系/类型/参数方程/正好 8 个有序三维采样点，服务端兼容对象/[x,y,z] 并清洗，**x/y/z 三向跨度不足 5mm 的平面轨迹直接判不合格重出**——2026-12-02 用户明确嫌二维平面题太简单）、主动输入、设计约束、交付物、量化验收标准；提示与参考实现方向默认折叠，避免直接泄题。出题模型复用「模型设置」quiz 链候选，但在 `mechChallenge.mjs` 内跨供应商小并发竞速、只接受 JSON 解析与字段校验通过的赢家（串行 `chatWithFallback` 最坏会连续等免费模型超时，接口卡数分钟；不要把这页改回纯串行）。页面轨迹图是 SVG 手写三维投影（可拖动旋转 + 底面投影虚线 + 包围盒），不引 three.js。
 - 出题历史只存浏览器 `localStorage mech-challenge-history-v1`（最多 20 条），避免重复靠请求里的 `avoidTitles`；页面可直接跳 Feudal3D 建模。
 - 自验：`node --test tests/mech-challenge.test.mjs`、`npx tsx --test tests/root-tab-paths.test.ts`、`npx vite build`。
 
