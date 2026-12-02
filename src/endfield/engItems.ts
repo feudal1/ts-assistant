@@ -12,7 +12,7 @@ import type { ItemRamp } from "./itemRamps";
 
 const UP = new THREE.Vector3(0, 1, 0);
 
-type Built = { geometry: THREE.BufferGeometry; ramp: ItemRamp };
+type Built = { geometry: THREE.BufferGeometry; ramp?: ItemRamp };
 
 /** 斜靠木梯：高 32（≈2.5m），水平前伸 15，≈65° 陡梯。 */
 function ladderGeometry(): Built {
@@ -258,6 +258,45 @@ function impactWallGeometry(): THREE.BufferGeometry {
   return geometry;
 }
 
+/** 四足驾驶台物品 key：本质就是一把椅子；落到四足附近时吸附到机器人背上。 */
+export const DRIVING_SEAT_KEY = "eng-driving-seat";
+
+/** 驾驶台椅子：中心立柱式座椅（座面约 y=4.8，角色高约 20）。
+ * 底部窄底座正好落在四足背架上，吸附时不像普通四腿椅那样跨空。 */
+function drivingSeatGeometry(): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [];
+  const add = (g: THREE.BufferGeometry, color: string, x: number, y: number, z: number) => {
+    g.translate(x, y, z);
+    tintGeometry(g, color);
+    parts.push(g);
+  };
+  const wood = "#765538";
+  const dark = "#4d3828";
+  const cushion = "#365f66";
+  const metal = "#59636a";
+  // 背架底座 + 中心立柱：底面 y=0，安装时直接贴在四足躯干顶面。
+  add(new THREE.BoxGeometry(3.1, 0.34, 2.2), metal, 0, 0.17, 0);
+  add(new THREE.BoxGeometry(1.05, 3.9, 1.05), dark, 0, 2.12, -0.15);
+  add(new THREE.BoxGeometry(1.55, 0.45, 1.55), metal, 0, 4.0, -0.1);
+  // 座面、软垫与靠背后板；椅背朝局部 -Z，人物坐上面向 +Z。
+  add(new THREE.BoxGeometry(5.5, 0.65, 4.3), dark, 0, 4.25, 0);
+  add(new THREE.BoxGeometry(5.15, 0.45, 3.95), cushion, 0, 4.8, 0.08);
+  const back = new THREE.BoxGeometry(5.5, 5.0, 0.58);
+  back.rotateX(-0.1);
+  add(back, wood, 0, 7.15, -2.05);
+  add(new THREE.BoxGeometry(4.6, 0.5, 0.34), cushion, 0, 7.2, -1.72);
+  // 两侧矮扶手，视觉上能确认这是「驾驶位」，但仍只是一把椅子。
+  for (const sx of [-1, 1]) {
+    add(new THREE.BoxGeometry(0.45, 1.7, 0.45), wood, sx * 2.55, 5.55, -1.45);
+    add(new THREE.BoxGeometry(0.45, 0.38, 3.25), wood, sx * 2.55, 6.35, -0.1);
+  }
+  const geometry = mergeGeometries(parts, false);
+  parts.forEach((g) => g.dispose());
+  if (!geometry) throw new Error("驾驶台几何合并失败");
+  seatOnGround(geometry);
+  return geometry;
+}
+
 /** 电梯井段的默认高度（也是叠放吸附的层高）：轿厢立柱顶到这。手持时 LB/RB 可拉高/压低。 */
 export const ELEVATOR_SHAFT = 24;
 
@@ -353,6 +392,7 @@ export function engItemList(): Feudal3dItem[] {
     ["eng-ramp", "斜坡板", rampBoardGeometry()],
     ["eng-platform", "木平台", platformGeometryAt(PLATFORM_W, PLATFORM_L)],
     ["eng-glass-platform", "玻璃平台", glassPlatformGeometryAt(PLATFORM_W, PLATFORM_L)],
+    [DRIVING_SEAT_KEY, "驾驶台", { geometry: drivingSeatGeometry() }],
     ["eng-elevator", "电梯", elevatorGeometryAt(ELEVATOR_SHAFT)],
   ];
   list = defs.map(([id, name, built]) => {

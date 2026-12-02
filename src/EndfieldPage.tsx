@@ -24,13 +24,13 @@ import { VillageResidents } from "./feudalworld/VillageResidents";
 import { fetchEndfieldWeapons, fetchFeudal3dItems, invalidateFeudal3dGeometry, itemThumbnailUrl, loadFeudal3dItemGeometry, loadFeudal3dProjectGeometry, loadFeudal3dProjectModel, loadPropGeometry, loadPropMap, loadWeaponGeometry, loadWeaponMap, FEUDAL3D_MM_TO_UNIT, type Feudal3dAssemblyData, type Feudal3dItem, type Feudal3dSubPart } from "./endfield/feudal3dItems";
 import { applyMotorAngle, motorChainDepth, type AssemblyMotor } from "./feudal3dMotor";
 import { worldMatrix } from "./feudal3dNative";
-import { ELEVATOR_SHAFT, PLATFORM_L, PLATFORM_W, RANGE_GUN_KEY, RANGE_TARGET_KEY, RANGE_WALL_KEY, engItemGeometry, engItemList, glassPlatformGeometry, liftGeometry, platformGeometry, platformRamp, rangeItemList, trainingGunGeometry } from "./endfield/engItems";
+import { DRIVING_SEAT_KEY, ELEVATOR_SHAFT, PLATFORM_L, PLATFORM_W, RANGE_GUN_KEY, RANGE_TARGET_KEY, RANGE_WALL_KEY, engItemGeometry, engItemList, glassPlatformGeometry, liftGeometry, platformGeometry, platformRamp, rangeItemList, trainingGunGeometry } from "./endfield/engItems";
 import type { WorldRamp } from "./endfield/itemRamps";
 import { getChatProxyDefaultOrigin } from "./chatProxyUrl";
 import { loadFeudal3dProjectPicks } from "./feudal3dProjectFile";
 import { ensureItemThumbnails, renderAndStoreItemThumbnail } from "./endfield/itemThumbnail";
 import { EMPTY_PAD, sampleEndfieldPad, stickSector } from "./endfield/endfieldGamepad";
-import { onQuadChange, quadControl } from "./feudalworld/quadControl";
+import { applyQuadMount, onQuadChange, quadControl, quadMountForDrop, quadMountWorldPosition, setQuadSeatMode, type QuadMount } from "./feudalworld/quadControl";
 import { cameraPoseFor, computeBounds, type ModelBounds } from "./endfield/fitCamera";
 import {
   chooseMotionForModel,
@@ -337,6 +337,8 @@ type ItemOrigin = {
   /** 木平台脚印（eng-platform 专用；缺省 PLATFORM_W/PLATFORM_L），对象菜单「修改长宽」调 */
   boardW?: number;
   boardL?: number;
+  /** 驾驶台吸附在四足机器人背上的局部安装位；有它时物品跟随四足运动 */
+  quadMount?: QuadMount;
 };
 
 /** 装配体子件的显隐状态（partVis 里按序号存） */
@@ -916,7 +918,16 @@ function dropHeldItems(held: HeldItem, anchor: { position: [number, number]; rot
   }
   const { members: _members, ...rest } = held;
   const yaw = rest.key === RANGE_TARGET_KEY || rest.key === RANGE_WALL_KEY ? anchor.rotY + Math.PI : anchor.rotY; // 靶面/记录墙转向放置者，放下就能直接打
-  return [{ id: `placed-${stamp}`, ...rest, position: anchor.position, rotY: yaw, posY }];
+  const quadMount = rest.key === DRIVING_SEAT_KEY ? quadMountForDrop(ax, posY, az) : null;
+  const mountWorld = quadMount ? quadMountWorldPosition(quadMount) : null;
+  return [{
+    id: `placed-${stamp}`,
+    ...rest,
+    position: mountWorld ? [mountWorld[0], mountWorld[2]] as [number, number] : anchor.position,
+    rotY: yaw,
+    posY: mountWorld ? mountWorld[1] : posY,
+    ...(quadMount ? { quadMount } : {}),
+  }];
 }
 
 /** 手持物品放下时的落点：角色面前 4.5 units + 手持挪位偏移，朝向 = 角色朝向 + 手持旋转量（LB/RB 调的）。
@@ -1052,6 +1063,13 @@ function PlacedItemMesh({
       setAssemblyMotionMatrix(meshRef.current, motionFor(item.componentId, item.geomOffset));
     }
     const g = groupRef.current;
+    // 驾驶台吸附态：每帧贴到四足根节点，机器人走动/爬楼梯时椅子跟着真实位姿走。
+    if (g && item.quadMount && applyQuadMount(item.quadMount, g)) {
+      // 逻辑坐标静默跟到当前世界位，拾取/就近浮标/存档不会停在当初放下的位置。
+      item.position[0] = g.position.x;
+      item.position[1] = g.position.z;
+      item.posY = g.position.y;
+    }
     // 靶子中弹反馈：靶面绕支座轻摆并闪一下红
     if (g && item.key === RANGE_TARGET_KEY) {
       const st = (g.userData.targetState ??= { swing: 0, flash: 0 }) as { swing: number; flash: number };
@@ -1816,7 +1834,11 @@ function EndfieldScene({
   }, [model, helper, stage, placedItems]);
   // 四足自机：相机改跟四足、手柄归舵机直控（QuadPanel/手柄 B 开关）
   const [quadSelf, setQuadSelf] = useState(quadControl.selfMode);
-  useEffect(() => onQuadChange(() => setQuadSelf(quadControl.selfMode)), []);
+  const [quadSeat, setQuadSeat] = useState(quadControl.seatMode);
+  useEffect(() => onQuadChange(() => {
+    setQuadSelf(quadControl.selfMode);
+    setQuadSeat(quadControl.seatMode);
+  }), []);
   return (
     <>
       <WhiteBackdrop village={Boolean(stage?.userData.feudalworldBuiltin)} />
@@ -1861,7 +1883,7 @@ function EndfieldScene({
       {model && stage?.userData.feudalworldBuiltin ? <VillageCar player={model} stage={stage} /> : null}
       {stage?.userData.feudalworldBuiltin ? <VillageClassroom stage={stage} /> : null}
       {model && stage?.userData.feudalworldBuiltin && companionEnabled && !companionSleeping ? <AiCompanion player={model} stage={stage} command={companionCommand} onStatus={onCompanionStatus} modelPath={companionModel} /> : null}
-      {stage?.userData.feudalworldStairGym ? <QuadRobot player={model} stage={stage} onStatus={onCompanionStatus} /> : null}
+      {stage?.userData.feudalworldStairGym ? <QuadRobot player={model} stage={stage} placedItems={placedItems} itemMeshes={itemMeshes} onStatus={onCompanionStatus} /> : null}
       {model && showSkeleton ? <CharacterSkeleton object={model} /> : null}
       {model ? (
         <CharacterController
@@ -1875,9 +1897,9 @@ function EndfieldScene({
           movementEnabled={!quadSelf && itemMode === "normal" && !viewPanelOpen && !selectedItemId && !heldItem && !overlayOpen}
           padDrive={!quadSelf}
           follow={quadSelf ? quadControl.selfRoot : null}
-          followY={2}
-          followDist={14}
-          followHeight={8}
+          followY={quadSeat ? 8 : 2}
+          followDist={quadSeat ? 32 : 14}
+          followHeight={quadSeat ? 18 : 8}
           onNudge={
             !quadSelf && itemMode === "normal" && !viewPanelOpen && !overlayOpen
               ? selectedItemId
@@ -1904,7 +1926,7 @@ function EndfieldScene({
         items={placedItems}
         companion={companionEnabled && !companionSleeping ? (window as unknown as { __feudalCompanion?: THREE.Object3D }).__feudalCompanion ?? null : null}
         onPickup={onPickupCritter}
-        enabled={pickupEnabled}
+        enabled={pickupEnabled && !quadSelf}
         padConnected={padConnected}
         promptEl={promptEl}
         labelsEl={labelsEl}
@@ -2627,6 +2649,7 @@ export default function EndfieldPage() {
       ...(item.assemblyId ? { assemblyId: item.assemblyId } : {}),
       ...(item.partVis && Object.keys(item.partVis).length ? { partVis: item.partVis } : {}),
       ...(item.impacts?.length ? { impacts: item.impacts } : {}),
+      ...(item.quadMount ? { quadMount: item.quadMount } : {}),
     })), []);
 
   /** 恢复时几何加载失败、没能重建的存档行——写回时原样带上，接口抖动不丢档（下次开页重试恢复） */
@@ -2723,6 +2746,7 @@ export default function EndfieldPage() {
               map,
               partVis: row.partVis && typeof row.partVis === "object" ? row.partVis : undefined,
               impacts: cleanWallImpacts(row.impacts),
+              quadMount: row.quadMount && Array.isArray(row.quadMount.localPosition) ? row.quadMount : undefined,
               position: pos,
               rotY: Number(row.rotY) || 0,
               posY: Number.isFinite(row.posY) ? Number(row.posY) : 0,
@@ -3636,6 +3660,22 @@ export default function EndfieldPage() {
       const motorOn = (motors: AssemblyMotor[]) => motors.length > 0 && motors.every((m) => sim?.playing && (!sim.running || sim.running.has(m.id)));
       const allMotors = asm.data?.motors ?? [];
       return [
+        ...(target.key === DRIVING_SEAT_KEY && target.quadMount
+          ? [{
+            id: "sit",
+            label: "坐上驾驶台",
+            run: () => {
+              const chair = placedMeshMap.current.get(target.id);
+              if (setQuadSeatMode(true, chair, target.id)) {
+                setObjectTargetId(null);
+                setItemMode("normal");
+                setStatus({ kind: "idle", message: "已坐上驾驶台：WASD/左摇杆驾驶四足，R/手柄 B 下车" });
+              } else {
+                setStatus({ kind: "error", message: "驾驶台还没有吸附到四足机器人" });
+              }
+            },
+          }]
+          : []),
         { id: "pickup", label: "拿起", run: () => pickupPlacedRef.current(target) },
         ...(ownMotors.length
           ? [{
@@ -4313,12 +4353,14 @@ export default function EndfieldPage() {
             const held = st.held;
             if (mesh) {
               const anchor = dropPose(mesh, st.heldOffset, st.heldRot, st.held?.key);
-              setPlacedItems((list) => [...list, ...dropHeldItems(held, anchor, st.heldPosY, Date.now(), list)]);
+              const dropped = dropHeldItems(held, anchor, st.heldPosY, Date.now(), st.placed);
+              setPlacedItems((list) => [...list, ...dropped]);
               setHeldItem(null);
               setHeldOffset([0, 0]);
               setHeldRot(0);
               const n = held.members?.length ?? (held.source === "project" && held.subParts?.length ? held.subParts.length : 1);
-              setStatus({ kind: "ready", fileName: held.name, message: `已放置：${held.name}${n > 1 ? ` ×${n}` : ""}${st.heldPosY ? `（高度 ${Math.round(st.heldPosY)}）` : ""}` });
+              const mounted = dropped.some((item) => item.quadMount);
+              setStatus({ kind: "ready", fileName: held.name, message: `已放置：${held.name}${n > 1 ? ` ×${n}` : ""}${mounted ? "（已吸附到四足机器人，走近按 R 坐上驾驶）" : st.heldPosY ? `（高度 ${Math.round(st.heldPosY)}）` : ""}` });
             }
           } else {
             // 十字键上下 / PgUpPgDn 调高度（按住连调）；LB/RB 或 ,/. 旋转（按一下 45°，按住连转）

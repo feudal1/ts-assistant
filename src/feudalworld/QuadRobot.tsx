@@ -4,16 +4,20 @@ import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react"
 import * as THREE from "three";
 import { buildHexapod } from "./hexapod";
 import { QuadPhysics } from "./quadPhysics";
-import { JOINT_COUNT, JOINT_LABELS, onQuadChange, quadControl, quadNotify, setQuadGait, setQuadSelfMode, setQuadStatus, setQuadTargets } from "./quadControl";
+import { JOINT_COUNT, JOINT_LABELS, onQuadChange, quadControl, quadNotify, setQuadGait, setQuadSeatMode, setQuadSelfMode, setQuadStatus, setQuadTargets } from "./quadControl";
 import { stepQuadPad } from "./quadPad";
+import { DRIVING_SEAT_KEY } from "../endfield/engItems";
 import { WORLD_SCALE } from "./villageWorld";
 
 /** 靠近到这个距离内出现「进入四足」浮标（世界单位，9 ≈ 机身中心 0.72m，站旁边就能上） */
 const ENTER_RANGE = 9;
 
 /** Servo-direct quadruped in the stair gym: real CAD body driven by MuJoCo through 12 radian targets. */
-export function QuadRobot({ player, stage, onStatus }: {
+export function QuadRobot({ player, stage, placedItems, itemMeshes, onStatus }: {
   player: THREE.Object3D | null; stage: THREE.Object3D | null;
+  /** 场景里已摆放的物品：找带 quadMount 的驾驶台 */
+  placedItems: { id: string; key?: string; quadMount?: unknown }[];
+  itemMeshes?: Map<string, THREE.Object3D>;
   onStatus: (text: string) => void;
 }) {
   const body = useMemo(() => {
@@ -61,19 +65,33 @@ export function QuadRobot({ player, stage, onStatus }: {
   }, [body]);
   // 「进入载具」交互：走近出浮标，R / 手柄 X 进入自机，R / 手柄 B 退出
   const [nearQuad, setNearQuad] = useState(false);
+  const [nearSeat, setNearSeat] = useState(false);
   const enterKeyRef = useRef(false);
   const enterPadRef = useRef(false);
+  const driveKeysRef = useRef(new Set<string>());
   useEffect(() => {
     const down = (e: KeyboardEvent) => {
       if ((e.target as HTMLElement | null)?.matches("input, textarea, select, [contenteditable=true]")) return;
       if (e.code === "KeyR" && !e.repeat) enterKeyRef.current = true;
+      driveKeysRef.current.add(e.code);
     };
+    const up = (e: KeyboardEvent) => driveKeysRef.current.delete(e.code);
+    const blur = () => driveKeysRef.current.clear();
     window.addEventListener("keydown", down);
-    return () => window.removeEventListener("keydown", down);
+    window.addEventListener("keyup", up);
+    window.addEventListener("blur", blur);
+    return () => {
+      window.removeEventListener("keydown", down);
+      window.removeEventListener("keyup", up);
+      window.removeEventListener("blur", blur);
+    };
   }, []);
   useFrame((_, delta) => {
     body.physics?.update(delta);
-    stepQuadPad(delta);
+    const keys = driveKeysRef.current;
+    const keyX = (keys.has("KeyD") || keys.has("ArrowRight") ? 1 : 0) - (keys.has("KeyA") || keys.has("ArrowLeft") ? 1 : 0);
+    const keyY = (keys.has("KeyS") || keys.has("ArrowDown") ? 1 : 0) - (keys.has("KeyW") || keys.has("ArrowUp") ? 1 : 0);
+    stepQuadPad(delta, { x: keyX, y: keyY });
     // 步行中把目标角同步成实际关节角：退回舵机直控时从当前姿态接管，不弹回旧目标
     const joints = body.physics?.state?.joints;
     if (quadControl.walking && joints) quadControl.targets = joints.slice(0, JOINT_COUNT);
@@ -85,11 +103,41 @@ export function QuadRobot({ player, stage, onStatus }: {
     const near = player !== null && Math.hypot(
       player.position.x - body.root.position.x,
       player.position.z - body.root.position.z) < ENTER_RANGE;
+
+    // 找已吸附到四足上的驾驶台。物品本体每帧由 PlacedItemMesh 贴到四足背架，这里只看实时网格位置。
+    let seatId: string | null = null;
+    let seatObject: THREE.Object3D | null = null;
+    let seatDist = Infinity;
+    for (const item of placedItems) {
+      if (item.key !== DRIVING_SEAT_KEY || !item.quadMount) continue;
+      const object = itemMeshes?.get(item.id);
+      if (!object?.parent || !player) continue;
+      const d = Math.hypot(player.position.x - object.position.x, player.position.z - object.position.z);
+      if (d < seatDist) { seatDist = d; seatId = item.id; seatObject = object; }
+    }
+    const seatNear = Boolean(seatObject && seatDist < ENTER_RANGE + 1.5);
+
+    // 椅子被拿起/删除时自动下车；R 或手柄 B 的正常退出由这里/quadPad 清状态。
+    if (quadControl.seatMode && !quadControl.seatObject?.parent) {
+      setQuadSeatMode(false);
+      onStatus("驾驶台已移除，已离开驾驶位");
+    }
     if (!quadControl.selfMode) {
-      // 手柄 X 只在靠近时进入；自机里 X 是「伏低」预设，退出用 B（quadPad）
-      if ((rNow || padXEdge) && near && quadControl.ready) setQuadSelfMode(true);
-    } else if (rNow) setQuadSelfMode(false);
-    const wantHint = !quadControl.selfMode && near;
+      // 有驾驶台时优先生成「坐上去」；没有驾驶台仍保留原来的实验性四足自机入口。
+      if ((rNow || padXEdge) && seatNear && seatObject && quadControl.ready) {
+        if (setQuadSeatMode(true, seatObject, seatId)) onStatus("已坐上驾驶台：WASD/左摇杆驾驶四足，R/手柄 B 下车");
+      } else if ((rNow || padXEdge) && near && quadControl.ready && !seatObject) {
+        setQuadSelfMode(true);
+      }
+    } else if (rNow) {
+      if (quadControl.seatMode) {
+        setQuadSeatMode(false);
+        onStatus("已离开驾驶台");
+      } else setQuadSelfMode(false);
+    }
+    const wantSeatHint = !quadControl.selfMode && seatNear;
+    const wantHint = !quadControl.selfMode && near && !seatObject;
+    if (wantSeatHint !== nearSeat) setNearSeat(wantSeatHint);
     if (wantHint !== nearQuad) setNearQuad(wantHint);
     const state = body.physics?.state;
     const ready = Boolean(state) && !body.root.userData.physicsError;
@@ -101,9 +149,9 @@ export function QuadRobot({ player, stage, onStatus }: {
     (window as unknown as Record<string, unknown>).__feudalQuadControl = quadControl;
   });
   return <primitive object={body.root} dispose={null}>
-    {nearQuad ? <Html position={[0, 7, 0]} center zIndexRange={[80, 80]}>
+    {nearQuad || nearSeat ? <Html position={[0, nearSeat ? 11 : 7, 0]} center zIndexRange={[80, 80]}>
       <div style={{ background: "rgba(31,45,40,.85)", color: "#f6efd8", padding: "4px 10px", borderRadius: 6, whiteSpace: "nowrap", fontSize: 13 }}>
-        R / 手柄 X：进入四足
+        {nearSeat ? "R / 手柄 X：坐上驾驶台" : "R / 手柄 X：进入四足"}
       </div>
     </Html> : null}
   </primitive>;

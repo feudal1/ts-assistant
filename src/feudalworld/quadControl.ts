@@ -1,12 +1,21 @@
 /** Shared store between the in-canvas QuadRobot and the DOM QuadPanel.
  * targets[] are per-joint radian goals in robot-quad.json legs x jointOrder order. */
-import type * as THREE from "three";
+import * as THREE from "three";
 
 type Listener = () => void;
 const listeners = new Set<Listener>();
 
 export const JOINT_LABELS = ["偏航", "髋", "膝"] as const;
 export const JOINT_COUNT = 12;
+
+/** 驾驶台吸附在四足上的局部安装位（外层四足根节点坐标，单位=游戏世界单位）。 */
+export type QuadMount = {
+  localPosition: [number, number, number];
+  localRotY: number;
+};
+
+/** 驾驶台坐人时，角色脚底原点在椅子局部系里的位置。 */
+export const QUAD_SEAT_RIDER_OFFSET = new THREE.Vector3(0, -3.35, 0.35);
 
 export const quadControl = {
   targets: new Array<number>(JOINT_COUNT).fill(0),
@@ -24,6 +33,10 @@ export const quadControl = {
   selfMode: false,
   /** 相机跟随目标（四足根节点，QuadRobot 挂载时写入） */
   selfRoot: null as THREE.Object3D | null,
+  /** 驾驶台模式：角色坐在椅子上 visibly 跟随四足，而不是进入隐藏人物的实验自机 */
+  seatMode: false,
+  seatObject: null as THREE.Object3D | null,
+  seatItemId: null as string | null,
   /** 手柄当前驱动的腿：-1=全腿，0..3 = legs 顺序 */
   selLeg: -1,
   /** 手柄当前驱动的关节：-1=全关节（摇杆三轴分管偏航/髋/膝），0..2=单关节（只左摇杆Y驱动那一路电机） */
@@ -43,10 +56,75 @@ export function setQuadGait(gait: "crawl" | "baseline") {
 }
 
 export function setQuadSelfMode(on: boolean) {
-  if (quadControl.selfMode === on) return;
+  if (quadControl.selfMode === on && (on || !quadControl.seatMode)) return;
   quadControl.selfMode = on;
   if (on) { quadControl.selLeg = -1; quadControl.selJoint = -1; }
+  if (!on) {
+    quadControl.seatMode = false;
+    quadControl.seatObject = null;
+    quadControl.seatItemId = null;
+  }
   quadNotify();
+}
+
+/** 坐上/离开驾驶台。坐上时仍复用四足自机的输入与相机链路，但角色保持可见并摆坐姿。 */
+export function setQuadSeatMode(on: boolean, object?: THREE.Object3D | null, itemId?: string | null) {
+  if (on) {
+    if (!quadControl.selfRoot || !object) return false;
+    quadControl.seatMode = true;
+    quadControl.seatObject = object;
+    quadControl.seatItemId = itemId ?? null;
+    quadControl.selfMode = true;
+    quadControl.selLeg = -1;
+    quadControl.selJoint = -1;
+    quadNotify();
+    return true;
+  }
+  if (!quadControl.seatMode && !quadControl.seatObject) return true;
+  quadControl.seatMode = false;
+  quadControl.seatObject = null;
+  quadControl.seatItemId = null;
+  quadControl.selfMode = false;
+  quadNotify();
+  return true;
+}
+
+/** 放下驾驶台时尝试吸附：落点水平接近四足躯干就固定到背架标准位。 */
+export function quadMountForDrop(x: number, y: number, z: number): QuadMount | null {
+  const root = quadControl.selfRoot;
+  if (!root) return null;
+  root.updateWorldMatrix(true, false);
+  const local = root.worldToLocal(new THREE.Vector3(x, y, z));
+  // 驾驶台比 0.2m 级机体宽，判定放宽到椅子边沿；真正安装位始终收在躯干中心。
+  if (Math.hypot(local.x, local.z) > 8) return null;
+  return { localPosition: [0, 0.45, 0], localRotY: 0 };
+}
+
+const mountWorld = new THREE.Vector3();
+const mountQuat = new THREE.Quaternion();
+const mountYaw = new THREE.Quaternion();
+const mountUp = new THREE.Vector3(0, 1, 0);
+
+/** 把一个场景物体按 QuadMount 贴到当前四足根节点上；返回 false=四足尚未挂载。 */
+export function applyQuadMount(mount: QuadMount, target: THREE.Object3D): boolean {
+  const root = quadControl.selfRoot;
+  if (!root) return false;
+  root.updateWorldMatrix(true, false);
+  mountWorld.fromArray(mount.localPosition).applyMatrix4(root.matrixWorld);
+  target.position.copy(mountWorld);
+  root.getWorldQuaternion(mountQuat);
+  mountYaw.setFromAxisAngle(mountUp, mount.localRotY);
+  target.quaternion.copy(mountQuat).multiply(mountYaw);
+  return true;
+}
+
+/** 安装位当前的世界坐标（只用于存档/就近判定，不改物体）。 */
+export function quadMountWorldPosition(mount: QuadMount): [number, number, number] | null {
+  const root = quadControl.selfRoot;
+  if (!root) return null;
+  root.updateWorldMatrix(true, false);
+  mountWorld.fromArray(mount.localPosition).applyMatrix4(root.matrixWorld);
+  return [mountWorld.x, mountWorld.y, mountWorld.z];
 }
 export function setQuadSelLeg(leg: number) {
   if (quadControl.selLeg === leg) return;

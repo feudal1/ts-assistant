@@ -56,10 +56,18 @@ function cycleJoint(dir: 1 | -1) {
   setQuadSelJoint(idx);
 }
 
-/** QuadRobot 每帧调用；非自机模式时只清边沿记录直接返回。 */
-export function stepQuadPad(dt: number) {
+export type QuadKeyboardDrive = { x: number; y: number };
+
+/** QuadRobot 每帧调用；非自机模式时只清边沿记录直接返回。keyboard 是 WASD/方向键的摇杆等效量，供驾驶台键盘驾驶。 */
+export function stepQuadPad(dt: number, keyboard?: QuadKeyboardDrive) {
   if (!quadControl.selfMode) {
-    prev.length = 0;
+    // 非自机时也记录按键电平：用手柄 X 走近上车，下一帧不会因 prev 为空把同一个 X 当成“伏低”。
+    const idlePad = connectedPad();
+    if (idlePad) {
+      idlePad.buttons.forEach((button, index) => {
+        prev[index] = Boolean(button?.pressed) || (button?.value ?? 0) > TRIGGER;
+      });
+    } else prev.length = 0;
     quadControl.walking = false;
     quadControl.walk[0] = quadControl.walk[1] = quadControl.walk[2] = 0;
     return;
@@ -67,8 +75,18 @@ export function stepQuadPad(dt: number) {
   const pad = connectedPad();
   if (!pad) {
     prev.length = 0;
-    quadControl.walking = false;
-    quadControl.walk[0] = quadControl.walk[1] = quadControl.walk[2] = 0;
+    const kx = Math.max(-1, Math.min(1, keyboard?.x ?? 0));
+    const ky = Math.max(-1, Math.min(1, keyboard?.y ?? 0));
+    // walking 表示当前处于「全腿全关节步行模式」，不是“正在输入”；
+    // 松开键盘也要保持 true，让实际关节角回同步到舵机目标，停车不弹回旧姿势。
+    quadControl.walking = quadControl.selLeg < 0 && quadControl.selJoint < 0;
+    if (quadControl.walking) {
+      quadControl.walk[0] = -ky * 0.12;
+      quadControl.walk[1] = 0;
+      quadControl.walk[2] = kx * 0.6;
+    } else {
+      quadControl.walk[0] = quadControl.walk[1] = quadControl.walk[2] = 0;
+    }
     return;
   }
   const edge = (i: number) => {
@@ -95,9 +113,12 @@ export function stepQuadPad(dt: number) {
   // 选中任何腿或关节就退回舵机直控
   quadControl.walking = quadControl.selLeg < 0 && quadControl.selJoint < 0;
   if (quadControl.walking) {
-    quadControl.walk[0] = -ay * 0.12;
+    // 手柄摇杆优先，键盘 WASD 叠加；有手柄连着时键盘驾驶也不被抢走。
+    const kx = Math.max(-1, Math.min(1, ax + (keyboard?.x ?? 0)));
+    const ky = Math.max(-1, Math.min(1, ay + (keyboard?.y ?? 0)));
+    quadControl.walk[0] = -ky * 0.12;
     quadControl.walk[1] = 0;
-    quadControl.walk[2] = ax * 0.6;
+    quadControl.walk[2] = kx * 0.6;
     return;
   }
   quadControl.walk[0] = quadControl.walk[1] = quadControl.walk[2] = 0;

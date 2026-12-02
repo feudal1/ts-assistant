@@ -7,6 +7,7 @@ import { resetToBindPose } from "./modelLoader";
 import { groundHeight, moveInWorld, type WorldCollision } from "../feudalworld/worldPhysics";
 import { itemMeshHeight, itemRampHeight, type WorldRamp } from "./itemRamps";
 import { updateRunToggle } from "../feudalworld/playerInput";
+import { QUAD_SEAT_RIDER_OFFSET, quadControl } from "../feudalworld/quadControl";
 import { updateLocomotion, type LocomotionRuntime } from "./locomotion";
 import { verticalStep } from "../feudalworld/verticalMotion";
 import { aimHandWorldPosition, applyAimPose } from "./aimRig";
@@ -144,6 +145,7 @@ export function CharacterController({
   const aimCameraMemoryRef = useRef<{ radius: number } | null>(null);
   const aimPitchTouchedRef = useRef(false);
   const liftRef = useRef(0);
+  const seatedRef = useRef(false);
   const scratch = useRef({
     move: new THREE.Vector3(),
     forward: new THREE.Vector3(),
@@ -153,6 +155,8 @@ export function CharacterController({
     followTarget: new THREE.Vector3(),
     aimHand: new THREE.Vector3(),
     cameraProbe: new THREE.Vector3(),
+    seatPos: new THREE.Vector3(),
+    seatForward: new THREE.Vector3(),
   });
 
   // 键盘兜底（没插手柄也能走）
@@ -259,7 +263,23 @@ export function CharacterController({
     object.position.y -= liftRef.current;
     const riding = mountOf(object);
     const driving = carOf(object);
-    const combatAiming = Boolean(combat?.equipped && combat.aiming && !follow && !driving);
+    const seatObject = quadControl.seatMode ? quadControl.seatObject : null;
+    const seated = Boolean(seatObject?.parent);
+    // 刚下车：把角色放回四足旁边地面，避免从椅子的空中安装位直接掉落。
+    if (seatedRef.current && !seated) {
+      const root = quadControl.selfRoot;
+      if (root) {
+        const x = root.position.x + 4;
+        const z = root.position.z + 2;
+        const y = worldCollision ? groundHeight(x, z, worldCollision, root.position.y) : 0;
+        object.position.set(x, y, z);
+        object.rotation.set(0, yawRef.current, 0);
+        jumpRef.current.velocity = 0;
+        jumpRef.current.time = -1;
+      }
+    }
+    seatedRef.current = seated;
+    const combatAiming = Boolean(combat?.equipped && combat.aiming && !follow && !driving && !seated);
     if (!combat?.equipped) aimPitchTouchedRef.current = false;
     aimBlendRef.current += ((combatAiming ? 1 : 0) - aimBlendRef.current) * (1 - Math.exp(-dt * 11));
     if (!combatAiming && aimBlendRef.current < 0.015) aimBlendRef.current = 0;
@@ -367,11 +387,18 @@ export function CharacterController({
     );
     jump.ground = itemSupport > 0 ? Math.max(base, itemSupport) : base;
     const jumpPressed = keys.has("Space") || (padDrive && Boolean(pad?.buttons[0]?.pressed));
-    const vertical = verticalStep(object.position.y, jump.velocity, jump.ground, dt, movementAllowed && !driving && jumpPressed && !jump.pressed);
-    object.position.y = vertical.y;
-    jump.velocity = vertical.velocity;
-    jump.time = vertical.airborne ? Math.max(0, jump.time) + dt : -1;
-    jump.pressed = jumpPressed;
+    if (seated) {
+      // 坐驾驶台时位置由椅子安装位驱动，不参与步行重力/跳跃。
+      jump.velocity = 0;
+      jump.time = -1;
+      jump.pressed = jumpPressed;
+    } else {
+      const vertical = verticalStep(object.position.y, jump.velocity, jump.ground, dt, movementAllowed && !driving && jumpPressed && !jump.pressed);
+      object.position.y = vertical.y;
+      jump.velocity = vertical.velocity;
+      jump.time = vertical.airborne ? Math.max(0, jump.time) + dt : -1;
+      jump.pressed = jumpPressed;
+    }
 
     // 瞄准（LT）时角色面向屏幕准星方向：没推摇杆转身射击也不会朝背后打
     if (combatAiming && !firstPerson) {
@@ -519,7 +546,7 @@ export function CharacterController({
     const moving = characterMoving;
     const locomotion = object.userData.feudalLocomotion as LocomotionRuntime | undefined;
     if (locomotion) {
-      const state = riding || driving ? "idle" : jump.time >= 0 ? "jump" : moving ? (running || actualSpeed > RUN_SPEED_THRESHOLD ? "run" : "walk") : playing ? "walk" : "idle";
+      const state = seated ? "sit" : riding || driving ? "idle" : jump.time >= 0 ? "jump" : moving ? (running || actualSpeed > RUN_SPEED_THRESHOLD ? "run" : "walk") : playing ? "walk" : "idle";
       const animSpeed = state === "run" ? RUN_ANIM_SPEED : WALK_ANIM_SPEED;
       updateLocomotion(locomotion, state, moving ? actualSpeed / animSpeed : 0.5);
       if (helper?.objects.has(object)) {
@@ -592,8 +619,17 @@ export function CharacterController({
       liftRef.current = driving.lift;
       object.visible = false;
     }
-    // 第一人称 / 开车 / 自机别的物体（四足载具）时隐藏人物本体
-    object.visible = fpRef.current.on || Boolean(driving) || Boolean(follow) ? false : true;
+    // 驾驶台：人物不隐藏，骨架保持坐姿，脚底原点锁到椅子局部座位锚点，随四足姿态一起运动。
+    if (seated && seatObject) {
+      seatObject.updateWorldMatrix(true, false);
+      s.seatPos.copy(QUAD_SEAT_RIDER_OFFSET).applyMatrix4(seatObject.matrixWorld);
+      object.position.copy(s.seatPos);
+      seatObject.getWorldQuaternion(object.quaternion);
+      s.seatForward.set(0, 0, 1).applyQuaternion(object.quaternion);
+      yawRef.current = Math.atan2(s.seatForward.x, s.seatForward.z);
+    }
+    // 第一人称 / 开车 / 无驾驶台的实验自机隐藏人物；坐驾驶台时保持可见。
+    object.visible = !(fpRef.current.on || Boolean(driving) || (Boolean(follow) && !seated));
     // 测试钩子：相机与跟随目标（自机模式验证镜头钉在四足上/右摇杆环绕）
     (window as unknown as Record<string, unknown>).__endfieldCamTarget = controls?.target ?? null;
     (window as unknown as Record<string, unknown>).__endfieldCam = camera;

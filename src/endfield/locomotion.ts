@@ -3,7 +3,7 @@ import { normalizeBoneKey } from "./modelLoader";
 
 export const LIGHTWEIGHT_CHARACTER = "builtin:riverbend-traveler";
 export const JUMP_DURATION = 0.8;
-export type LocomotionState = "idle" | "walk" | "run" | "jump";
+export type LocomotionState = "idle" | "walk" | "run" | "jump" | "sit";
 export type LocomotionRuntime = {
   mixer: THREE.AnimationMixer;
   actions: Record<LocomotionState, THREE.AnimationAction>;
@@ -44,7 +44,7 @@ export function createLocomotionClips(object: THREE.Object3D): Record<Locomotion
   // 方块小人腿骨 Group 同理）：腿前摆=-x、屈膝=+x。之前全写反了，
   // 走路步态镜像还能看，跳跃收腿直接膝盖反折成鸟腿。
   const make = (state: LocomotionState) => {
-    const duration = state === "jump" ? JUMP_DURATION : state === "run" ? 0.56 : 0.9;
+    const duration = state === "jump" ? JUMP_DURATION : state === "run" ? 0.56 : state === "sit" ? 0.6 : 0.9;
     const tracks: THREE.KeyframeTrack[] = [];
     for (const bone of bones) {
       const key = normalizeBoneKey(bone.name);
@@ -70,6 +70,13 @@ export function createLocomotionClips(object: THREE.Object3D): Record<Locomotion
           if (key.startsWith("lowerleg")) x = tuck * 1.05;
           if (key.startsWith("upperarm")) { x = tuck * 0.6; z *= 1 - 0.25 * tuck; }
           if (key.startsWith("forearm")) x = -tuck * 0.5;
+        } else if (state === "sit") {
+          // 静态坐姿：大腿前抬接近水平、膝盖向后弯，前臂略前伸搭在扶手上。
+          if (key.startsWith("upperleg")) x = -1.28;
+          if (key.startsWith("lowerleg")) x = 1.34;
+          if (key.startsWith("foot")) x = 0.18;
+          if (key.startsWith("upperarm")) x = -0.22;
+          if (key.startsWith("forearm")) x = -0.48;
         }
         const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(x, 0, z));
         times.push(t * duration); q.toArray(values, values.length);
@@ -79,7 +86,7 @@ export function createLocomotionClips(object: THREE.Object3D): Record<Locomotion
     }
     return new THREE.AnimationClip(`builtin-${state}`, duration, tracks);
   };
-  return { idle: make("idle"), walk: make("walk"), run: make("run"), jump: make("jump") };
+  return { idle: make("idle"), walk: make("walk"), run: make("run"), jump: make("jump"), sit: make("sit") };
 }
 
 export function installLocomotion(
