@@ -192,19 +192,13 @@ export function AiCompanion({ player, stage, command, onStatus, modelPath }: {
     let timer: ReturnType<typeof setTimeout>;
     const controller = new AbortController();
     let gameBuddyOnline = false;
-    let gameBuddyEverOnline = false;
-    let gameBuddyOfflineSince = 0;
     const canThink = () => context.current.stage?.userData.feudalworldBuiltin === true && !document.hidden;
     const markGameBuddyOffline = () => {
       gameBuddyOnline = false;
-      if (!gameBuddyOfflineSince) gameBuddyOfflineSince = Date.now();
     };
     const markGameBuddyOnline = () => {
       gameBuddyOnline = true;
-      gameBuddyEverOnline = true;
-      gameBuddyOfflineSince = 0;
     };
-    const gameBuddyStartupGrace = () => !gameBuddyEverOnline && gameBuddyOfflineSince > 0 && Date.now() - gameBuddyOfflineSince < 30_000;
     const roundedPosition = (object: THREE.Object3D) => ({
       x: Number(object.position.x.toFixed(2)),
       y: Number(object.position.y.toFixed(2)),
@@ -272,14 +266,14 @@ export function AiCompanion({ player, stage, command, onStatus, modelPath }: {
         method: "POST", headers: { "Content-Type": "application/json" }, signal: controller.signal,
         body: JSON.stringify(gameBuddyState(message)),
       });
-      const data = await response.json() as { online?: boolean; say?: string; commands?: unknown; message?: string };
+      const data = await response.json() as { online?: boolean; say?: string; commands?: unknown; user?: boolean; message?: string };
       if (!response.ok || data.online === false) {
         markGameBuddyOffline();
         return false;
       }
       markGameBuddyOnline();
       if (!alive) return true;
-      applyGameBuddyCommands(data.commands, Boolean(message));
+      applyGameBuddyCommands(data.commands, Boolean(message) || data.user === true);
       const text = String(data.say ?? "").trim();
       if (text) {
         setSay(text);
@@ -336,7 +330,7 @@ export function AiCompanion({ player, stage, command, onStatus, modelPath }: {
             markGameBuddyOffline();
           }
         }
-        if (!routed && (message || (!gameBuddyStartupGrace() && action.current === "follow"))) await decideLocal(message, current);
+        if (!routed && (message || action.current === "follow")) await decideLocal(message, current);
       } catch (error) {
         if (alive) { current.onStatus(`小伴暂时无法思考：${error instanceof Error ? error.message : String(error)}`); }
       } finally {
@@ -344,7 +338,7 @@ export function AiCompanion({ player, stage, command, onStatus, modelPath }: {
         if (alive && canThink()) {
           const queued = pending.current; pending.current = undefined;
           if (queued) void decide(queued);
-          else timer = setTimeout(() => void decide(), gameBuddyOnline || gameBuddyStartupGrace() ? 3000 : 20000);
+          else timer = setTimeout(() => void decide(), gameBuddyOnline ? 3000 : 20000);
         }
       }
     };
