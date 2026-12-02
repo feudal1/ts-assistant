@@ -269,8 +269,8 @@ export function CharacterController({
     if (seatedRef.current && !seated) {
       const root = quadControl.selfRoot;
       if (root) {
-        const x = root.position.x + 4;
-        const z = root.position.z + 2;
+        const x = root.position.x + 4 * quadControl.bodyScale;
+        const z = root.position.z + 2 * quadControl.bodyScale;
         const y = worldCollision ? groundHeight(x, z, worldCollision, root.position.y) : 0;
         object.position.set(x, y, z);
         object.rotation.set(0, yawRef.current, 0);

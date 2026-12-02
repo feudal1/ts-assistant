@@ -1931,8 +1931,8 @@ function EndfieldScene({
           padDrive={!quadSelf}
           follow={quadSelf ? quadControl.selfRoot : null}
           followY={quadSeat ? 8 : 2}
-          followDist={quadSeat ? 32 : 14}
-          followHeight={quadSeat ? 18 : 8}
+          followDist={(quadSeat ? 32 : 14) * Math.sqrt(quadControl.bodyScale)}
+          followHeight={(quadSeat ? 18 : 8) * Math.sqrt(quadControl.bodyScale)}
           onNudge={
             !quadSelf && itemMode === "normal" && !viewPanelOpen && !overlayOpen
               ? selectedItemId

@@ -47,7 +47,7 @@ export function QuadRobot({ player, stage, placedItems, itemMeshes, onStatus }: 
       if (!alive) return;
       // 体型：试验场保持原尺寸贴合楼梯；普通场景放大到可骑乘级别（座椅是角色尺寸）。
       const inGymScene = Boolean(stage?.userData.feudalworldStairGym);
-      const scaleMult = inGymScene ? 1 : 3;
+      const scaleMult = inGymScene ? 1 : 12;
       const worldScale = ROBOT_WORLD_SCALE * scaleMult;
       const loaded = buildHexapod(data.components, data.definition, worldScale);
       body.root.add(loaded.model);
@@ -142,7 +142,7 @@ export function QuadRobot({ player, stage, placedItems, itemMeshes, onStatus }: 
       quadControl.teleport = () => {
         if (!player) return;
         const p = body.root.position;
-        player.position.set(p.x + 3, p.y, p.z + 3);
+        player.position.set(p.x + 3 * quadControl.bodyScale, p.y, p.z + 3 * quadControl.bodyScale);
       };
       quadControl.selfRoot = body.root;
     }).catch(error => { if (alive) { const msg = `四足模型加载失败：${String(error.message ?? error)}`; setQuadStatus(msg); onStatus(msg); } });
@@ -201,7 +201,7 @@ export function QuadRobot({ player, stage, placedItems, itemMeshes, onStatus }: 
       const z = player.position.z + Math.cos(yaw) * 5.5;
       const collision = stage?.userData.feudalworldCollision;
       const groundY = collision ? groundHeight(x, z, collision, player.position.y) : player.position.y;
-      carryTarget.set(x, groundY + body.bodyHeight + CARRY_LIFT, z);
+      carryTarget.set(x, groundY + body.bodyHeight + CARRY_LIFT * quadControl.bodyScale, z);
       body.root.position.lerp(carryTarget, 1 - Math.exp(-Math.min(delta, 0.05) * 14));
       body.root.visible = true;
     } else {
@@ -220,9 +220,10 @@ export function QuadRobot({ player, stage, placedItems, itemMeshes, onStatus }: 
     const padXEdge = padX && !enterPadRef.current;
     enterKeyRef.current = false; enterPadRef.current = padX;
     const entityActive = quadControl.entityMode === "active" && body.root.visible;
+    const enterRange = ENTER_RANGE * quadControl.bodyScale;
     const near = entityActive && player !== null && Math.hypot(
       player.position.x - body.root.position.x,
-      player.position.z - body.root.position.z) < ENTER_RANGE;
+      player.position.z - body.root.position.z) < enterRange;
 
     // 找已吸附到四足上的驾驶台。物品本体每帧由 PlacedItemMesh 贴到四足背架，这里只看实时网格位置。
     let seatId: string | null = null;
@@ -235,7 +236,7 @@ export function QuadRobot({ player, stage, placedItems, itemMeshes, onStatus }: 
       const d = Math.hypot(player.position.x - object.position.x, player.position.z - object.position.z);
       if (d < seatDist) { seatDist = d; seatId = item.id; seatObject = object; }
     }
-    const seatNear = Boolean(entityActive && seatObject && seatDist < ENTER_RANGE + 1.5);
+    const seatNear = Boolean(entityActive && seatObject && seatDist < enterRange + 1.5 * quadControl.bodyScale);
 
     // 椅子被拿起/删除时自动下车；R 或手柄 B 的正常退出由这里/quadPad 清状态。
     if (quadControl.seatMode && !quadControl.seatObject?.parent) {
