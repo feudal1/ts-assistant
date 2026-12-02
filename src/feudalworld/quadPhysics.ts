@@ -3,7 +3,7 @@ import type { WorldCollision } from "./worldPhysics";
 import { ROBOT_WORLD_SCALE as S, type HexapodRig } from "./hexapod";
 import { physicsTerrain } from "./hexapodPhysics";
 
-export type QuadState = { position: number[]; quaternion: number[]; joints: number[]; contactForces: number[]; fallen: boolean; time: number; calibrated: false; modelHash: string };
+export type QuadState = { position: number[]; quaternion: number[]; joints: number[]; contactForces: number[]; fallen: boolean; time: number; calibrated: false; modelHash: string; gaitMode?: string; gait?: Record<string, number | number[]> };
 const basis = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), -Math.PI / 2);
 const inverseBasis = basis.clone().invert();
 
@@ -22,7 +22,8 @@ export class QuadPhysics {
   private terrain: ReturnType<typeof physicsTerrain>;
   private jointCount: number;
   constructor(readonly root: THREE.Object3D, readonly rig: HexapodRig, world: WorldCollision | undefined,
-    readonly command: () => number[], readonly walk: () => readonly number[], readonly onStatus: (text: string) => void) {
+    readonly command: () => number[], readonly walk: () => readonly number[], readonly gait: () => string,
+    readonly onStatus: (text: string) => void) {
     this.jointCount = rig.joints.length * 3;
     this.resetPose = root.position.clone(); this.terrain = physicsTerrain(world);
     root.visible = false;
@@ -47,7 +48,7 @@ export class QuadPhysics {
   private async start() {
     try {
       this.onStatus("正在启动 MuJoCo 四足物理仿真…");
-      this.accept(await this.rpc({ op: "reset", start: [this.resetPose.x / S, -this.resetPose.z / S, this.resetPose.y / S], terrain: this.terrain }));
+      this.accept(await this.rpc({ op: "reset", start: [this.resetPose.x / S, -this.resetPose.z / S, this.resetPose.y / S], terrain: this.terrain, gait: this.gait() }));
       this.onStatus("MuJoCo 四足已就绪 · 舵机目标为弧度直控，实机参数待校准");
       this.last = performance.now();
       if (!this.stopped) this.timer = setTimeout(() => void this.tick(), 100);
@@ -59,7 +60,7 @@ export class QuadPhysics {
       const now = performance.now(), seconds = Math.min(.2, (now - this.last) / 1000); this.last = now;
       const targets = document.hidden ? this.angles : this.command();
       const walk = document.hidden ? [0, 0, 0] : this.walk();
-      this.accept(await this.rpc({ op: "step", seconds, targets, walk }));
+      this.accept(await this.rpc({ op: "step", seconds, targets, walk, gait: this.gait() }));
       if (!this.stopped) this.timer = setTimeout(() => void this.tick(), 100);
     } catch (error) {
       if (!this.stopped) { this.onStatus(`四足仿真已暂停：${String(error)}`); this.root.userData.physicsError = String(error); }

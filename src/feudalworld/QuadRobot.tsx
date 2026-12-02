@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react"
 import * as THREE from "three";
 import { buildHexapod } from "./hexapod";
 import { QuadPhysics } from "./quadPhysics";
-import { JOINT_COUNT, JOINT_LABELS, onQuadChange, quadControl, quadNotify, setQuadSelfMode, setQuadStatus, setQuadTargets } from "./quadControl";
+import { JOINT_COUNT, JOINT_LABELS, onQuadChange, quadControl, quadNotify, setQuadGait, setQuadSelfMode, setQuadStatus, setQuadTargets } from "./quadControl";
 import { stepQuadPad } from "./quadPad";
 import { WORLD_SCALE } from "./villageWorld";
 
@@ -35,7 +35,7 @@ export function QuadRobot({ player, stage, onStatus }: {
       quadControl.limits = data.definition.actuators.limitsRad;
       setQuadTargets(new Array(JOINT_COUNT).fill(0));
       body.physics = new QuadPhysics(body.root, loaded, stage?.userData.feudalworldCollision,
-        () => quadControl.targets, () => quadControl.walk,
+        () => quadControl.targets, () => quadControl.walk, () => quadControl.gait,
         text => { setQuadStatus(text); onStatus(text); });
       quadControl.requestReset = () => {
         setQuadTargets(new Array(JOINT_COUNT).fill(0));
@@ -129,6 +129,7 @@ export function QuadPanel() {
   const row: CSSProperties = { display: "flex", alignItems: "center", gap: 6, margin: "2px 0" };
   const slider = { flex: 1, accentColor: "#7fb4ff" } as const;
   const btn: CSSProperties = { padding: "4px 10px", borderRadius: 6, border: "1px solid #3a4a5c", background: "#1d2836", color: "#cfe0f0", cursor: "pointer", fontSize: 12 };
+  const gaitLabel = quadControl.gait === "crawl" ? "crawl 平地冠军" : "baseline 原始爬行";
   return <div style={{
     position: "absolute", right: 10, bottom: 10, zIndex: 40, width: 300, maxHeight: "62vh", overflowY: "auto",
     background: "#121923ee", border: "1px solid #31415a", borderRadius: 10, padding: "10px 12px",
@@ -140,7 +141,14 @@ export function QuadPanel() {
     </header>
     <p style={{ margin: "0 0 8px", color: quadControl.fallen ? "#ff9d8a" : "#9db8c8" }}>{quadControl.status}</p>
     {open && <>
-      <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 8 }}>
+      <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 8, alignItems: "center" }}>
+        <label style={{ display: "flex", alignItems: "center", gap: 4, color: "#9dc7f0" }}>步态
+          <select value={quadControl.gait} onChange={e => setQuadGait(e.target.value as "crawl" | "baseline")}
+            style={{ background: "#1d2836", color: "#cfe0f0", border: "1px solid #3a4a5c", borderRadius: 6, padding: "4px 6px", fontSize: 12 }}>
+            <option value="crawl">crawl · 平地冠军</option>
+            <option value="baseline">baseline · 原始爬行</option>
+          </select>
+        </label>
         <button style={btn} onClick={() => pose(0, 0)}>站姿</button>
         <button style={btn} onClick={() => pose(-0.5, 0.65)}>伏低</button>
         <button style={btn} onClick={() => pose(0.35, -0.45)}>高抬腿</button>
@@ -153,7 +161,7 @@ export function QuadPanel() {
         const effLeg = quadControl.selJoint >= 0 && quadControl.selLeg < 0 ? 0 : quadControl.selLeg;
         const walking = quadControl.selLeg < 0 && quadControl.selJoint < 0;
         return <p style={{ margin: "0 0 8px", color: "#9dc7f0", lineHeight: 1.5 }}>
-          {walking ? "步行模式" : "手柄直控"} · 当前：<strong>{walking ? "爬行步态" : `${effLeg < 0 ? "全腿" : `${quadControl.legNames[effLeg]}腿`}${quadControl.selJoint >= 0 ? `·${JOINT_LABELS[quadControl.selJoint]}` : "·全关节"}`}</strong>
+          {walking ? "步行模式" : "手柄直控"} · 当前：<strong>{walking ? gaitLabel : `${effLeg < 0 ? "全腿" : `${quadControl.legNames[effLeg]}腿`}${quadControl.selJoint >= 0 ? `·${JOINT_LABELS[quadControl.selJoint]}` : "·全关节"}`}</strong>
           （LB/RB 换腿进直控，十字左右换关节，RS按下回步行）<br />
           {walking
             ? "左摇杆Y=前进 · 左摇杆X=转向 · 右摇杆=视角 · Back=复位 B退出"

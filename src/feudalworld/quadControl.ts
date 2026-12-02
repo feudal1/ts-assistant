@@ -32,7 +32,15 @@ export const quadControl = {
   walk: [0, 0, 0] as number[],
   /** quadPad 每帧维护：true=全腿全关节=步行模式 */
   walking: false,
+  /** 步行模式使用的仿真步态：crawl=quadruped-stairs 平地冠军爬行，baseline=默认爬行 */
+  gait: "crawl" as "crawl" | "baseline",
 };
+
+export function setQuadGait(gait: "crawl" | "baseline") {
+  if (quadControl.gait === gait) return;
+  quadControl.gait = gait;
+  quadNotify();
+}
 
 export function setQuadSelfMode(on: boolean) {
   if (quadControl.selfMode === on) return;

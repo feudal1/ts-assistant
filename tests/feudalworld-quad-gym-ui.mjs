@@ -44,9 +44,18 @@ try {
   assert.equal(state.fallen, false);
   assert.ok(state.position[2] > 0.15 && state.position[2] < 0.25, `torso height ${state.position[2]}`);
 
-  // Panel shows 12 servo sliders grouped by leg.
+  // Panel shows 12 servo sliders grouped by leg, plus the selectable gait profile.
   const sliders = page.locator('input[type="range"]');
   assert.equal(await sliders.count(), 12);
+  const gaitSelect = page.locator("select");
+  assert.equal(await gaitSelect.count(), 1);
+  assert.equal(await gaitSelect.inputValue(), "crawl");
+  assert.equal(state.gaitMode, "crawl");
+  await gaitSelect.selectOption("baseline");
+  await page.waitForFunction(() => window.__feudalQuad.userData.physics.gaitMode === "baseline", null, { timeout: 10000 });
+  await gaitSelect.selectOption("crawl");
+  await page.waitForFunction(() => window.__feudalQuad.userData.physics.gaitMode === "crawl", null, { timeout: 10000 });
+  console.log("gait selector switches baseline/crawl");
   const statusText = await page.evaluate(() => window.__feudalQuadControl.status);
   assert.match(statusText, /四足/);
 
@@ -162,7 +171,7 @@ try {
     const p = window.__feudalQuad.userData.physics.position;
     return Math.hypot(p[0] - b[0], p[1] - b[1]);
   }, posBefore);
-  console.log(`walk mode: trot gait moved quad ${walked.toFixed(3)}m`);
+  console.log(`walk mode: crawl gait moved quad ${walked.toFixed(3)}m`);
   await page.waitForFunction(() => window.__feudalQuadControl.walk[0] === 0, null, { timeout: 5000 });
 
   // RB 回直控（左前腿+全关节）：步行中目标角已同步实际关节，接管不弹跳
