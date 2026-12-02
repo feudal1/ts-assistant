@@ -113,9 +113,10 @@ export function stepQuadPad(dt: number, keyboard?: QuadKeyboardDrive) {
   // 选中任何腿或关节就退回舵机直控
   quadControl.walking = quadControl.selLeg < 0 && quadControl.selJoint < 0;
   if (quadControl.walking) {
-    // 手柄摇杆优先，键盘 WASD 叠加；有手柄连着时键盘驾驶也不被抢走。
-    const kx = Math.max(-1, Math.min(1, ax + (keyboard?.x ?? 0)));
-    const ky = Math.max(-1, Math.min(1, ay + (keyboard?.y ?? 0)));
+    // 键盘有输入时整组优先键盘；手柄摇杆漂移不应把 W/S 前进量抵消掉或夹进转向。
+    const useKeyboard = Boolean(keyboard?.x || keyboard?.y);
+    const kx = Math.max(-1, Math.min(1, useKeyboard ? keyboard?.x ?? 0 : ax));
+    const ky = Math.max(-1, Math.min(1, useKeyboard ? keyboard?.y ?? 0 : ay));
     quadControl.walk[0] = -ky * 0.12;
     quadControl.walk[1] = 0;
     quadControl.walk[2] = kx * 0.6;

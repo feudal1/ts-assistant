@@ -962,7 +962,7 @@ function isStaticQuadPart(item: PlacedItem): boolean {
 }
 
 /** 落点附近有没有静态四足摆件：有就返回那一整台装配体的零件 id 集合（摆件很大，按最近零件而不是质心算距离）。 */
-function staticQuadAssemblyNear(items: PlacedItem[], x: number, z: number, radius = 14): Set<string> | null {
+function staticQuadAssemblyNear(items: PlacedItem[], x: number, z: number, radius = 30): Set<string> | null {
   let best: { assemblyId: string; d: number } | null = null;
   for (const item of items) {
     if (!isStaticQuadPart(item)) continue;
@@ -1916,7 +1916,7 @@ function EndfieldScene({
       {model && stage?.userData.feudalworldBuiltin ? <VillageCar player={model} stage={stage} /> : null}
       {stage?.userData.feudalworldBuiltin ? <VillageClassroom stage={stage} /> : null}
       {model && stage?.userData.feudalworldBuiltin && companionEnabled && !companionSleeping ? <AiCompanion player={model} stage={stage} command={companionCommand} onStatus={onCompanionStatus} modelPath={companionModel} /> : null}
-      <QuadRobot player={model} stage={stage} placedItems={placedItems} itemMeshes={itemMeshes} onStatus={onCompanionStatus} />
+      {stage ? <QuadRobot player={model} stage={stage} placedItems={placedItems} itemMeshes={itemMeshes} onStatus={onCompanionStatus} /> : null}
       {model && showSkeleton ? <CharacterSkeleton object={model} /> : null}
       {model ? (
         <CharacterController

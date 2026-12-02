@@ -39,6 +39,8 @@ try {
   // Gym scene + MuJoCo quadruped become ready.
   await page.waitForFunction(() => window.__feudalQuad?.userData.physics, null, { timeout: 90000 });
   console.log("Quadruped physics ready");
+  const visualCounts = await page.evaluate(() => ({ rootChildren: window.__feudalQuad.children.length }));
+  assert.equal(visualCounts.rootChildren, 1, `visual robot model must not be duplicated, got ${visualCounts.rootChildren} root children`);
   const state = await page.evaluate(() => window.__feudalQuad.userData.physics);
   assert.equal(state.joints.length, 12);
   assert.equal(state.fallen, false);

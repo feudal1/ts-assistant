@@ -114,10 +114,13 @@ try {
   console.log("seat mode: rider stays visible in sitting pose on chair");
 
   const before = await page.evaluate(() => window.__feudalQuad.userData.physics.position.slice());
+  // 模拟手柄摇杆漂移：键盘 W 驾驶时仍必须走键盘直行指令，不能被漂移抵消或夹进转向。
+  await page.evaluate(() => { window.__testAxes[0] = 0.7; window.__testAxes[1] = 0.9; });
   await page.keyboard.down("w");
   await page.waitForFunction((b) => {
     const p = window.__feudalQuad.userData.physics.position;
-    return window.__feudalQuadControl.walk[0] > 0.05 && Math.hypot(p[0] - b[0], p[1] - b[1]) > 0.03;
+    return window.__feudalQuadControl.walk[0] > 0.05 && Math.abs(window.__feudalQuadControl.walk[2]) < 0.01
+      && Math.hypot(p[0] - b[0], p[1] - b[1]) > 0.03;
   }, before, { timeout: 20000 });
   await page.keyboard.up("w");
   await page.waitForFunction((id) => {

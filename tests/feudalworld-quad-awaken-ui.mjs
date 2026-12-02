@@ -83,6 +83,8 @@ try {
     const seat = window.__endfieldPlaced.find((item) => item.key === "eng-driving-seat");
     return { name: seat.name, source: "eng", key: "eng-driving-seat", position: [...seat.position], rotY: seat.rotY, posY: seat.posY, quadMount: seat.quadMount };
   });
+  // 旧存档的吸附高度没有随 12× 机体放大（0.45）；恢复时必须按当前机体归一到背架高度。
+  seatRow.quadMount = { ...seatRow.quadMount, localPosition: [0, 0.45, 0] };
   view.placedByScene = { 工坊: [seatRow] };
   view.placed = [seatRow];
   await page.reload();
@@ -92,7 +94,13 @@ try {
     const q = window.__feudalQuad.position;
     return Math.hypot(q.x - row.position[0], q.z - row.position[1]) < 3;
   }, seatRow, { timeout: 60000 });
-  console.log("reload: robot re-awakens at archived mounted seat, no static assembly needed");
+  await page.waitForFunction(() => {
+    const seat = window.__endfieldPlaced?.find((item) => item.key === "eng-driving-seat" && item.quadMount);
+    const chair = seat && window.__endfieldMeshMap?.get(seat.id);
+    const q = window.__feudalQuad?.position;
+    return chair && q && Math.abs((chair.position.y - q.y) - 0.45 * window.__feudalQuadControl.bodyScale) < 0.35;
+  }, null, { timeout: 10000 });
+  console.log("reload: robot re-awakens at archived mounted seat, legacy seat height normalized");
   if (shot) {
     await page.evaluate(() => {
       const q = window.__feudalQuad.position;

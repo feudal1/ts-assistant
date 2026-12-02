@@ -121,13 +121,20 @@ const mountWorld = new THREE.Vector3();
 const mountQuat = new THREE.Quaternion();
 const mountYaw = new THREE.Quaternion();
 const mountUp = new THREE.Vector3(0, 1, 0);
+const mountLocal = new THREE.Vector3();
+
+function quadMountLocal(mount: QuadMount): THREE.Vector3 {
+  mountLocal.fromArray(mount.localPosition);
+  if (Math.abs(mountLocal.x) < 1e-6 && Math.abs(mountLocal.z) < 1e-6) mountLocal.y = 0.45 * quadControl.bodyScale;
+  return mountLocal;
+}
 
 /** 把一个场景物体按 QuadMount 贴到当前四足根节点上；返回 false=四足尚未挂载。 */
 export function applyQuadMount(mount: QuadMount, target: THREE.Object3D): boolean {
   const root = quadControl.selfRoot;
   if (!root || quadControl.entityMode === "removed" || !root.visible) return false;
   root.updateWorldMatrix(true, false);
-  mountWorld.fromArray(mount.localPosition).applyMatrix4(root.matrixWorld);
+  mountWorld.copy(quadMountLocal(mount)).applyMatrix4(root.matrixWorld);
   target.position.copy(mountWorld);
   root.getWorldQuaternion(mountQuat);
   mountYaw.setFromAxisAngle(mountUp, mount.localRotY);
@@ -140,7 +147,7 @@ export function quadMountWorldPosition(mount: QuadMount): [number, number, numbe
   const root = quadControl.selfRoot;
   if (!root) return null;
   root.updateWorldMatrix(true, false);
-  mountWorld.fromArray(mount.localPosition).applyMatrix4(root.matrixWorld);
+  mountWorld.copy(quadMountLocal(mount)).applyMatrix4(root.matrixWorld);
   return [mountWorld.x, mountWorld.y, mountWorld.z];
 }
 export function setQuadSelLeg(leg: number) {

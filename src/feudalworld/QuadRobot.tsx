@@ -25,6 +25,8 @@ export function QuadRobot({ player, stage, placedItems, itemMeshes, onStatus }: 
   onStatus: (text: string) => void;
 }) {
   const [physicsOn, setPhysicsOn] = useState(false);
+  const playerRef = useRef(player);
+  playerRef.current = player;
   const body = useMemo(() => {
     const root = new THREE.Group();
     root.name = "四足机器人（舵机直控）";
@@ -40,6 +42,7 @@ export function QuadRobot({ player, stage, placedItems, itemMeshes, onStatus }: 
   }, []);
   useEffect(() => {
     let alive = true;
+    let visual: THREE.Object3D | null = null;
     const controller = new AbortController();
     fetch("/api/endfield/quad", { signal: controller.signal }).then(async response => {
       const data = await response.json();
@@ -50,6 +53,7 @@ export function QuadRobot({ player, stage, placedItems, itemMeshes, onStatus }: 
       const scaleMult = inGymScene ? 1 : 12;
       const worldScale = ROBOT_WORLD_SCALE * scaleMult;
       const loaded = buildHexapod(data.components, data.definition, worldScale);
+      visual = loaded.model;
       body.root.add(loaded.model);
       quadControl.legNames = data.definition.legs.map((leg: { name: string }) => leg.name);
       quadControl.limits = data.definition.actuators.limitsRad;
@@ -83,7 +87,7 @@ export function QuadRobot({ player, stage, placedItems, itemMeshes, onStatus }: 
       quadControl.spawnEntityAt = (x, z) => {
         if (!body.physics || quadControl.entityMode === "carried") return false;
         const collision = stage?.userData.feudalworldCollision;
-        const ground = new THREE.Vector3(x, collision ? groundHeight(x, z, collision, player?.position.y) : 0, z);
+        const ground = new THREE.Vector3(x, collision ? groundHeight(x, z, collision, playerRef.current?.position.y) : 0, z);
         body.root.position.set(x, ground.y + body.bodyHeight, z);
         resumeAt(ground, "四足机器人苏醒");
         return true;
@@ -93,7 +97,7 @@ export function QuadRobot({ player, stage, placedItems, itemMeshes, onStatus }: 
         body.carryHome = {
           ground: groundOfRoot(),
           quaternion: body.root.quaternion.clone(),
-          playerQuaternion: player?.quaternion.clone() ?? new THREE.Quaternion(),
+          playerQuaternion: playerRef.current?.quaternion.clone() ?? new THREE.Quaternion(),
         };
         body.physics.pause();
         setQuadEntityMode("carried");
@@ -106,7 +110,7 @@ export function QuadRobot({ player, stage, placedItems, itemMeshes, onStatus }: 
         const ground = groundOfRoot();
         const collision = stage?.userData.feudalworldCollision;
         // 拿着时躯干会比地面再高 CARRY_LIFT；落下前先按当前水平位置重新算真实支撑面。
-        ground.y = collision ? groundHeight(ground.x, ground.z, collision, player?.position.y) : (player?.position.y ?? ground.y - CARRY_LIFT);
+        ground.y = collision ? groundHeight(ground.x, ground.z, collision, playerRef.current?.position.y) : (playerRef.current?.position.y ?? ground.y - CARRY_LIFT);
         resumeAt(ground, "已放下四足机器人，仿真在新位置重启");
         return true;
       };
@@ -140,14 +144,36 @@ export function QuadRobot({ player, stage, placedItems, itemMeshes, onStatus }: 
         resumeAt(body.spawnGround.clone(), "四足机器人已恢复到初始位置");
       };
       quadControl.teleport = () => {
-        if (!player) return;
+        const target = playerRef.current;
+        if (!target) return;
         const p = body.root.position;
-        player.position.set(p.x + 3 * quadControl.bodyScale, p.y, p.z + 3 * quadControl.bodyScale);
+        target.position.set(p.x + 3 * quadControl.bodyScale, p.y, p.z + 3 * quadControl.bodyScale);
       };
       quadControl.selfRoot = body.root;
     }).catch(error => { if (alive) { const msg = `四足模型加载失败：${String(error.message ?? error)}`; setQuadStatus(msg); onStatus(msg); } });
-    return () => { alive = false; controller.abort(); body.physics?.dispose(); };
-  }, [body, stage, player, onStatus]);
+    return () => {
+      alive = false;
+      controller.abort();
+      body.physics?.dispose();
+      body.physics = undefined;
+      if (visual) {
+        body.root.remove(visual);
+        const geometries = new Set<THREE.BufferGeometry>();
+        const materials = new Set<THREE.Material>();
+        visual.traverse(object => {
+          if (object instanceof THREE.Mesh) {
+            geometries.add(object.geometry);
+            if (Array.isArray(object.material)) object.material.forEach(material => materials.add(material));
+            else materials.add(object.material as THREE.Material);
+          }
+        });
+        geometries.forEach(geometry => geometry.dispose());
+        materials.forEach(material => material.dispose());
+        visual = null;
+      }
+      setPhysicsOn(false);
+    };
+  }, [body, stage, onStatus]);
   useEffect(() => () => {
     body.root.traverse(object => {
       if (object instanceof THREE.Mesh) { object.geometry.dispose(); (object.material as THREE.Material).dispose(); }

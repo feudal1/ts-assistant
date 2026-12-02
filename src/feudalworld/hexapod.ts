@@ -37,9 +37,9 @@ export function buildHexapod(components: ComponentRow[], definition: RobotDefini
       const rig = joints[index];
       // Servo housings stay on the link before their driven joint.
       if (/偏航舵机/.test(c.name)) parent = model;
-      else if (/髋桥|偏航舵盘|髋俯仰舵机|关节总线线束/.test(c.name)) parent = rig.yaw;
-      else if (/镂空大腿|膝俯仰舵机/.test(c.name)) parent = rig.hip;
-      else parent = rig.knee; // Both shin halves, splice and fixed foot are ONE rigid link.
+      else if (/髋桥|桥螺丝|偏航舵盘|髋俯仰舵机|关节总线线束/.test(c.name)) parent = rig.yaw;
+      else if (/镂空大腿|大腿面栓|膝俯仰舵机/.test(c.name)) parent = rig.hip;
+      else parent = rig.knee; // Both shin halves, splice, bolts and fixed foot are ONE rigid link.
     }
     for (const row of c.meshes) {
       const geometry = new THREE.BufferGeometry();
