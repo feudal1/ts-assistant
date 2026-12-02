@@ -4,6 +4,8 @@ import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react"
 import * as THREE from "three";
 import { buildHexapod, ROBOT_WORLD_SCALE } from "./hexapod";
 import { QuadPhysics } from "./quadPhysics";
+import { itemRampTerrain } from "./hexapodPhysics";
+import { itemMeshHeight, itemRampHeight, type WorldRamp } from "../endfield/itemRamps";
 import { JOINT_COUNT, JOINT_LABELS, onQuadChange, quadControl, quadNotify, setQuadEntityMode, setQuadGait, setQuadSeatMode, setQuadSelfMode, setQuadStatus, setQuadTargets } from "./quadControl";
 import { stepQuadPad } from "./quadPad";
 import { DRIVING_SEAT_KEY } from "../endfield/engItems";
@@ -17,16 +19,33 @@ const CARRY_LIFT = 6;
 const carryTarget = new THREE.Vector3();
 
 /** Servo-direct quadruped in the stair gym: real CAD body driven by MuJoCo through 12 radian targets. */
-export function QuadRobot({ player, stage, placedItems, itemMeshes, onStatus }: {
+export function QuadRobot({ player, stage, placedItems, itemRamps, itemMeshes, onStatus }: {
   player: THREE.Object3D | null; stage: THREE.Object3D | null;
   /** 场景里已摆放的物品：找带 quadMount 的驾驶台 */
   placedItems: { id: string; key?: string; quadMount?: unknown; position?: [number, number] }[];
+  /** 工程物品形成的可行走平台/坡面：唤醒或放下四足时同步进物理地形 */
+  itemRamps?: WorldRamp[];
   itemMeshes?: Map<string, THREE.Object3D>;
   onStatus: (text: string) => void;
 }) {
   const [physicsOn, setPhysicsOn] = useState(false);
   const playerRef = useRef(player);
   playerRef.current = player;
+  const itemRampsRef = useRef(itemRamps);
+  itemRampsRef.current = itemRamps;
+  const itemMeshesRef = useRef(itemMeshes);
+  itemMeshesRef.current = itemMeshes;
+  /** 与角色行走一致的支撑面：静态地形/楼板 + 工程平台坡面 + 物品网格表面。 */
+  const supportHeight = (x: number, z: number, footY: number | undefined) => {
+    const collision = stage?.userData.feudalworldCollision;
+    const base = collision ? groundHeight(x, z, collision, footY) : 0;
+    const reference = footY ?? 0;
+    const itemSupport = Math.max(
+      itemRampsRef.current?.length ? itemRampHeight(x, z, reference, itemRampsRef.current) : 0,
+      itemMeshesRef.current ? itemMeshHeight(x, z, reference, itemMeshesRef.current.values()) : 0,
+    );
+    return itemSupport > 0 ? Math.max(base, itemSupport) : base;
+  };
   const body = useMemo(() => {
     const root = new THREE.Group();
     root.name = "四足机器人（舵机直控）";
@@ -64,7 +83,8 @@ export function QuadRobot({ player, stage, placedItems, itemMeshes, onStatus }: 
       quadControl.bodyScale = scaleMult;
       body.physics = new QuadPhysics(body.root, loaded, stage?.userData.feudalworldCollision,
         () => quadControl.targets, () => quadControl.walk, () => quadControl.gait,
-        text => { setQuadStatus(text); onStatus(text); }, inGym, worldScale);
+        text => { setQuadStatus(text); onStatus(text); }, inGym, worldScale,
+        () => itemRampTerrain(itemRampsRef.current, worldScale));
       if (!inGym) {
         body.root.visible = false;
         setQuadEntityMode("removed");
@@ -86,8 +106,7 @@ export function QuadRobot({ player, stage, placedItems, itemMeshes, onStatus }: 
       };
       quadControl.spawnEntityAt = (x, z) => {
         if (!body.physics || quadControl.entityMode === "carried") return false;
-        const collision = stage?.userData.feudalworldCollision;
-        const ground = new THREE.Vector3(x, collision ? groundHeight(x, z, collision, playerRef.current?.position.y) : 0, z);
+        const ground = new THREE.Vector3(x, supportHeight(x, z, playerRef.current?.position.y), z);
         body.root.position.set(x, ground.y + body.bodyHeight, z);
         resumeAt(ground, "四足机器人苏醒");
         return true;
@@ -108,9 +127,8 @@ export function QuadRobot({ player, stage, placedItems, itemMeshes, onStatus }: 
       quadControl.placeCarriedEntity = () => {
         if (quadControl.entityMode !== "carried") return false;
         const ground = groundOfRoot();
-        const collision = stage?.userData.feudalworldCollision;
         // 拿着时躯干会比地面再高 CARRY_LIFT；落下前先按当前水平位置重新算真实支撑面。
-        ground.y = collision ? groundHeight(ground.x, ground.z, collision, playerRef.current?.position.y) : (playerRef.current?.position.y ?? ground.y - CARRY_LIFT);
+        ground.y = supportHeight(ground.x, ground.z, playerRef.current?.position.y ?? ground.y - CARRY_LIFT);
         resumeAt(ground, "已放下四足机器人，仿真在新位置重启");
         return true;
       };
@@ -225,8 +243,7 @@ export function QuadRobot({ player, stage, placedItems, itemMeshes, onStatus }: 
       const yaw = player.rotation.y;
       const x = player.position.x + Math.sin(yaw) * 5.5;
       const z = player.position.z + Math.cos(yaw) * 5.5;
-      const collision = stage?.userData.feudalworldCollision;
-      const groundY = collision ? groundHeight(x, z, collision, player.position.y) : player.position.y;
+      const groundY = supportHeight(x, z, player.position.y);
       carryTarget.set(x, groundY + body.bodyHeight + CARRY_LIFT * quadControl.bodyScale, z);
       body.root.position.lerp(carryTarget, 1 - Math.exp(-Math.min(delta, 0.05) * 14));
       body.root.visible = true;

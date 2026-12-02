@@ -23,7 +23,8 @@ export class QuadPhysics {
   private jointCount: number;
   constructor(readonly root: THREE.Object3D, readonly rig: HexapodRig, world: WorldCollision | undefined,
     readonly command: () => number[], readonly walk: () => readonly number[], readonly gait: () => string,
-    readonly onStatus: (text: string) => void, autostart = true, readonly scale: number = S) {
+    readonly onStatus: (text: string) => void, autostart = true, readonly scale: number = S,
+    readonly terrainExtras?: () => ReturnType<typeof physicsTerrain>) {
     this.jointCount = rig.joints.length * 3;
     this.resetPose = root.position.clone(); this.terrain = physicsTerrain(world, scale);
     root.visible = false;
@@ -49,7 +50,7 @@ export class QuadPhysics {
   private async start() {
     try {
       this.onStatus("正在启动 MuJoCo 四足物理仿真…");
-      this.accept(await this.rpc({ op: "reset", start: [this.resetPose.x / this.scale, -this.resetPose.z / this.scale, this.resetPose.y / this.scale], terrain: this.terrain, gait: this.gait() }));
+      this.accept(await this.rpc({ op: "reset", start: [this.resetPose.x / this.scale, -this.resetPose.z / this.scale, this.resetPose.y / this.scale], terrain: [...this.terrain, ...(this.terrainExtras?.() ?? [])], gait: this.gait() }));
       this.onStatus("MuJoCo 四足已就绪 · 舵机目标为弧度直控，实机参数待校准");
       this.last = performance.now();
       if (!this.stopped) this.timer = setTimeout(() => void this.tick(), 100);

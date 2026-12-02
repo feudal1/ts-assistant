@@ -1916,7 +1916,7 @@ function EndfieldScene({
       {model && stage?.userData.feudalworldBuiltin ? <VillageCar player={model} stage={stage} /> : null}
       {stage?.userData.feudalworldBuiltin ? <VillageClassroom stage={stage} /> : null}
       {model && stage?.userData.feudalworldBuiltin && companionEnabled && !companionSleeping ? <AiCompanion player={model} stage={stage} command={companionCommand} onStatus={onCompanionStatus} modelPath={companionModel} /> : null}
-      {stage ? <QuadRobot player={model} stage={stage} placedItems={placedItems} itemMeshes={itemMeshes} onStatus={onCompanionStatus} /> : null}
+      {stage ? <QuadRobot player={model} stage={stage} placedItems={placedItems} itemRamps={itemRamps} itemMeshes={itemMeshes} onStatus={onCompanionStatus} /> : null}
       {model && showSkeleton ? <CharacterSkeleton object={model} /> : null}
       {model ? (
         <CharacterController
@@ -3357,7 +3357,8 @@ export default function EndfieldPage() {
       }
       // 斜坡类默认基准高 = 脚下支撑面 − 坡底：站在平台边取梯子/平台，落地自动齐平
       const footY = mesh?.position.y ?? 0;
-      const posY = item.ramp ? Math.max(0, Math.round(footY - item.ramp.h0)) : 0;
+      // 驾驶台是四足召唤入口：默认跟角色脚底同高，站在平台/地形上不会落到 0 面。
+      const posY = item.ramp ? Math.max(0, Math.round(footY - item.ramp.h0)) : item.key === DRIVING_SEAT_KEY ? Math.max(0, Math.round(footY)) : 0;
       setHeldPosY(posY);
       setHeldOffset([0, 0]);
       setHeldRot(0);
@@ -4299,6 +4300,7 @@ export default function EndfieldPage() {
       const mesh = window.__endfieldMesh as THREE.Object3D | undefined;
       (window as unknown as Record<string, unknown>).__endfieldMode = st.mode;
       (window as unknown as Record<string, unknown>).__endfieldHeld = st.held ? st.held.name : null;
+      (window as unknown as Record<string, unknown>).__endfieldHeldPosY = st.heldPosY;
       (window as unknown as Record<string, unknown>).__endfieldPad = { ...pad, placed: st.placed.length };
       (window as unknown as Record<string, unknown>).__endfieldViewPanel = st.view;
 

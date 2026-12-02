@@ -1,12 +1,31 @@
 import * as THREE from "three";
 import type { WorldCollision } from "./worldPhysics";
+import type { WorldRamp } from "../endfield/itemRamps";
 import { ROBOT_WORLD_SCALE as S, type HexapodRig } from "./hexapod";
 
 export type PhysicsState = { position: number[]; quaternion: number[]; joints: number[]; contactForces: number[]; fallen: boolean; time: number; ikErrorM: number; calibrated: false; modelHash: string; policy?: string };
+export type PhysicsTerrainBox = { min: number[]; max: number[] };
+export type PhysicsTerrainHfield = {
+  type: "hfield";
+  /** 物理坐标中心（x/y 为水平面，z 为基准高） */
+  pos: number[];
+  /** MuJoCo hfield size：x/y 半径、顶高、底座厚度 */
+  size: number[];
+  nrow: number;
+  ncol: number;
+  /** 归一化高度，XML 行序：+Y → -Y */
+  elevation: number[];
+};
+export type PhysicsTerrainPiece = PhysicsTerrainBox | PhysicsTerrainHfield;
 const basis = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), -Math.PI / 2);
 const inverseBasis = basis.clone().invert();
-export function physicsTerrain(world: WorldCollision | undefined, scale: number = S) {
-  const terrain: { min: number[]; max: number[] }[] = [];
+
+function terrainBox(minX: number, maxX: number, minZ: number, maxZ: number, base: number, height: number, scale: number): PhysicsTerrainBox {
+  return { min: [minX / scale, -maxZ / scale, base], max: [maxX / scale, -minZ / scale, height] };
+}
+
+export function physicsTerrain(world: WorldCollision | undefined, scale: number = S): PhysicsTerrainPiece[] {
+  const terrain: PhysicsTerrainPiece[] = [];
   if (!world) return terrain;
   for (const wall of world.colliders) {
     const height = (wall.maxY ?? 40) / scale;
@@ -18,6 +37,73 @@ export function physicsTerrain(world: WorldCollision | undefined, scale: number 
     const height = surface.height / scale;
     const base = surface.plate ? height - 0.025 : surface.elevated ? Math.max(0, height - .12) : 0;
     terrain.push({ min: [surface.minX/scale, -surface.maxZ/scale, base], max: [surface.maxX/scale, -surface.minZ/scale, height] });
+  }
+
+  // 自然地形在渲染里是连续高度场。物理侧用 MuJoCo hfield（双线性插值），
+  // 不要烘成上千个台阶盒：既慢又会让足底卡在盒边。镇内建成区高度取 0，
+  // 桥面/楼板仍由上面的 surfaces 盒承担；负高度河床仍落回基础平面。
+  const ground = world.groundTerrain;
+  const outer = world.groundBounds ?? world.bounds;
+  if (ground && outer.maxX > outer.minX && outer.maxZ > outer.minZ) {
+    const targetCellM = 0.025;
+    const ncol = Math.max(4, Math.min(80, Math.ceil((outer.maxX - outer.minX) / scale / targetCellM) + 1));
+    const nrow = Math.max(4, Math.min(80, Math.ceil((outer.maxZ - outer.minZ) / scale / targetCellM) + 1));
+    const area = ground.area;
+    const outside = (x: number, z: number) => x < area.minX || x > area.maxX || z < area.minZ || z > area.maxZ;
+    const centerX = (outer.minX + outer.maxX) / 2 / scale;
+    const centerY = -(outer.minZ + outer.maxZ) / 2 / scale;
+    const halfX = (outer.maxX - outer.minX) / 2 / scale;
+    const halfY = (outer.maxZ - outer.minZ) / 2 / scale;
+    const heights: number[] = [];
+    let maxHeight = 0;
+    for (let row = 0; row < nrow; row++) {
+      const physicsY = halfY - (2 * halfY * row) / (nrow - 1);
+      const z = -physicsY * scale;
+      for (let col = 0; col < ncol; col++) {
+        const x = outer.minX + ((outer.maxX - outer.minX) * col) / (ncol - 1);
+        const sampled = outside(x, z) ? ground.height(x, z) : 0;
+        const height = Math.max(0, Number.isFinite(sampled) ? sampled : 0) / scale;
+        heights.push(height);
+        maxHeight = Math.max(maxHeight, height);
+      }
+    }
+    if (maxHeight > 1e-7) {
+      terrain.push({
+        type: "hfield",
+        pos: [centerX, centerY, 0],
+        size: [halfX, halfY, maxHeight, 0.005],
+        nrow,
+        ncol,
+        elevation: heights.map((height) => Number((height / maxHeight).toFixed(6))),
+      });
+    }
+  }
+  return terrain;
+}
+
+/** 已摆放工程物品的可行走面 → 四足物理薄板。坡面沿坡向切成 8 级浅盒，平顶平台就是一块板。 */
+export function itemRampTerrain(ramps: WorldRamp[] | undefined, scale: number): PhysicsTerrainBox[] {
+  const terrain: PhysicsTerrainBox[] = [];
+  const strips = 8;
+  for (const r of ramps ?? []) {
+    if (!Number.isFinite(r.cx) || !Number.isFinite(r.cz) || r.halfLen <= 0 || r.halfWid <= 0) continue;
+    const s = Math.sin(r.yaw), c = Math.cos(r.yaw);
+    for (let i = 0; i < strips; i++) {
+      const u0 = -r.halfLen + (2 * r.halfLen * i) / strips;
+      const u1 = -r.halfLen + (2 * r.halfLen * (i + 1)) / strips;
+      const uc = (u0 + u1) / 2;
+      let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+      for (const [u, v] of [[u0, -r.halfWid], [u0, r.halfWid], [u1, -r.halfWid], [u1, r.halfWid]] as const) {
+        const x = r.cx + s * u + c * v;
+        const z = r.cz + c * u - s * v;
+        minX = Math.min(minX, x); maxX = Math.max(maxX, x);
+        minZ = Math.min(minZ, z); maxZ = Math.max(maxZ, z);
+      }
+      const topWorld = r.baseY + r.h0 + ((r.h1 - r.h0) * (uc + r.halfLen)) / (2 * r.halfLen);
+      if (topWorld <= 0) continue;
+      const baseWorld = Math.max(0, topWorld - 1.2);
+      terrain.push(terrainBox(minX, maxX, minZ, maxZ, baseWorld / scale, topWorld / scale, scale));
+    }
   }
   return terrain;
 }
