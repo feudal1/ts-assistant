@@ -29,7 +29,8 @@ export const CAR_ENTER_RANGE = 3.4 * WORLD_SCALE;
 const CAR_COLLIDER_HEIGHT = 1.5 * WORLD_SCALE;
 
 export type RaceCar = { root: THREE.Group; body: THREE.Group; speed: number; heading: number };
-export type CarState = { car: RaceCar; lift: number; collider?: WorldCollider };
+export type CarSeat = "driver" | "passenger";
+export type CarState = { car: RaceCar; lift: number; collider?: WorldCollider; seat?: CarSeat };
 
 /**
  * Arcade step: throttle >0 accelerates, <0 brakes then reverses; steer -1..1 turns the
@@ -66,21 +67,45 @@ export function nearCar(rider: THREE.Object3D, car: RaceCar) {
 }
 
 export function enterCar(rider: THREE.Object3D, car: RaceCar, collider?: WorldCollider) {
-  rider.userData.feudalCar = { car, lift: CAR_SEAT_LIFT, collider } satisfies CarState;
+  rider.userData.feudalCar = { car, lift: CAR_SEAT_LIFT, collider, seat: "driver" } satisfies CarState;
   rider.rotation.y = car.heading;
   rider.position.set(car.root.position.x, car.root.position.y, car.root.position.z);
 }
 
+/** Lateral seat offset in world units: passengers ride on the right side of the imported single-seat car body. */
+function seatLateral(state: CarState) {
+  return state.seat === "passenger" ? -0.58 * WORLD_SCALE : 0;
+}
+
+/** Glue a rider's root to its seat. The returned position is foot/base height; callers add `lift` for display. */
+export function syncCarRider(rider: THREE.Object3D) {
+  const state = carOf(rider);
+  if (!state) return;
+  const yaw = state.car.heading;
+  const lateral = seatLateral(state);
+  rider.position.set(
+    state.car.root.position.x + Math.cos(yaw) * lateral,
+    state.car.root.position.y,
+    state.car.root.position.z - Math.sin(yaw) * lateral,
+  );
+  rider.rotation.y = yaw;
+}
+
+export function enterCarPassenger(rider: THREE.Object3D, car: RaceCar) {
+  rider.userData.feudalCar = { car, lift: CAR_SEAT_LIFT, seat: "passenger" } satisfies CarState;
+  syncCarRider(rider);
+}
+
 /** Step out on the car's left side; `canStand` lets the caller reject spots inside walls. */
-export function exitCar(rider: THREE.Object3D, canStand?: (x: number, z: number) => boolean) {
+export function exitCar(rider: THREE.Object3D, canStand?: (x: number, z: number) => boolean, sideSign = 1) {
   const state = carOf(rider);
   if (!state) return;
   delete rider.userData.feudalCar;
   const { car } = state;
   const yaw = car.heading;
   const side = {
-    x: car.root.position.x + Math.cos(yaw) * 1.7 * WORLD_SCALE,
-    z: car.root.position.z - Math.sin(yaw) * 1.7 * WORLD_SCALE,
+    x: car.root.position.x + Math.cos(yaw) * 1.7 * WORLD_SCALE * sideSign,
+    z: car.root.position.z - Math.sin(yaw) * 1.7 * WORLD_SCALE * sideSign,
   };
   const spot = !canStand || canStand(side.x, side.z) ? side : { x: car.root.position.x, z: car.root.position.z };
   rider.position.set(spot.x, car.root.position.y, spot.z);

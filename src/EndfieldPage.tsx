@@ -1723,6 +1723,7 @@ function EndfieldScene({
   companionEnabled,
   companionSleeping,
   companionCommand,
+  companionModel,
   onCompanionStatus,
   onPickupCritter,
 }: {
@@ -1790,6 +1791,7 @@ function EndfieldScene({
   companionEnabled: boolean;
   companionSleeping: boolean;
   companionCommand: CompanionCommand;
+  companionModel: string;
   onCompanionStatus: (text: string) => void;
   onPickupCritter: (id: string) => void;
 }) {
@@ -1847,7 +1849,7 @@ function EndfieldScene({
       {model && stage?.userData.feudalworldBuiltin ? <VillageHorse player={model} stage={stage} /> : null}
       {model && stage?.userData.feudalworldBuiltin ? <VillageCar player={model} stage={stage} /> : null}
       {stage?.userData.feudalworldBuiltin ? <VillageClassroom stage={stage} /> : null}
-      {model && stage?.userData.feudalworldBuiltin && companionEnabled && !companionSleeping ? <AiCompanion player={model} stage={stage} command={companionCommand} onStatus={onCompanionStatus} /> : null}
+      {model && stage?.userData.feudalworldBuiltin && companionEnabled && !companionSleeping ? <AiCompanion player={model} stage={stage} command={companionCommand} onStatus={onCompanionStatus} modelPath={companionModel} /> : null}
       {stage?.userData.feudalworldStairGym ? <QuadRobot player={model} stage={stage} onStatus={onCompanionStatus} /> : null}
       {model && showSkeleton ? <CharacterSkeleton object={model} /> : null}
       {model ? (
@@ -2198,6 +2200,11 @@ function NearbyItemChips({
 export default function EndfieldPage() {
   const [companionEnabled, setCompanionEnabled] = useState(true);
   const [companionSleeping, setCompanionSleeping] = useState(false);
+  const [companionModel, setCompanionModelState] = useState(() => localStorage.getItem("feudalworld-companion-model-v1") || LIGHTWEIGHT_CHARACTER);
+  const setCompanionModel = useCallback((path: string) => {
+    setCompanionModelState(path);
+    localStorage.setItem("feudalworld-companion-model-v1", path);
+  }, []);
   const [companionStatus, setCompanionStatus] = useState("");
   const [contactSelected, setContactSelected] = useState(false);
   const [contactIndex, setContactIndex] = useState(0);
@@ -5017,6 +5024,7 @@ export default function EndfieldPage() {
             companionEnabled={companionEnabled}
             companionSleeping={companionSleeping}
             companionCommand={companionCommand}
+            companionModel={companionModel}
             onCompanionStatus={updateCompanionStatus}
             playing={playing}
             onPadChange={setPadConnected}
@@ -5368,7 +5376,7 @@ export default function EndfieldPage() {
             </div>
           </div>
         ) : null}
-        {itemMode === "contacts" ? <CompanionPanel sleeping={companionSleeping} onSleepChange={setCompanionSleeping} messages={companionMessages} selected={contactSelected} onSelect={() => { setContactIndex(0); setContactSelected(true); }} onBack={() => contactSelected ? setContactSelected(false) : setItemMode("wheel")} enabled={companionEnabled} onToggle={() => setCompanionEnabled((enabled) => !enabled)} status={companionStatus} padIndex={contactIndex} onCommand={(message) => { setCompanionMessages((messages) => [...messages, `你：${message}`].slice(-50)); setCompanionCommand((current) => ({ id: current.id + 1, message })); }} /> : null}
+        {itemMode === "contacts" ? <CompanionPanel sleeping={companionSleeping} onSleepChange={setCompanionSleeping} messages={companionMessages} selected={contactSelected} onSelect={() => { setContactIndex(0); setContactSelected(true); }} onBack={() => contactSelected ? setContactSelected(false) : setItemMode("wheel")} enabled={companionEnabled} onToggle={() => setCompanionEnabled((enabled) => !enabled)} status={companionStatus} padIndex={contactIndex} modelPath={companionModel} modelChoices={modelChoices} onModelChange={setCompanionModel} onCommand={(message) => { setCompanionMessages((messages) => [...messages, `你：${message}`].slice(-50)); setCompanionCommand((current) => ({ id: current.id + 1, message })); }} /> : null}
         {itemMode === "character" ? (
           <div className="endfield-inventory">
             <div className="endfield-inventory-panel endfield-char-panel">

@@ -34,6 +34,16 @@ try {
   await page.goto(`${origin}/__feudalworld_viewer_test__`);
   await page.waitForFunction(() => window.__endfieldMesh?.userData.feudalLocomotion, null, { timeout: 60000 });
   console.log("Lightweight character loaded");
+  await page.keyboard.down("KeyW");
+  await page.waitForTimeout(900);
+  await page.keyboard.up("KeyW");
+  await page.waitForTimeout(500);
+  const followGap = await page.evaluate(() => {
+    const player = window.__endfieldMesh.position;
+    const companion = window.__feudalCompanion.position;
+    return Math.hypot(companion.x - player.x, companion.z - player.z);
+  });
+  assert.ok(followGap < 55, `companion keeps up while following (gap ${followGap})`);
   // Wait for the car GLB, then stand beside it on the country road.
   await page.waitForFunction(() => Boolean(window.__endfieldStage?.userData.feudalworldCarModel), null, { timeout: 30000 });
   await page.evaluate(() => {
@@ -48,10 +58,18 @@ try {
   const after = await page.evaluate(() => window.__endfieldMesh.userData.feudalCar.car.root.position.toArray());
   const moved = Math.hypot(after[0] - before[0], after[2] - before[2]);
   assert.ok(moved > 80, `car drove ${moved} world units`);
+  await page.waitForFunction(() => window.__feudalCompanion?.userData.feudalCar?.seat === "passenger", null, { timeout: 5000 });
+  const passengerGap = await page.evaluate(() => {
+    const car = window.__endfieldMesh.userData.feudalCar.car.root.position;
+    const companion = window.__feudalCompanion.position;
+    return Math.hypot(companion.x - car.x, companion.z - car.z);
+  });
+  assert.ok(passengerGap > 3 && passengerGap < 14, `companion rides offset in passenger seat (gap ${passengerGap})`);
   await page.screenshot({ path: process.argv[2] || "car-viewer.png" });
   await page.keyboard.press("KeyR");
   await page.waitForFunction(() => !window.__endfieldMesh.userData.feudalCar, null, { timeout: 5000 });
+  await page.waitForFunction(() => !window.__feudalCompanion?.userData.feudalCar, null, { timeout: 5000 });
   assert.equal(await page.evaluate(() => window.__endfieldMesh.visible), true, "rider visible after exit");
   assert.deepEqual(errors, []);
-  console.log("Car: enter, drive, exit OK", JSON.stringify({ moved }));
+  console.log("Car: enter, AI passenger, drive, exit OK", JSON.stringify({ moved, passengerGap }));
 } finally { await browser.close(); }
