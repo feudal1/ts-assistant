@@ -7,76 +7,49 @@ type Term = {
   note: string;
 };
 
-// ---------- 头巾(_20) ----------
-const VEIL_TERMS: Term[] = [
-  { name: "VlIL", cn: "内带·左", color: "#e03333", note: "头巾内侧宽带·左,9 节链(VlIL_00~08+end),链组 VlIL_end,700 顶点" },
-  { name: "VlIR", cn: "内带·右", color: "#ff8c1a", note: "头巾内侧宽带·右,9 节链,链组 VlIR_end,700 顶点" },
-  { name: "VlTL", cn: "尾带·左", color: "#3380e0", note: "头巾外侧长尾带·左,9 节链,链组 VlTL_end,264 顶点" },
-  { name: "VlTR", cn: "尾带·右", color: "#33c2e0", note: "头巾外侧长尾带·右,9 节链,链组 VlTR_end,264 顶点" },
-  { name: "Head", cn: "头骨", color: "#bfbfbf", note: "带顶 12% 渐混 Head,贴头部分保持刚性;Vl 根节(VlXX_00)全挂 Head" },
+// ---------- 绑骨分区(无物理基线,顶点色=主导权重骨) ----------
+const ZONE_TERMS: Term[] = [
+  { name: "Head", cn: "头绑区", color: "#e03333", note: "红色:7896v。长发主体+脸/冠/口齿(jin)全绑头,跟头部刚性转动——长发现在是一块 overall 刚体,无物理版就这样" },
+  { name: "Neck_1", cn: "颈绑区", color: "#ff8c1a", note: "橙色:3926v。后发际线以下贴颈部分+部分身体皮肤" },
+  { name: "Hip", cn: "髋绑区", color: "#3380e0", note: "蓝色:12410v,最大一块。大裙摆主体+月亮挂饰+背饰,全跟髋刚性" },
+  { name: "Spine_0", cn: "腰绑区", color: "#8a33e0", note: "紫色:2244v。腰部饰品/裙腰部分" },
+  { name: "Spine_1/2", cn: "胸绑区", color: "#33c2e0", note: "青色:2973v。胸部衣饰+躯干" },
+  { name: "L_Arm", cn: "左臂区", color: "#1ad933", note: "绿色:1626v。左臂+左袖口,刚绑臂骨" },
+  { name: "R_Arm", cn: "右臂区", color: "#99ff33", note: "黄绿:1753v。右臂+右袖口" },
+  { name: "L/R_Leg", cn: "腿脚区", color: "#595959", note: "灰色:3359v。腿/鞋" },
+  { name: "other", cn: "手指杂项", color: "#ff00ff", note: "品红:4731v。手指等小组(分区图仅按主导骨着色,混绑处颜色取主导)" },
 ];
 
-// ---------- 白花/流苏(yifu) ----------
-const FLOWER_TERMS: Term[] = [
-  { name: "花头", cn: "星形+花瓣", color: "#ffd700", note: "yifu 头顶部(c6~c11,~220v),绑 Head,跟头部动,无物理(本来就该刚性)" },
-  { name: "FlL", cn: "流苏·左", color: "#ff4dd2", note: "花下垂吊穗·左(x<0),FlL_00~02+end 3 节,链组 FlL_end,532 顶点" },
-  { name: "FlR", cn: "流苏·右", color: "#33c2e0", note: "花下垂吊穗·右(x>0),FlR_00~02+end 3 节,链组 FlR_end,532 顶点" },
-  { name: "大蝴蝶结", cn: "背中灰蝶结", note: "yifu 中部大件,绑 Spine,刚性" },
-  { name: "后腰蝴蝶结", cn: "c0~c3", note: "yifu 下部 z0.97~1.04 四片(~750v),绑 Spine_0,刚性" },
-];
-
-// ---------- 头发(_20 hair 子网格) ----------
-const HAIR_TERMS: Term[] = [
-  { name: "Hair_B", cn: "背中链", color: "#f22626", note: "红色:背中主发链 9 节(B_00~07),后中下散发梢" },
-  { name: "Hair_La", cn: "左侧链·内", color: "#1ad933", note: "绿色:左侧一缕+麻花辫(7 节)" },
-  { name: "Hair_Lb", cn: "左侧链·辫", color: "#59f259", note: "浅绿:麻花辫主体(5 节)" },
-  { name: "Hair_Lc", cn: "左侧链·碎", color: "#99ff33", note: "黄绿:左侧碎发(5 节)" },
-  { name: "Hair_Ld", cn: "左侧链·外", color: "#00994d", note: "深绿:左外侧缕(9 节)" },
-  { name: "Hair_Ra", cn: "右侧链·内", color: "#1a80ff", note: "蓝:右侧一缕(9 节)" },
-  { name: "Hair_Rb", cn: "右侧链·中", color: "#4db3ff", note: "浅蓝(5 节)" },
-  { name: "Hair_Rc", cn: "右侧链·碎", color: "#00d9e6", note: "青(5 节)" },
-  { name: "Hair_Rd", cn: "右侧链·外", note: "#0059cc", note: "深蓝:右外侧缕(9 节)" },
-  { name: "Hair_F*", cn: "前/鬓链", note: "Fa~Fi 9 条短链(2~3 节),前额鬓角碎发(图上被头冠罩住)" },
-  { name: "hair·Head", cn: "发根部", color: "#8c8c8c", note: "灰:hair 内 ~7500v 绑 Head,贴头皮发根(刚性)" },
-  { name: "hair2", cn: "刘海/头冠壳", color: "#404040", note: "深灰:17291v 全绑 Head,整片刚性" },
-];
-
-// ---------- 袖子(_00) ----------
-const SLEEVE_TERMS: Term[] = [
-  { name: "SlvL_c_n / SlvR_c_n", cn: "袖链", note: "左右各 7 列(c0~6)×7 节(n0~6),共 98 骨;根节挂 L/R_UpperArm" },
-  { name: "Slv 限位", cn: "渐松", note: "angleLimitRad 0.10→1.57 梯度:列0-1 近刚性(锚定列),袖口渐松" },
-  { name: "Slv 碰撞", cn: "flag=-1", note: "撞一切;配 4 颗手臂胶囊防穿" },
-];
-
-// ---------- 其它子网格 ----------
+// ---------- 材质槽 ----------
 const MESH_TERMS: Term[] = [
-  { name: "Group_0_Sub_5__yifu", cn: "衣饰件", note: "_00 身体 14410v:花/流苏/蝴蝶结/衣片都在这" },
-  { name: "Group_0_Sub_0__body", cn: "身体", note: "_00 19022v:皮肤主体" },
-  { name: "Group_0_Sub_3__dress2", cn: "裙/下装", note: "_00 18867v" },
-  { name: "Group_0_Sub_4__jin", cn: "金属饰件", note: "_00 6663v:领口金饰等" },
-  { name: "Group_0_Sub_1__metal2", cn: "头饰金属", note: "_00 1188v(全绑 Head)+ _20 占位" },
-  { name: "Group_0_Sub_2__face", cn: "脸/头巾", note: "_20 1928v:面部+头巾布条" },
-  { name: "eye/body/hei/yifu 占位", cn: "占位件", note: "_20 里的 4 个 3 顶点占位网格(对应 _00 实体)" },
+  { name: "Group_0_Sub_0__body", cn: "身体", note: "23482v:肌/衣/鞋/袜/袖口/头饰等 20 种 PMX 材质合并,贴图 body_ALBD" },
+  { name: "Group_0_Sub_1__metal2", cn: "占位", note: "3v 空壳:原为面具手持道具位,手杖改替刀后已拆除" },
+  { name: "Group_0_Sub_2__hei", cn: "头发", note: "5906v:全部髪材质,贴图 hei_ALBD" },
+  { name: "Group_0_Sub_3__dress2", cn: "大裙摆", note: "7487v:裙摆网格系,贴图 dress2_ALBD" },
+  { name: "Group_0_Sub_4__jin", cn: "脸/五官", note: "3208v:颜/睫/目/口舌齿,贴图 jin_ALBD(颜.png)" },
+  { name: "Group_0_Sub_5__yifu", cn: "光带", note: "832v:发光飘带系,贴图 yifu_ALBD(光带.png)" },
 ];
 
-// ---------- 碰撞 ----------
-const CAPS_TERMS: Term[] = [
-  { name: "头球", cn: "Head 球", note: "原生,r≈0.08,flag=-1" },
-  { name: "颈胶囊", cn: "Spine_2→Neck_1", note: "_20 链内,r≈0.045,flag=2(只撞头巾)" },
-  { name: "胸胶囊", cn: "Spine_0→Spine_2", note: "_20 链内,r≈0.095,flag=2(只撞头巾)" },
-  { name: "肩胶囊×2", cn: "L/R_Shoulder", note: "原生,flag=-1" },
-  { name: "腿胶囊×2", cn: "Thigh→Shin", note: "原生 r0.08~0.10,flag=-1" },
-  { name: "髋腰胶囊", cn: "Hip→Spine", note: "原生" },
-  { name: "臂胶囊×4", cn: "上臂/小臂", note: "_00 链内,上臂 r0.028/0.026、小臂 r0.022/0.020,撞袖子" },
+// ---------- 手杖刀 ----------
+const KNIFE_TERMS: Term[] = [
+  { name: "wp5000_00.mesh", cn: "手杖刀", note: "假面.pmx 杖 2564v 整根替换格斗刀,刃向 -Y 对齐原刀,握点在杖身 30% 处,全绑 _00" },
+  { name: "CombatKnife_ALBD", cn: "杖贴图", note: "器.png 原图同名覆盖,法线换平;mdf 未动" },
+  { name: "wp5001", cn: "战斗刀", note: "另一把刀未替换,需要的话同一套文件复制即得" },
 ];
 
 // ---------- 文件 ----------
 const FILE_TERMS: Term[] = [
-  { name: "cha000_20.mesh", cn: "头饰网格", note: "cha0\\cha000\\20\\ + cha003\\20\\ 两槽,~2.05MB" },
-  { name: "cha000_00.mesh", cn: "身体网格", note: "cha0\\cha000\\00\\ + cha003\\00\\ 两槽,~2.98MB" },
-  { name: "cha000_20.chain.53", cn: "头饰链", note: "cha0\\ 根 + cha000\\ + cha003\\ 三路径,24 组(Hair18+Vl4+杂)" },
-  { name: "cha000_00.chain.53", cn: "身体链", note: "cha000/001/002/003 四槽,21 组(Slv14+Fl2+杂)" },
-  { name: "cha000.skeleton.5", cn: "骨架", note: "身体骨架;Hair/Vl/Fl 骨内嵌在 mesh 里不走它" },
+  { name: "cha000_00.mesh", cn: "身体网格", note: "cha000/001/002/003 共 7 槽同步,1,979,504 字节,无 Pc 物理骨(全部并锚)" },
+  { name: "cha000.skeleton.5", cn: "骨架", note: "10,568 字节,未变" },
+  { name: "cha000_00.chain.53", cn: "链文件", note: "无物理版 19 组(原生小链),Pc 链全部去除" },
+  { name: "wp\\wp50\\wp5000\\00\\", cn: "刀目录", note: "mesh + ALBD + NRMR 三个松散文件覆盖" },
+];
+
+// ---------- 已知问题/状态 ----------
+const STATE_TERMS: Term[] = [
+  { name: "当前版本", cn: "无物理基线", note: "Pc 物理骨全部剥离,权重并入各链锚骨(发→Head、裙→Hip/Spine、袖→臂骨)。修复了混绑拉伸丝条" },
+  { name: "物理版", cn: "封存", note: "41 链物理版文件还在 run\\out,验证通过后可切回" },
+  { name: "待核对", cn: "眼部棋盘格", note: "脸上/头侧偶尔有黑白格小片=缺贴图,疑似目/目光系 UV 或材质槽位问题" },
 ];
 
 const card: CSSProperties = {
@@ -125,51 +98,39 @@ function TermTable({ terms }: { terms: Term[] }) {
 export default function ModMonitorPage() {
   return (
     <div style={{ padding: 24, color: "#ddd", overflowY: "auto", height: "100%", boxSizing: "border-box" }}>
-      <h2 style={{ marginTop: 0 }}>RE4 mod 术语对照（指着改）</h2>
+      <h2 style={{ marginTop: 0 }}>RE4 阿哈 mod 分区对照（指着改）</h2>
       <p style={{ color: "#888", marginTop: -8 }}>
-        图里颜色和名字一一对应,说要改哪块直接报名字(例:&quot;VlTL 左边尾带太僵&quot;/&quot;FlL 那条穗不摆&quot;)。
+        图里颜色=主导权重骨分区,说要改哪块直接报名字(例:&quot;Hip 蓝区裙摆太僵&quot;/&quot;Head 红区发梢穿模&quot;)。
       </p>
 
       <div style={card}>
-        <h3 style={{ marginTop: 0 }}>头巾 Veil — 4 条物理链</h3>
-        <img src="/modref/_veil_named.png" style={img} alt="头巾4带" />
-        <TermTable terms={VEIL_TERMS} />
+        <h3 style={{ marginTop: 0 }}>绑骨分区（无物理基线版）</h3>
+        <div style={{ display: "flex", gap: 12, flexWrap: "wrap" }}>
+          <img src="/modref/aha_zone_front.png" style={img} alt="分区·前" />
+          <img src="/modref/aha_zone_back.png" style={img} alt="分区·后" />
+          <img src="/modref/aha_zone_side.png" style={img} alt="分区·侧" />
+        </div>
+        <TermTable terms={ZONE_TERMS} />
       </div>
 
       <div style={card}>
-        <h3 style={{ marginTop: 0 }}>白花/流苏(yifu)— FlL/FlR 链</h3>
-        <img src="/modref/_yifu_zone.png" style={img} alt="yifu饰品区" />
-        <TermTable terms={FLOWER_TERMS} />
-        <p style={{ color: "#888", fontSize: 12 }}>旧图:发饰连通块分色参考</p>
-        <img src="/modref/_orn_comps.png" style={img} alt="饰品连通块" />
-      </div>
-
-      <div style={card}>
-        <h3 style={{ marginTop: 0 }}>头发 Hair — 按链分色</h3>
-        <img src="/modref/_hair_named.png" style={img} alt="头发分色·侧前" />
-        <img src="/modref/_hair_named_front.png" style={img} alt="头发分色·背面" />
-        <TermTable terms={HAIR_TERMS} />
-      </div>
-
-      <div style={card}>
-        <h3 style={{ marginTop: 0 }}>袖子 Sleeve</h3>
-        <img src="/modref/_caps_body.png" style={img} alt="手臂胶囊" />
-        <TermTable terms={SLEEVE_TERMS} />
-      </div>
-
-      <div style={card}>
-        <h3 style={{ marginTop: 0 }}>子网格清单</h3>
+        <h3 style={{ marginTop: 0 }}>材质槽清单</h3>
         <TermTable terms={MESH_TERMS} />
       </div>
 
       <div style={card}>
-        <h3 style={{ marginTop: 0 }}>碰撞胶囊 Capsules</h3>
-        <TermTable terms={CAPS_TERMS} />
+        <h3 style={{ marginTop: 0 }}>手杖刀 wp5000</h3>
+        <TermTable terms={KNIFE_TERMS} />
       </div>
 
       <div style={card}>
         <h3 style={{ marginTop: 0 }}>文件对应</h3>
         <TermTable terms={FILE_TERMS} />
+      </div>
+
+      <div style={card}>
+        <h3 style={{ marginTop: 0 }}>状态/已知问题</h3>
+        <TermTable terms={STATE_TERMS} />
       </div>
     </div>
   );
