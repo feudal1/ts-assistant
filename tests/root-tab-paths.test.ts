@@ -17,6 +17,7 @@ test("考研数学等页面的 kebab 路径映射", () => {
   assert.equal(rootTabPath("kaoyanMath"), "/kaoyan-math");
   assert.equal(rootTabPath("kaoyanEnglish"), "/kaoyan-english");
   assert.equal(rootTabPath("kaoyanMechanical"), "/kaoyan-mechanical");
+  assert.equal(rootTabPath("mechChallenge"), "/mech-challenge");
   assert.equal(rootTabPath("todoTask"), "/todo-task");
   assert.equal(rootTabPath("feudal3d"), "/feudal3d");
   assert.equal(rootTabPath("feudalworld"), "/feudalworld-tab");

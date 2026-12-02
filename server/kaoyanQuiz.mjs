@@ -135,11 +135,20 @@ function anthropicImageBlock(dataUrl) {
 
 /** Anthropic messages 协议调用：system 提独立字段，回复在 content[] 的 text 块；
  * thinking:{type:'disabled'} 关闭思考省 token，网关不认时去掉重试一次。 */
-async function chatOnceAnthropic({ url, apiKey, model, system, user, images = [], extraBody = {} }) {
+function combinedAbortSignal(timeoutMs = 0, signal = null) {
+  const signals = [];
+  if (timeoutMs) signals.push(AbortSignal.timeout(timeoutMs));
+  if (signal) signals.push(signal);
+  if (!signals.length) return null;
+  return signals.length === 1 ? signals[0] : AbortSignal.any(signals);
+}
+
+async function chatOnceAnthropic({ url, apiKey, model, system, user, images = [], extraBody = {}, timeoutMs = 0, signal = null }) {
   const userContent =
     images.length > 0
       ? [{ type: "text", text: user }, ...images.map(anthropicImageBlock).filter(Boolean)]
       : user;
+  const abortSignal = combinedAbortSignal(timeoutMs, signal);
   const doFetch = (withNoThinking) =>
     fetch(url, {
       method: "POST",
@@ -156,6 +165,7 @@ async function chatOnceAnthropic({ url, apiKey, model, system, user, images = []
         ...(withNoThinking ? { thinking: { type: "disabled" } } : {}),
         ...extraBody,
       }),
+      ...(abortSignal ? { signal: abortSignal } : {}),
     });
   let res = await doFetch(true);
   if (!res.ok && res.status === 400) {
@@ -198,11 +208,12 @@ async function chatOnceAnthropic({ url, apiKey, model, system, user, images = []
 /** 部分模型（如 gpt-5.6-luna）网关强制 SSE 流式返回，这里统一收口成完整文本。
  * timeoutMs 只给免费段候选用：免费上游偶发挂死，限时好让降级链往下走；
  * 主链/付费备用不传 = 维持 undici 默认，不改旧行为。 */
-async function chatOnce({ baseUrl, chatUrl = "", apiKey, model, system, user, images = [], extraBody = {}, timeoutMs = 0 }) {
+export async function chatOnce({ baseUrl, chatUrl = "", apiKey, model, system, user, images = [], extraBody = {}, timeoutMs = 0, signal = null }) {
   const url = chatUrl || `${baseUrl}/v1/chat/completions`;
   if (isAnthropicEndpoint(url)) {
-    return chatOnceAnthropic({ url, apiKey, model, system, user, images, extraBody });
+    return chatOnceAnthropic({ url, apiKey, model, system, user, images, extraBody, timeoutMs, signal });
   }
+  const abortSignal = combinedAbortSignal(timeoutMs, signal);
   const userContent =
     images.length > 0
       ? [{ type: "text", text: user }, ...images.map((u) => ({ type: "image_url", image_url: { url: u } }))]
@@ -223,7 +234,7 @@ async function chatOnce({ baseUrl, chatUrl = "", apiKey, model, system, user, im
       max_tokens: 4000,
       ...extraBody,
     }),
-    ...(timeoutMs ? { signal: AbortSignal.timeout(timeoutMs) } : {}),
+    ...(abortSignal ? { signal: abortSignal } : {}),
   });
   if (!res.ok) throw new Error(`出题接口 ${model} ${res.status}`);
   const ct = res.headers.get("content-type") || "";
@@ -412,7 +423,7 @@ const quizCandKey = (c) => `${c.chatUrl || c.baseUrl}|${c.apiKey}|${c.model}`;
 /** 出题文本候选链：钉选模型仍排最前（用户显式选择）；其余按
  *  免费文本段 → 主链降级列表（未钉时）→ Wawazz → 招财猫 排列。
  *  返回 { cands, notes }，notes 收集各家不可用原因拼进失败汇总。 */
-async function loadQuizTextCandidates(modelSel) {
+export async function loadQuizTextCandidates(modelSel) {
   const cands = [];
   const notes = [];
   const seen = new Set();
@@ -460,7 +471,7 @@ async function loadQuizTextCandidates(modelSel) {
  * 云端文本链（2026-11-10 改）：钉选模型 → 免费文本段（gongyi 公益 + OpenRouter :free）
  * → 主链降级列表 → Wawazz → 招财猫；上次成功的免费模型下次排第一（赢家提首）。
  * 任何请求失败都算"不行"，不只限额度错误。全部失败时把各段错误汇总抛出。 */
-export async function chatWithFallback({ system, user, images = [], modelSel = null, extraBody = {} }) {
+export async function chatWithFallback({ system, user, images = [], modelSel = null, extraBody = {}, timeoutMs = 0 }) {
   if (modelSel?.provider === "ollama" || modelSel?.provider === "lmstudio") {
     const localLabel = modelSel.provider === "lmstudio" ? "LM Studio" : "Ollama";
     try {
@@ -510,7 +521,7 @@ export async function chatWithFallback({ system, user, images = [], modelSel = n
         system,
         user,
         extraBody,
-        timeoutMs: cand.free ? 120_000 : 0,
+        timeoutMs: cand.free ? Math.min(120_000, timeoutMs || 120_000) : timeoutMs,
       });
       if (cand.free) quizLastGoodFree = quizCandKey(cand);
       return { content, model: cand.label };

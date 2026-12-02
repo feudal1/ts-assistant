@@ -7490,6 +7490,21 @@ const server = createServer(async (req, res) => {
     return;
   }
 
+  if (req.method === "POST" && pathname === "/api/mech-challenge/generate") {
+    try {
+      const body = await readJsonBody(req);
+      const difficulty = body?.difficulty === "medium" || body?.difficulty === "hard" ? body.difficulty : "easy";
+      const requirement = typeof body?.requirement === "string" ? body.requirement : "";
+      const avoidTitles = Array.isArray(body?.avoidTitles) ? body.avoidTitles.filter((x) => typeof x === "string").slice(0, 12) : [];
+      const { generateMechChallenge } = await import("./mechChallenge.mjs");
+      const challenge = await generateMechChallenge({ difficulty, requirement, avoidTitles });
+      json(res, 200, { ok: true, challenge });
+    } catch (err) {
+      json(res, 500, { ok: false, message: err instanceof Error ? err.message : String(err) });
+    }
+    return;
+  }
+
   if (req.method === "POST" && pathname === "/api/kaoyan/generate") {
     try {
       const body = await readJsonBody(req);

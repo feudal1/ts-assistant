@@ -78,6 +78,7 @@ export const PAGE_ICON_FILE_BY_TAB: Record<RootTab, string> = {
   kaoyanMath: "chr_1065.png", // 大拓太阳神
   kaoyanEnglish: "chr_1066.png", // 双涡轮
   kaoyanMechanical: "chr_1067.png", // 里见光钻
+  mechChallenge: "chr_1067.png", // 里见光钻（复用：机械轨迹需求）
   musicRoom: "chr_1068.png", // 北部玄驹
   coursePicker: "chr_1067.png", // 里见光钻（复用：机械/课程学习）
   mechVideoWatch: "chr_1067.png", // 里见光钻（复用：机械原理学习）

@@ -180,6 +180,13 @@
 - 链路像 AI 选歌但不让 AI 编视频名：LLM 只规划 3~5 条 B 站检索词（MIT/斯坦福/西安交大 + 机械/AI/机器人结构/机械原理），服务端复用 musicRoom 的 wbi B 站搜索验证真实视频；本地再按方向硬过滤（防「同校思政/物理/考研攻略」混入）、按课程号/学科+学校去重、每个检索方向先出代表作，一次返回 5~10 个。
 - 前端点卡片用 `player.bilibili.com` 嵌入播放，封面仍走 `/api/proxy?u=` 防 hdslb 防盗链；`localStorage course-picker-shown-v1` 记最近推荐过的 bvid，「换一批」避免重复，页内可清空。
 
+## AI 机械需求（轨迹建模题）
+
+- 页面「AI 机械需求」= `src/MechChallengePage.tsx`（页签 id `mechChallenge`，路径 `/mech-challenge`）；前端 API `src/mechChallengeApi.ts`；服务端 `server/mechChallenge.mjs`（chat-proxy 挂 `POST /api/mech-challenge/generate`）。
+- 生成内容不是笔试题，而是 Feudal3D 建模任务书：目标轨迹坐标系/类型/方程/正好 8 个有序二维采样点（服务端兼容对象/[x,y] 并清洗）、主动输入、设计约束、交付物、量化验收标准；提示与参考实现方向默认折叠，避免直接泄题。出题模型复用「模型设置」quiz 链候选，但在 `mechChallenge.mjs` 内跨供应商小并发竞速、只接受 JSON 解析与字段校验通过的赢家（2026-12-02：串行 `chatWithFallback` 最坏会连续等免费模型超时，接口卡数分钟；不要把这页改回纯串行）。
+- 出题历史只存浏览器 `localStorage mech-challenge-history-v1`（最多 20 条），避免重复靠请求里的 `avoidTitles`；页面可直接跳 Feudal3D 建模。
+- 自验：`node --test tests/mech-challenge.test.mjs`、`npx tsx --test tests/root-tab-paths.test.ts`、`npx vite build`。
+
 ## 机械原理新片
 
 - 页面「机械原理新片」= `src/MechVideoWatchPage.tsx`（固定搜 B 站「机械原理」，可按细化词追加）；接口 `server/mechVideoWatch.mjs` 的 `GET /api/mech-video-watch/latest`。

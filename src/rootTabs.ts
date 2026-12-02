@@ -74,6 +74,7 @@ export type RootTab =
   | "kaoyanMath"
   | "kaoyanEnglish"
   | "kaoyanMechanical"
+  | "mechChallenge"
   | "musicRoom"
   | "coursePicker"
   | "mechVideoWatch"
@@ -159,6 +160,7 @@ export const ROOT_TAB_IDS: readonly RootTab[] = [
   "kaoyanMath",
   "kaoyanEnglish",
   "kaoyanMechanical",
+  "mechChallenge",
   "musicRoom",
   "coursePicker",
   "mechVideoWatch",
@@ -245,6 +247,7 @@ export const ROOT_TAB_LABELS: Record<RootTab, string> = {
   kaoyanMath: "考研数学一",
   kaoyanEnglish: "考研英语一",
   kaoyanMechanical: "考研机械设计基础",
+  mechChallenge: "AI 机械需求",
   musicRoom: "B站听歌",
   coursePicker: "AI 选课",
   mechVideoWatch: "机械原理新片",
@@ -461,7 +464,7 @@ export const ROOT_NAV_ITEMS: readonly RootNavItem[] = [
           },
         ],
       },
-      { label: "学习", tabs: ["dailyQuiz", "musicRoom", "coursePicker", "mechVideoWatch", "aiMonitor", "mathVideos"] },
+      { label: "学习", tabs: ["dailyQuiz", "mechChallenge", "musicRoom", "coursePicker", "mechVideoWatch", "aiMonitor", "mathVideos"] },
       {
         label: "常用",
         tabs: [

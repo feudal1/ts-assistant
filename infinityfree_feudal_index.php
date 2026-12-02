@@ -391,6 +391,7 @@ function showDirectHome(): void
             'label' => '学习',
             'items' => [
                 ['每日两题', '/daily-quiz', '/page-icons/chr_1030.png', '每日两题', 'mesh-tab'],
+                ['AI 机械需求', '/mech-challenge', '/page-icons/chr_1067.png', 'AI 出机械建模轨迹需求题', 'mesh-tab'],
                 ['B站听歌', '/music-room', '/page-icons/chr_1068.png', 'B站听歌', 'mesh-tab'],
                 ['AI 选课', '/course-picker', '/page-icons/chr_1067.png', 'AI 选课', 'mesh-tab'],
                 ['机械原理新片', '/mech-video-watch', '/page-icons/chr_1067.png', 'B站机械原理最新发布视频', 'mesh-tab'],
