@@ -1,4 +1,4 @@
-import { StickerMessage, stickerText } from "../feudalworld/StickerMessage";
+import { StickerMessage } from "../feudalworld/StickerMessage";
 import { Html } from "@react-three/drei";
 import { useFrame, useThree } from "@react-three/fiber";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -284,33 +284,9 @@ export function AiCompanion({ player, stage, command, onStatus, modelPath }: {
       }
       return true;
     };
-    const decideLocal = async (message: string | undefined, current: typeof context.current) => {
-      const hexapod = modelPath === HEXAPOD_COMPANION;
-      const response = await fetch("/api/endfield/companion", {
-        method: "POST", headers: { "Content-Type": "application/json" }, signal: controller.signal,
-        body: JSON.stringify({ player: current.player.position, companion: current.body.root.position,
-          identity: hexapod ? "hexapod" : "companion", scene: current.stage?.userData.feudalworldBuiltin ? "河湾小镇" : "当前场景",
-          playerInVehicle: Boolean(carOf(current.player)), companionInVehicle: Boolean(carOf(current.body.root)),
-          image: message ? current.captureView() : undefined,
-          previousAction: action.current, message, history: history.current }),
-      });
-      const data = await response.json() as Decision & { message?: string };
-      if (!response.ok) throw new Error(data.message || `HTTP ${response.status}`);
-      if (!alive) return;
-      if (!message && standingOrder !== null) {
-        // 自主思考只允许说话，不许擅自改变用户交代过的行动
-        action.current = standingOrder;
-      } else {
-        action.current = data.action;
-        if (data.action === "jump") jumpOnce();
-        if (data.action === "explore") exploreNearPlayer();
-        if (message) standingOrder = data.action === "jump" ? "wait" : data.action;
-      }
-      const text = stickerText(data.say, data.sticker);
-      setSay(text);
-      history.current = [...history.current, `小伴：${data.say}（${data.action}）`].slice(-8);
-      current.onStatus(`${data.model || "AI"} · ${text}`);
-    };
+    // 小伴的大脑统一是 game-buddy（与 GTA5/RE4 陪玩同一入口），不再回退旧的本地 LLM 接口。
+    // 离线时心跳照样 POST（chat-proxy 看守据此自动拉起 game-buddy），几秒后自动恢复。
+    let offlineNoticeAt = 0;
     const decide = async (message?: string) => {
       if (!canThink()) return;
       if (busy) { if (message) pending.current = message; return; }
@@ -323,14 +299,18 @@ export function AiCompanion({ player, stage, command, onStatus, modelPath }: {
       }
       try {
         let routed = false;
-        if (modelPath !== HEXAPOD_COMPANION) {
-          try {
-            routed = await decideGameBuddy(message, current);
-          } catch {
-            markGameBuddyOffline();
+        try {
+          routed = await decideGameBuddy(message, current);
+        } catch {
+          markGameBuddyOffline();
+        }
+        if (!routed && alive) {
+          const now = Date.now();
+          if (message || now - offlineNoticeAt > 30_000) {
+            offlineNoticeAt = now;
+            current.onStatus("陪玩程序未在线，正在自动拉起，几秒后再试…");
           }
         }
-        if (!routed && (message || action.current === "follow")) await decideLocal(message, current);
       } catch (error) {
         if (alive) { current.onStatus(`小伴暂时无法思考：${error instanceof Error ? error.message : String(error)}`); }
       } finally {
@@ -338,7 +318,7 @@ export function AiCompanion({ player, stage, command, onStatus, modelPath }: {
         if (alive && canThink()) {
           const queued = pending.current; pending.current = undefined;
           if (queued) void decide(queued);
-          else timer = setTimeout(() => void decide(), gameBuddyOnline ? 3000 : 20000);
+          else timer = setTimeout(() => void decide(), 3000);
         }
       }
     };
@@ -402,8 +382,9 @@ export function AiCompanion({ player, stage, command, onStatus, modelPath }: {
       if (action.current === "follow" && distance > 650) {
         root.position.set(player.position.x + 10, player.position.y, player.position.z + 8);
       } else if (["follow", "explore"].includes(action.current) && distance > stop) {
+        // 玩家步行 12/跑步 36：略快于步行常态跟随，落后远了提速追过跑步
         const fast = distance > 42;
-        const speed = fast ? 275 : 86;
+        const speed = fast ? 42 : 14;
         const step = Math.min(distance - stop, speed * delta);
         const mx = dx / distance * step;
         const mz = dz / distance * step;
@@ -436,8 +417,8 @@ export function AiCompanion({ player, stage, command, onStatus, modelPath }: {
     const runtime = body.humanoid?.runtime;
     if (runtime) {
       const jumping = jump.current.offset > 0 || jump.current.velocity > 0;
-      const state = seated ? "idle" : jumping ? "jump" : moving ? (actualSpeed > 70 ? "run" : "walk") : "idle";
-      updateLocomotion(runtime, state, moving ? THREE.MathUtils.clamp(actualSpeed / (state === "run" ? 90 : 45), 0.45, 1.5) : 0.5);
+      const state = seated ? "idle" : jumping ? "jump" : moving ? (actualSpeed > 20 ? "run" : "walk") : "idle";
+      updateLocomotion(runtime, state, moving ? THREE.MathUtils.clamp(actualSpeed / (state === "run" ? 40 : 13), 0.45, 1.5) : 0.5);
       runtime.mixer.update(delta);
       if (seated) seatRider(root);
     }

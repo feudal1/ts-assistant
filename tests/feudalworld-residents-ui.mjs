@@ -48,10 +48,8 @@ try {
   await page.waitForFunction(() => window.__endfieldMesh?.userData.feudalLocomotion, null, { timeout: 60000 });
   console.log("Lightweight character loaded");
   await page.waitForFunction(() => document.querySelectorAll('.feudalworld-resident').length === 8);
-  // 小伴的首次决策要先探 game-buddy 桥再回落本地接口，两轮 HTTP 晚于居民面板渲染，等它完成
-  const firstDecisionDeadline = Date.now() + 10000;
-  while (decisions === 0 && Date.now() < firstDecisionDeadline) await page.waitForTimeout(100);
-  assert.equal(decisions, 1, 'only the following robot wakes initially');
+  // 居民沉睡时不发任何决策请求（小伴已改走 game-buddy 桥，不经过这个接口）
+  assert.equal(decisions, 0, 'no resident decisions while everyone sleeps');
   await page.getByRole('button', { name: '镇民 · 七职业街区', exact: true }).click();
   await page.getByRole('button', { name: '与阿禾（农夫）对话', exact: true }).click();
   await page.getByLabel('阿禾对话').waitFor();
@@ -71,7 +69,7 @@ try {
   assert.match(await page.locator('.feudalworld-resident').nth(1).textContent(), /阿禾 · 农夫 · 待命/);
   const count = decisions;
   await page.waitForTimeout(21000);
-  assert.equal(decisions, count + 1, 'only following robot keeps polling after resident sleeps');
+  assert.equal(decisions, count, 'sleeping residents stay quiet (companion brain is game-buddy, not this endpoint)');
   await page.evaluate(() => window.__endfieldMesh.position.set(20.5*12.5, 80, 40*12.5));
   await page.waitForTimeout(150);
   const mid = await page.evaluate(() => window.__endfieldMesh.position.y);

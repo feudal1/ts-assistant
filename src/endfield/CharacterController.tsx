@@ -325,7 +325,9 @@ export function CharacterController({
         .addScaledVector(s.right, ax);
       if (s.move.lengthSq() > 1e-6) {
         s.move.normalize();
-        const speed = (worldCollision ? 85 : BASE_SPEED) * (running ? RUN_MULT : 1) * (riding?.speed ?? 1) * (combatAiming ? 0.45 : 1);
+        // 所有场景统一基础速度：河湾小镇角色与工坊同为 ~20 单位身高，
+        // 不再按大尺度场景膨胀速度；镇内远距离用马/赛车代步
+        const speed = BASE_SPEED * (running ? RUN_MULT : 1) * (riding?.speed ?? 1) * (combatAiming ? 0.45 : 1);
         const step = speed * magnitude * dt;
         if (movementAllowed) {
           const oldX = object.position.x;

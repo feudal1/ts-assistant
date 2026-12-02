@@ -235,8 +235,8 @@ function Resident({ npc, index, player, stage, work, talking, near, padConnected
         const collision = stage.userData.feudalworldCollision as WorldCollision;
         root.position.set(rx, groundHeight(rx, rz, collision, player.position.y), rz);
       } else if (distance > stop) {
-        // 玩家步行 85/秒、跑步 255/秒：跟随速度必须分档，落后越多追得越快，否则永远跟不上
-        const speed = distance > 120 ? 260 : distance > 40 ? 170 : 92;
+        // 玩家步行 12/秒、跑步 36/秒：跟随速度必须分档，落后越多追得越快，否则永远跟不上
+        const speed = distance > 120 ? 42 : distance > 40 ? 26 : 14;
         const step = Math.min(delta, .05) * speed;
         const collision = stage.userData.feudalworldCollision as WorldCollision;
         const next = moveInWorld(root.position.x, root.position.z, dx / distance * step, dz / distance * step, 3, collision, root.position.y);
