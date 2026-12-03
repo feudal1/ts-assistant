@@ -1,4 +1,5 @@
 import type { CSSProperties } from "react";
+import ModCollisionMonitor from "./ModCollisionMonitor";
 
 type Term = {
   name: string;
@@ -102,6 +103,8 @@ export default function ModMonitorPage() {
       <p style={{ color: "#888", marginTop: -8 }}>
         图里颜色=主导权重骨分区,说要改哪块直接报名字(例:&quot;Hip 蓝区裙摆太僵&quot;/&quot;Head 红区发梢穿模&quot;)。
       </p>
+
+      <ModCollisionMonitor />
 
       <div style={card}>
         <h3 style={{ marginTop: 0 }}>绑骨分区（无物理基线版）</h3>
