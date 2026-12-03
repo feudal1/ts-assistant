@@ -36,6 +36,10 @@
 
 建模源码在同级仓库 `../feudal3d`（code 的子模块，`npm run dev` 单独开在 5183，不依赖本仓库）。本仓库 `src/Feudal3d*`、`src/feudal3d*` 只再导出那边的文件，页签仍从这里进。改功能改 `feudal3d` 仓库。
 
+## FeudalWorld / Endfield
+
+角色世界源码在同级仓库 `../feudalworld`（code 的子模块，2026-12-03 拆出）。本仓库 `src/endfield/*`、`src/feudalworld/*`、`src/EndfieldPage.tsx` 只再导出那边的文件，页签仍从这里进；改功能改 `feudalworld` 仓库。服务端接口（`/api/endfield/*`、`/api/feudalworld-*`）仍在本仓库 `server/`（endfieldStore、endfieldMotionImport、feudalworld*.mjs；`feudalworldResidentIdentity` 跨仓读 `../feudalworld/src/feudalworld/residentSkills.json`）。页面级验收测试（playwright `tests/*-ui.mjs`，打 5173 或 `FEUDALWORLD_TEST_ORIGIN`）与 exe 打包（`npm run exe:feudalworld`，吃 dist-web）留在本仓库；独立试玩版与纯逻辑单测在 feudalworld 仓库（`npm run dev` 5193 / `npm test`）。vite fs.allow 已含 `../feudalworld`。
+
 ## Feudal3D F3D 工程（会话识别）
 
 - 用户说的 **F3D** 通常指 Feudal3D 装配工程，磁盘格式是 `C:\my_data\feudal3d_projects\*.f3d.json`，不是 SolidWorks 原生 `.f3d` 文件。
