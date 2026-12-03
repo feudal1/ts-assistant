@@ -1918,7 +1918,7 @@ function EndfieldScene({
       {model && stage?.userData.feudalworldBuiltin ? <VillageHorse player={model} stage={stage} /> : null}
       {model && stage?.userData.feudalworldBuiltin ? <VillageCar player={model} stage={stage} /> : null}
       {stage?.userData.feudalworldBuiltin ? <VillageClassroom stage={stage} /> : null}
-      {model && stage?.userData.feudalworldBuiltin && companionEnabled && !companionSleeping ? <AiCompanion player={model} stage={stage} command={companionCommand} onStatus={onCompanionStatus} modelPath={companionModel} /> : null}
+      {model && stage && companionEnabled && !companionSleeping ? <AiCompanion player={model} stage={stage} command={companionCommand} onStatus={onCompanionStatus} modelPath={companionModel} /> : null}
       {stage ? <QuadRobot player={model} stage={stage} placedItems={placedItems} itemRamps={itemRamps} itemMeshes={itemMeshes} onStatus={onCompanionStatus} /> : null}
       {model && showSkeleton ? <CharacterSkeleton object={model} /> : null}
       {model ? (
@@ -2456,8 +2456,8 @@ export default function EndfieldPage() {
   useEffect(() => () => { critters.forEach((item) => item.geometry.dispose()); }, [critters]);
   const [stage, setStage] = useState<THREE.Object3D | null>(null);
   useEffect(() => {
-    // 每次进入河湾小镇内建场景都自动召回小伴；移除/休眠只影响当前场景停留期间。
-    if (stage?.userData.feudalworldBuiltin) {
+    // 每次进入任何场景都自动召回小伴；移除/休眠只影响当前场景停留期间。
+    if (stage) {
       setCompanionEnabled(true);
       setCompanionSleeping(false);
     }
@@ -2973,11 +2973,9 @@ export default function EndfieldPage() {
 
   const applyScene = useCallback(async (entry: SceneEntry) => {
     setStatus({ kind: "loading", message: `正在加载场景 ${entry.name}…` });
-    // 开始加载河湾小镇就同步召回小伴，不等场景对象落地；重新点同一个场景也会触发。
-    if (entry.kind === "builtin") {
-      setCompanionEnabled(true);
-      setCompanionSleeping(false);
-    }
+    // 开始加载任何场景都同步召回小伴，不等场景对象落地；重新点同一个场景也会触发。
+    setCompanionEnabled(true);
+    setCompanionSleeping(false);
     try {
       const urls = entry.files.map(
         (file) => `/api/endfield/scenes/${file.split("/").map((part) => encodeURIComponent(part)).join("/")}`,

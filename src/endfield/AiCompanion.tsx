@@ -196,7 +196,7 @@ export function AiCompanion({ player, stage, command, onStatus, modelPath }: {
     let timer: ReturnType<typeof setTimeout>;
     const controller = new AbortController();
     let gameBuddyOnline = false;
-    const canThink = () => context.current.stage?.userData.feudalworldBuiltin === true && !document.hidden;
+    const canThink = () => Boolean(context.current.stage) && !document.hidden;
     const markGameBuddyOffline = () => {
       gameBuddyOnline = false;
     };

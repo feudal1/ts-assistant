@@ -54,7 +54,13 @@ try {
   await openWheel();
   await page.getByRole("menuitem", { name: /场景/ }).click();
   await page.getByRole("button", { name: "四足爬梯试验场" }).click();
-  await page.waitForFunction(() => window.__endfieldStage?.userData.feudalworldStairGym, null, { timeout: 30000 });
+  await page.waitForFunction(() => window.__endfieldStage?.userData.feudalworldStairGym && window.__feudalCompanion, null, { timeout: 30000 });
+  const gymDistance = await page.evaluate(() => {
+    const a = window.__feudalCompanion.position;
+    const p = window.__endfieldMesh.position;
+    return Math.hypot(a.x - p.x, a.z - p.z);
+  });
+  assert.ok(gymDistance < 80, `companion should also be summoned in stair gym, distance ${gymDistance}`);
   await page.getByRole("button", { name: "返回" }).click();
   await page.waitForFunction(() => window.__endfieldMode === "wheel", null, { timeout: 5000 });
   await page.getByRole("menuitem", { name: /场景/ }).click();
