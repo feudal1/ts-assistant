@@ -5,9 +5,6 @@
   "type": "module",
   "main": "dist-electron/main.js",
   "scripts": {
-    "build:feudalworld": "node scripts/build-feudalworld.mjs",
-    "dev:feudalworld": "vite --config vite.feudalworld.config.ts --host 127.0.0.1 --port 5193",
-    "megascans": "python scripts/feudalworld-megascans.py",
     "megascan-town": "node scripts/build-megascan-town.mjs",
     "retarget-motion": "node scripts/retarget-motion.mjs",
     "postinstall": "node scripts/patch-dsh-picker.mjs",

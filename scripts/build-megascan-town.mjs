@@ -530,7 +530,7 @@ console.log(`placed ${placed} instances of ${prefabs.size} unique assets`);
 function texFromFile(file, name) {
   return town.createTexture(name).setImage(readFileSync(file)).setMimeType("image/jpeg");
 }
-const texDir = path.join(REPO, "src/feudalworld/megascans");
+const texDir = path.join(REPO, "../feudalworld/src/feudalworld/megascans");
 const tex = (n) => existsSync(path.join(texDir, `${n}_albedo.jpg`)) ? texFromFile(path.join(texDir, `${n}_albedo.jpg`), n) : null;
 
 function groundPlane(name, x0, x1, z0, z1, uvRepeat, texture, color, y = -0.04) {

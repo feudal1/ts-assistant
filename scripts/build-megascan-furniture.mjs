@@ -15,7 +15,7 @@ import { fileURLToPath } from "node:url";
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const MEGA = "H:/QuixelMegascans";
-const OUT_DIR = path.join(REPO, "src", "feudalworld", "megascans");
+const OUT_DIR = path.join(REPO, "..", "feudalworld", "src", "feudalworld", "megascans");
 const FAST = process.argv.includes("--fast");
 mkdirSync(OUT_DIR, { recursive: true });
 

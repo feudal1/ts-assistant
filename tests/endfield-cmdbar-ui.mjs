@@ -34,7 +34,7 @@ ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(
 </script>` }));
   await page.goto(`${origin}/__feudalworld_viewer_test__`);
   // stub 页 mock 了 @vite/client（updateStyle 空转），Vite 的 CSS 注入失效——手动注入样式表
-  await page.addStyleTag({ content: await readFile("src/endfield.css", "utf8") });
+  await page.addStyleTag({ content: await readFile("../feudalworld/src/endfield.css", "utf8") });
   await page.waitForFunction(() => window.__endfieldMesh?.userData.feudalLocomotion && window.__endfieldStage, null, { timeout: 60000 });
 
   // --- 1) 放一件装配体 → 应拆成多个独立子件物品 ---

@@ -1,4 +1,4 @@
-import skills from "../src/feudalworld/residentSkills.json" with { type: "json" };
+import skills from "../../feudalworld/src/feudalworld/residentSkills.json" with { type: "json" };
 const residents = {
   farmer: "阿禾，农夫，照料麦田，熟悉农作物和乡间道路",
   smith: "老锤，铁匠，打造农具和修理装备，性格直爽",

@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import { tmpdir } from "node:os";
 import { chromium } from "playwright";
 
-const root = resolve(dirname(fileURLToPath(import.meta.url)), "..", "dist-feudalworld");
+const root = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "feudalworld", "dist-feudalworld");
 const screenshots = resolve(process.argv[2] || join(tmpdir(), "feudalworld-preview"));
 await mkdir(screenshots, { recursive: true });
 const mime = { ".html": "text/html", ".js": "application/javascript", ".css": "text/css", ".json": "application/json" };

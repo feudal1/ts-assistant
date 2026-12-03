@@ -1,1 +1,1 @@
-export * from "../../../feudal3d/src/endfield/Feudal3dStandaloneView";
+export * from "../../../feudalworld/src/endfield/Feudal3dStandaloneView";

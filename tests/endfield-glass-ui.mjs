@@ -35,7 +35,7 @@ const [{default:React},{default:ReactDOM},{default:Page}]=await Promise.all([imp
 ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(Page));
 </script>` }));
   await page.goto(`${origin}/__feudalworld_viewer_test__`);
-  await page.addStyleTag({ content: await readFile("src/endfield.css", "utf8") });
+  await page.addStyleTag({ content: await readFile("../feudalworld/src/endfield.css", "utf8") });
   await page.waitForFunction(() => window.__endfieldMesh?.userData.feudalLocomotion && window.__endfieldStage, null, { timeout: 60000 });
   await page.waitForFunction(
     () => {

@@ -561,7 +561,7 @@ export default defineConfig(({ mode }) => ({
     /** 局域网用计算机名（如 pc-20251107puiw）访问时，Vite 5.4+ 会校验 Host 头 */
     allowedHosts: true,
     fs: {
-      allow: [projectRoot, path.resolve(projectRoot, "../feudal3d")],
+      allow: [projectRoot, path.resolve(projectRoot, "../feudal3d"), path.resolve(projectRoot, "../feudalworld")],
     },
     proxy: buildApiProxy(),
     warmup: {
