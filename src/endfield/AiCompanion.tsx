@@ -118,6 +118,7 @@ export function AiCompanion({ player, stage, command, onStatus, modelPath }: {
     return { root, physics: undefined, humanoid: undefined };
   }, [player, stage]);
   const action = useRef<Decision["action"]>("follow");
+  const manualQuadExit = useRef(false);
   const target = useRef(new THREE.Vector3());
   const jump = useRef({ offset: 0, velocity: 0 });
   const [say, setSay] = useState("主人，我是你的旅伴小伴。");
@@ -338,6 +339,7 @@ export function AiCompanion({ player, stage, command, onStatus, modelPath }: {
     const text = command.message;
     const quadSeat = quadControl.seatMode ? quadControl.seatObject : null;
     if (/上车|坐上来|副驾驶/.test(text) && quadSeat) {
+      manualQuadExit.current = false;
       enterQuadPassenger(body.root, quadSeat);
       action.current = "follow";
       setSay("好，我坐副驾驶。");
@@ -345,6 +347,7 @@ export function AiCompanion({ player, stage, command, onStatus, modelPath }: {
       return;
     }
     if (/下车|下来/.test(text) && quadPassengerOf(body.root)) {
+      manualQuadExit.current = true;
       exitQuadPassenger(body.root);
       setSay("好，我下来了。");
       onStatus("小伴已离开四足副驾驶座");
@@ -366,8 +369,15 @@ export function AiCompanion({ player, stage, command, onStatus, modelPath }: {
     const collision = stage?.userData.feudalworldCollision as WorldCollision | undefined;
     const playerCar = carOf(player);
     const playerQuadSeat = quadControl.seatMode ? quadControl.seatObject : null;
+    if (!playerQuadSeat) manualQuadExit.current = false;
     let ownCar = carOf(root);
     let ownQuadSeat = quadPassengerOf(root);
+
+    // 玩家上四足驾驶台时小伴自动坐副驾驶；明确说过「下车」才在本次驾驶中保持步行。
+    if (playerQuadSeat && action.current === "follow" && !manualQuadExit.current && ownQuadSeat?.seatObject !== playerQuadSeat) {
+      enterQuadPassenger(root, playerQuadSeat);
+      ownQuadSeat = quadPassengerOf(root);
+    }
 
     // 玩家离开驾驶台或椅子被移除时，小伴也跟着下车，避免悬空留在座位上。
     if ((!playerQuadSeat || ownQuadSeat?.seatObject !== playerQuadSeat) && ownQuadSeat) {
@@ -501,7 +511,7 @@ export function CompanionPanel({ enabled, onToggle, status, onCommand, selected,
         const index = choices.findIndex((choice) => choice.path === modelPath);
         onModelChange(choices[(index + 1) % choices.length].path);
       }}>换一个伙伴形象</button>
-      <p>小伴能跟随、等待和附近探索；你开赛车时它会自动坐上右侧座位。你坐上四足驾驶台后对它说「上车」，它会坐副驾驶座；说「下车」或你下车后它会离开。模型库 PMX/PMD 会使用自带走跑跳骨架动作，OBJ 只作为静态身体。</p><p>AI 思考与「模型设置 → 出题」共用。</p><ModelPicker page="quiz" /><p role="status">{status || "准备加入…"}</p>
+      <p>小伴能跟随、等待和附近探索；你开赛车时它会自动坐上右侧座位。你坐上四足驾驶台时它会自动召回并坐副驾驶座；说「下车」或你下车后它会离开。模型库 PMX/PMD 会使用自带走跑跳骨架动作，OBJ 只作为静态身体。</p><p>AI 思考与「模型设置 → 出题」共用。</p><ModelPicker page="quiz" /><p role="status">{status || "准备加入…"}</p>
       <div className="feudalworld-contact-messages" role="log" aria-label="小伴聊天记录">{messages.length ? messages.map((line, i) => <p key={i}><StickerMessage text={line} /></p>) : <p>和小伴打个招呼吧。</p>}</div>
       {commandForm}</>}</>}</>}
     {!enabled || sleeping ? commandForm : null}

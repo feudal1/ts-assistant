@@ -2291,6 +2291,13 @@ export default function EndfieldPage() {
     setCompanionMessages((messages) => [...messages, `你：${message}`].slice(-50));
     setCompanionCommand((current) => ({ id: current.id + 1, message }));
   }, []);
+  useEffect(() => onQuadChange(() => {
+    // 玩家坐上四足驾驶台时必须能带小伴：不说话也先把不在场/休眠的小伴召唤回来。
+    if (quadControl.seatMode) {
+      setCompanionEnabled(true);
+      setCompanionSleeping(false);
+    }
+  }), []);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const motionInputRef = useRef<HTMLInputElement | null>(null);
   const modelRef = useRef<THREE.Object3D | null>(null);

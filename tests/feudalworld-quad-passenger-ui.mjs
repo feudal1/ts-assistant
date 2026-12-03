@@ -55,6 +55,20 @@ try {
   const chairId = await page.evaluate(() => window.__endfieldPlaced.find((item) => item.key === "eng-driving-seat").id);
   console.log("driving seat mounted on quad");
 
+  // 先把小伴移出场景；玩家之后坐驾驶位时，不说话也应自动召唤回来。
+  await page.keyboard.press("i");
+  await page.waitForFunction(() => window.__endfieldMode === "wheel", null, { timeout: 5000 });
+  await page.getByRole("menuitem", { name: /通讯录/ }).click();
+  await page.waitForFunction(() => window.__endfieldMode === "contacts", null, { timeout: 5000 });
+  await page.getByRole("button", { name: /AI 小伴/ }).first().click();
+  await page.getByRole("button", { name: "移除 AI 小伴" }).click();
+  await page.waitForFunction(() => !window.__feudalCompanion, null, { timeout: 5000 });
+  await page.getByRole("button", { name: "返回" }).click();
+  await page.getByRole("button", { name: "返回" }).click();
+  await page.waitForFunction(() => window.__endfieldMode === "wheel", null, { timeout: 5000 });
+  await page.keyboard.press("Escape");
+  await page.waitForFunction(() => window.__endfieldMode === "normal", null, { timeout: 5000 });
+
   // 玩家先坐驾驶位。
   await page.keyboard.press("f");
   await page.waitForFunction(() => window.__endfieldMode === "object", null, { timeout: 5000 });
@@ -62,20 +76,7 @@ try {
   await page.waitForFunction(() => window.__feudalQuadControl.seatMode === true && window.__feudalQuadControl.selfMode === true, null, { timeout: 5000 });
   console.log("player seated in driver seat");
 
-  // 通过通讯录真实发「上车」：小伴应进入副驾驶锚点并播放坐姿。
-  // 坐上驾驶台时物品菜单还停在 object 页，先关掉再开三杠菜单。
-  await page.keyboard.press("Escape");
-  await page.waitForFunction(() => window.__endfieldMode === "normal", null, { timeout: 5000 });
-  await page.keyboard.press("i");
-  await page.waitForFunction(() => window.__endfieldMode === "wheel", null, { timeout: 5000 });
-  await page.getByRole("menuitem", { name: /通讯录/ }).click();
-  await page.waitForFunction(() => window.__endfieldMode === "contacts", null, { timeout: 5000 });
-  await page.getByRole("button", { name: /AI 小伴/ }).first().click();
-  // 先把小伴移出场景：对它说话发「上车」时应自动召唤回来并直接坐副驾驶。
-  await page.getByRole("button", { name: "移除 AI 小伴" }).click();
-  await page.waitForFunction(() => !window.__feudalCompanion, null, { timeout: 5000 });
-  await page.getByPlaceholder("跟着我 / 等我 / 上车 / 去附近逛逛").fill("上车");
-  await page.getByRole("button", { name: "发送" }).click();
+  // 不说话：坐进驾驶位这件事本身就会召回小伴，并让它直接坐副驾驶。
   await page.waitForFunction(() => window.__feudalCompanion?.userData.feudalQuadPassenger
     && window.__feudalCompanion?.userData.feudalLocomotion?.current === "sit", null, { timeout: 5000 });
   const local = await page.evaluate((id) => {
