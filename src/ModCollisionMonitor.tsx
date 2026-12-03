@@ -30,11 +30,27 @@ type CollisionViz = {
   error?: string;
 };
 
+type StaticCollision = {
+  id?: string;
+  chain?: string;
+  joint?: string;
+  pairJoint?: string;
+  shape?: number;
+  radius?: number;
+  endRadius?: number;
+  pos?: Vec3;
+  pairPos?: Vec3;
+};
+
+type StaticShapesFile = {
+  chains?: Array<{ file?: string; collisions?: StaticCollision[] }>;
+  restJoints?: JointPosition[];
+};
+
 type CollisionApiResponse = {
   ok?: boolean;
-  fileExists?: boolean;
-  ageSec?: number | null;
-  viz?: CollisionViz | null;
+  shapeFileExists?: boolean;
+  staticShapes?: StaticShapesFile | null;
   error?: string;
 };
 
@@ -119,8 +135,53 @@ function makeFrame(joints: JointPosition[], shapes: CollisionShape[]): Frame | n
     ? normalize(sub(leftShoulder, rightShoulder), [1, 0, 0])
     : [1, 0, 0] as Vec3;
   const up: Vec3 = [0, 1, 0];
-  const forward = normalize(cross(up, lateral), [0, 0, 1]);
+  const forward = normalize(cross(lateral, up), [0, 0, 1]);
   return { origin, lateral, up, forward };
+}
+
+function addOffset(base: Vec3, offset: Vec3 | undefined): Vec3 {
+  return [base[0] + (offset?.[0] || 0), base[1] + (offset?.[1] || 0), base[2] + (offset?.[2] || 0)];
+}
+
+function buildStaticViz(defs: StaticShapesFile | null | undefined): CollisionViz | null {
+  const joints = (defs?.restJoints || []).filter((j) => validVec(j.pos));
+  if (!joints.length || !defs?.chains?.length) return null;
+  const jointMap = new Map(joints.map((j) => [j.name, j.pos as Vec3]));
+  const shapes: CollisionShape[] = [];
+
+  for (const chain of defs.chains) {
+    for (const c of chain.collisions || []) {
+      const jointPos = c.joint ? jointMap.get(c.joint) : undefined;
+      if (!jointPos) continue;
+      const center = addOffset(jointPos, c.pos);
+      const entry: CollisionShape = {
+        id: c.id,
+        chain: c.chain || chain.file,
+        joint: c.joint,
+        pairJoint: c.pairJoint,
+        shape: c.shape,
+        radius: c.radius,
+        endRadius: c.endRadius,
+        center,
+      };
+      if (c.shape !== 1 && c.pairJoint) {
+        const pairPos = jointMap.get(c.pairJoint);
+        if (pairPos) {
+          entry.p0 = center;
+          entry.p1 = addOffset(pairPos, c.pairPos);
+        }
+      }
+      shapes.push(entry);
+    }
+  }
+
+  return {
+    hasPlayerBody: true,
+    jointCount: joints.length,
+    joints,
+    shapes,
+    errors: [],
+  };
 }
 
 function project(point: Vec3, frame: Frame, view: "front" | "side", flipForward: boolean): [number, number] {
@@ -303,10 +364,10 @@ export default function ModCollisionMonitor() {
     let stopped = false;
     const load = async () => {
       try {
-        const response = await fetch("/api/mod-monitor/collisions", { cache: "no-store" });
-        const json = await response.json() as CollisionApiResponse;
+        const response = await fetch("/modref/chain_collision_shapes.json", { cache: "no-store" });
+        const json = await response.json() as StaticShapesFile;
         if (!stopped) {
-          setData(json);
+          setData({ ok: response.ok, shapeFileExists: response.ok, staticShapes: json });
           setFetchError(response.ok ? "" : `HTTP ${response.status}`);
         }
       } catch (err) {
@@ -314,28 +375,22 @@ export default function ModCollisionMonitor() {
       }
     };
     void load();
-    const timer = window.setInterval(() => void load(), 500);
     return () => {
       stopped = true;
-      window.clearInterval(timer);
     };
   }, []);
 
-  const viz = data?.viz || null;
+  const viz = useMemo(() => buildStaticViz(data?.staticShapes), [data]);
   const allShapes = useMemo(() => (viz?.shapes || []).filter((shape) => showChain20 || !(shape.chain || "").includes("_20")), [viz, showChain20]);
   const joints = viz?.joints || [];
   const frame = useMemo(() => makeFrame(joints, allShapes), [joints, allShapes]);
-  const age = data?.ageSec;
-  const live = !!viz && !!frame && age != null && age < 3;
   const headShape = allShapes.find((s) => s.joint === "Head" && !(s.chain || "").includes("_20")) || allShapes.find((s) => s.joint === "Head");
 
   return (
-    <div style={{ ...cardStyle, borderColor: live ? "#2f8f5b" : "#4a4a55" }}>
+    <div style={cardStyle}>
       <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
-        <h3 style={{ margin: 0 }}>Chain 碰撞体实时位置</h3>
-        <span style={{ color: live ? "#62d68f" : "#aaa", fontSize: 13 }}>
-          {live ? `实时更新中 · ${(age || 0).toFixed(1)}s 前` : age != null ? `数据已停止 · ${age.toFixed(0)}s 前` : "等待游戏数据"}
-        </span>
+        <h3 style={{ margin: 0 }}>Chain 碰撞体位置</h3>
+        <span style={{ color: "#aaa", fontSize: 13 }}>静态绑定姿势 · 不用开游戏</span>
         <label style={{ color: "#aaa", fontSize: 13 }}>
           <input type="checkbox" checked={showChain20} onChange={(e) => setShowChain20(e.target.checked)} /> 显示 _20 虚线副本
         </label>
@@ -349,13 +404,9 @@ export default function ModCollisionMonitor() {
       </div>
 
       {fetchError && <div style={{ color: "#ff7777", marginBottom: 8 }}>接口读取失败：{fetchError}</div>}
-      {!fetchError && data && !data.fileExists && (
-        <div style={{ color: "#d8b45f", marginBottom: 8 }}>
-          还没有 chain_collision_viz.json。需要重启一次游戏，让新的 reframework/autorun/chain_collision_viz.lua 加载。
-        </div>
+      {!fetchError && data && !data.staticShapes && (
+        <div style={{ color: "#d8b45f", marginBottom: 8 }}>缺少 chain_collision_shapes.json，暂时不能画静态碰撞体。</div>
       )}
-      {viz?.error && <div style={{ color: "#ff7777", marginBottom: 8 }}>Lua 输出错误：{viz.error}</div>}
-      {!!viz?.errors?.length && <div style={{ color: "#d8b45f", marginBottom: 8 }}>Lua 警告：{viz.errors.slice(0, 3).join("；")}</div>}
 
       {frame ? (
         <>
@@ -368,13 +419,13 @@ export default function ModCollisionMonitor() {
             <span>骨骼数：{viz?.jointCount ?? joints.length}</span>
             {headShape?.center && (
               <span>
-                Head 球心 world：{headShape.center.map((x) => x.toFixed(3)).join(", ")}；r={(headShape.radius || 0).toFixed(3)}
+                Head 球心模型坐标：{headShape.center.map((x) => x.toFixed(3)).join(", ")}；r={(headShape.radius || 0).toFixed(3)}
               </span>
             )}
           </div>
         </>
       ) : (
-        <div style={{ color: "#777", padding: "28px 0" }}>等待玩家骨骼坐标…</div>
+        <div style={{ color: "#777", padding: "28px 0" }}>等待静态骨骼数据…</div>
       )}
     </div>
   );

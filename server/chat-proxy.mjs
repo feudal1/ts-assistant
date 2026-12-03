@@ -8552,31 +8552,6 @@ const server = createServer(async (req, res) => {
     }
     return;
   }
-  // RE4R Chain collision live feed. The REFramework Lua script writes world-space
-  // joint-derived collision positions into reframework/data/chain_collision_viz.json.
-  const RE4_CHAIN_COLLISION_VIZ = (process.env.RE4_CHAIN_COLLISION_VIZ || "G:\\SteamLibrary\\steamapps\\common\\RESIDENT EVIL 4  BIOHAZARD RE4\\reframework\\data\\chain_collision_viz.json").trim();
-  const RE4_CHAIN_COLLISION_SHAPES = (process.env.RE4_CHAIN_COLLISION_SHAPES || "G:\\SteamLibrary\\steamapps\\common\\RESIDENT EVIL 4  BIOHAZARD RE4\\reframework\\data\\chain_collision_shapes.json").trim();
-  if (req.method === "GET" && pathname === "/api/mod-monitor/collisions") {
-    try {
-      const readJsonIfExists = async (file) => {
-        if (!existsSync(file)) return null;
-        return JSON.parse(await fs.readFile(file, "utf-8"));
-      };
-      const viz = await readJsonIfExists(RE4_CHAIN_COLLISION_VIZ);
-      const stat = existsSync(RE4_CHAIN_COLLISION_VIZ) ? await fs.stat(RE4_CHAIN_COLLISION_VIZ) : null;
-      json(res, 200, {
-        ok: true,
-        fileExists: viz != null,
-        shapeFileExists: existsSync(RE4_CHAIN_COLLISION_SHAPES),
-        mtimeMs: stat ? stat.mtimeMs : 0,
-        ageSec: stat ? Math.max(0, (Date.now() - stat.mtimeMs) / 1000) : null,
-        viz,
-      });
-    } catch (err) {
-      json(res, 500, { ok: false, error: err instanceof Error ? err.message : String(err) });
-    }
-    return;
-  }
   if (req.method === "GET" && pathname === "/api/mod-monitor/img") {
     try {
       const u = new URL(req.url || "", "http://127.0.0.1");

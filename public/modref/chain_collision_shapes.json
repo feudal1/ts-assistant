@@ -1,0 +1,625 @@
+{
+  "version": 1,
+  "chains": [
+    {
+      "file": "cha000_00.chain.53",
+      "collisions": [
+        {
+          "id": "cha000_00:0",
+          "chain": "cha000_00.chain.53",
+          "joint": "L_UpperArm",
+          "jointHash": 1345121450,
+          "pairJoint": "L_Forearm",
+          "pairJointHash": 581854075,
+          "shape": 2,
+          "radius": 0.02800000086426735,
+          "endRadius": 0.026000000536441803,
+          "pos": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "pairPos": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "flags": -1
+        },
+        {
+          "id": "cha000_00:1",
+          "chain": "cha000_00.chain.53",
+          "joint": "L_Forearm",
+          "jointHash": 581854075,
+          "pairJoint": "L_Hand",
+          "pairJointHash": 682134405,
+          "shape": 2,
+          "radius": 0.02199999988079071,
+          "endRadius": 0.019999999552965164,
+          "pos": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "pairPos": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "flags": -1
+        },
+        {
+          "id": "cha000_00:2",
+          "chain": "cha000_00.chain.53",
+          "joint": "R_UpperArm",
+          "jointHash": 2725057162,
+          "pairJoint": "R_Forearm",
+          "pairJointHash": 608343916,
+          "shape": 2,
+          "radius": 0.02800000086426735,
+          "endRadius": 0.026000000536441803,
+          "pos": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "pairPos": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "flags": -1
+        },
+        {
+          "id": "cha000_00:3",
+          "chain": "cha000_00.chain.53",
+          "joint": "R_Forearm",
+          "jointHash": 608343916,
+          "pairJoint": "R_Hand",
+          "pairJointHash": 315581468,
+          "shape": 2,
+          "radius": 0.02199999988079071,
+          "endRadius": 0.019999999552965164,
+          "pos": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "pairPos": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "flags": -1
+        },
+        {
+          "id": "cha000_00:4",
+          "chain": "cha000_00.chain.53",
+          "joint": "Head",
+          "jointHash": 935285574,
+          "pairJoint": "",
+          "pairJointHash": 0,
+          "shape": 1,
+          "radius": 0.0949999988079071,
+          "endRadius": 0.10000000149011612,
+          "pos": [
+            0.0,
+            0.0560000017285347,
+            0.04399999976158142
+          ],
+          "pairPos": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "flags": -1
+        },
+        {
+          "id": "cha000_00:5",
+          "chain": "cha000_00.chain.53",
+          "joint": "Spine_2",
+          "jointHash": 1951860438,
+          "pairJoint": "R_Shoulder",
+          "pairJointHash": 767461792,
+          "shape": 2,
+          "radius": 0.05999999865889549,
+          "endRadius": 0.10000000149011612,
+          "pos": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "pairPos": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "flags": -1
+        },
+        {
+          "id": "cha000_00:6",
+          "chain": "cha000_00.chain.53",
+          "joint": "Spine_2",
+          "jointHash": 1951860438,
+          "pairJoint": "L_Shoulder",
+          "pairJointHash": 1913148385,
+          "shape": 2,
+          "radius": 0.05999999865889549,
+          "endRadius": 0.10000000149011612,
+          "pos": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "pairPos": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "flags": -1
+        },
+        {
+          "id": "cha000_00:7",
+          "chain": "cha000_00.chain.53",
+          "joint": "Hip",
+          "jointHash": 1549972489,
+          "pairJoint": "Spine_0",
+          "pairJointHash": 3992101857,
+          "shape": 2,
+          "radius": 0.10000000149011612,
+          "endRadius": 0.10000000149011612,
+          "pos": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "pairPos": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "flags": -1
+        },
+        {
+          "id": "cha000_00:8",
+          "chain": "cha000_00.chain.53",
+          "joint": "Spine_0",
+          "jointHash": 3992101857,
+          "pairJoint": "Spine_2",
+          "pairJointHash": 1951860438,
+          "shape": 2,
+          "radius": 0.11999999731779099,
+          "endRadius": 0.11999999731779099,
+          "pos": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "pairPos": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "flags": 2
+        },
+        {
+          "id": "cha000_00:9",
+          "chain": "cha000_00.chain.53",
+          "joint": "Spine_2",
+          "jointHash": 1951860438,
+          "pairJoint": "Neck_1",
+          "pairJointHash": 3946539076,
+          "shape": 2,
+          "radius": 0.07000000029802322,
+          "endRadius": 0.07000000029802322,
+          "pos": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "pairPos": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "flags": 2
+        },
+        {
+          "id": "cha000_00:10",
+          "chain": "cha000_00.chain.53",
+          "joint": "L_Thigh",
+          "jointHash": 71627664,
+          "pairJoint": "L_Shin",
+          "pairJointHash": 198352382,
+          "shape": 5,
+          "radius": 0.08500000089406967,
+          "endRadius": 0.05999999865889549,
+          "pos": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "pairPos": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "flags": -1
+        },
+        {
+          "id": "cha000_00:11",
+          "chain": "cha000_00.chain.53",
+          "joint": "R_Thigh",
+          "jointHash": 2743772797,
+          "pairJoint": "R_Shin",
+          "pairJointHash": 2925717275,
+          "shape": 5,
+          "radius": 0.08500000089406967,
+          "endRadius": 0.05999999865889549,
+          "pos": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "pairPos": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "flags": -1
+        }
+      ]
+    },
+    {
+      "file": "cha000_20.chain.53",
+      "collisions": [
+        {
+          "id": "cha000_20:0",
+          "chain": "cha000_20.chain.53",
+          "joint": "Head",
+          "jointHash": 935285574,
+          "pairJoint": "",
+          "pairJointHash": 0,
+          "shape": 1,
+          "radius": 0.0949999988079071,
+          "endRadius": 0.10000000149011612,
+          "pos": [
+            0.0,
+            0.0560000017285347,
+            0.04399999976158142
+          ],
+          "pairPos": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "flags": -1
+        },
+        {
+          "id": "cha000_20:1",
+          "chain": "cha000_20.chain.53",
+          "joint": "Spine_2",
+          "jointHash": 1951860438,
+          "pairJoint": "R_Shoulder",
+          "pairJointHash": 767461792,
+          "shape": 2,
+          "radius": 0.05999999865889549,
+          "endRadius": 0.10000000149011612,
+          "pos": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "pairPos": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "flags": -1
+        },
+        {
+          "id": "cha000_20:2",
+          "chain": "cha000_20.chain.53",
+          "joint": "Spine_2",
+          "jointHash": 1951860438,
+          "pairJoint": "L_Shoulder",
+          "pairJointHash": 1913148385,
+          "shape": 2,
+          "radius": 0.05999999865889549,
+          "endRadius": 0.10000000149011612,
+          "pos": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "pairPos": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "flags": -1
+        },
+        {
+          "id": "cha000_20:3",
+          "chain": "cha000_20.chain.53",
+          "joint": "Hip",
+          "jointHash": 1549972489,
+          "pairJoint": "Spine_0",
+          "pairJointHash": 3992101857,
+          "shape": 2,
+          "radius": 0.10000000149011612,
+          "endRadius": 0.10000000149011612,
+          "pos": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "pairPos": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "flags": -1
+        },
+        {
+          "id": "cha000_20:4",
+          "chain": "cha000_20.chain.53",
+          "joint": "R_Thigh",
+          "jointHash": 2743772797,
+          "pairJoint": "R_Shin",
+          "pairJointHash": 2925717275,
+          "shape": 2,
+          "radius": 0.05999999865889549,
+          "endRadius": 0.10000000149011612,
+          "pos": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "pairPos": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "flags": -1
+        },
+        {
+          "id": "cha000_20:5",
+          "chain": "cha000_20.chain.53",
+          "joint": "L_Thigh",
+          "jointHash": 71627664,
+          "pairJoint": "L_Shin",
+          "pairJointHash": 198352382,
+          "shape": 2,
+          "radius": 0.05999999865889549,
+          "endRadius": 0.10000000149011612,
+          "pos": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "pairPos": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "flags": -1
+        },
+        {
+          "id": "cha000_20:6",
+          "chain": "cha000_20.chain.53",
+          "joint": "Spine_0",
+          "jointHash": 3992101857,
+          "pairJoint": "Spine_2",
+          "pairJointHash": 1951860438,
+          "shape": 2,
+          "radius": 0.11999999731779099,
+          "endRadius": 0.11999999731779099,
+          "pos": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "pairPos": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "flags": 2
+        },
+        {
+          "id": "cha000_20:7",
+          "chain": "cha000_20.chain.53",
+          "joint": "Spine_2",
+          "jointHash": 1951860438,
+          "pairJoint": "Neck_1",
+          "pairJointHash": 3946539076,
+          "shape": 2,
+          "radius": 0.07000000029802322,
+          "endRadius": 0.07000000029802322,
+          "pos": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "pairPos": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "flags": 2
+        }
+      ]
+    }
+  ],
+  "restJoints": [
+    {
+      "name": "Hip",
+      "pos": [
+        0.0,
+        0.676524,
+        -0.0
+      ]
+    },
+    {
+      "name": "Spine_0",
+      "pos": [
+        0.0,
+        1.068007,
+        0.032293
+      ]
+    },
+    {
+      "name": "Spine_1",
+      "pos": [
+        0.0,
+        1.141513,
+        0.034621
+      ]
+    },
+    {
+      "name": "Spine_2",
+      "pos": [
+        -0.0,
+        1.219621,
+        0.036949
+      ]
+    },
+    {
+      "name": "Neck_0",
+      "pos": [
+        0.0,
+        1.457259,
+        -0.022488
+      ]
+    },
+    {
+      "name": "Neck_1",
+      "pos": [
+        0.0,
+        1.368636,
+        -0.014646
+      ]
+    },
+    {
+      "name": "Head",
+      "pos": [
+        0.0,
+        1.442806,
+        0.000433
+      ]
+    },
+    {
+      "name": "L_Shoulder",
+      "pos": [
+        0.016047,
+        1.33861,
+        0.006378
+      ]
+    },
+    {
+      "name": "L_UpperArm",
+      "pos": [
+        0.098602,
+        1.322789,
+        -0.010457
+      ]
+    },
+    {
+      "name": "L_Forearm",
+      "pos": [
+        0.318612,
+        1.318495,
+        -0.018787
+      ]
+    },
+    {
+      "name": "L_Hand",
+      "pos": [
+        0.517126,
+        1.330194,
+        -0.015636
+      ]
+    },
+    {
+      "name": "R_Shoulder",
+      "pos": [
+        -0.016047,
+        1.33861,
+        0.006378
+      ]
+    },
+    {
+      "name": "R_UpperArm",
+      "pos": [
+        -0.098602,
+        1.322789,
+        -0.010457
+      ]
+    },
+    {
+      "name": "R_Forearm",
+      "pos": [
+        -0.318612,
+        1.318495,
+        -0.018787
+      ]
+    },
+    {
+      "name": "R_Hand",
+      "pos": [
+        -0.517126,
+        1.330194,
+        -0.015636
+      ]
+    },
+    {
+      "name": "L_Thigh",
+      "pos": [
+        0.068416,
+        0.985954,
+        0.02842
+      ]
+    },
+    {
+      "name": "L_Shin",
+      "pos": [
+        0.068416,
+        0.547594,
+        0.008078
+      ]
+    },
+    {
+      "name": "L_Foot",
+      "pos": [
+        0.068553,
+        0.139887,
+        -0.027227
+      ]
+    },
+    {
+      "name": "R_Thigh",
+      "pos": [
+        -0.068416,
+        0.985954,
+        0.02842
+      ]
+    },
+    {
+      "name": "R_Shin",
+      "pos": [
+        -0.068416,
+        0.547594,
+        0.008078
+      ]
+    },
+    {
+      "name": "R_Foot",
+      "pos": [
+        -0.068553,
+        0.139887,
+        -0.027228
+      ]
+    }
+  ]
+}
