@@ -176,6 +176,18 @@ try {
   console.log(`walk mode: crawl gait moved quad ${walked.toFixed(3)}m`);
   await page.waitForFunction(() => window.__feudalQuadControl.walk[0] === 0, null, { timeout: 5000 });
 
+  const readYaw = () => page.evaluate(() => {
+    const q = window.__feudalQuad.userData.physics.quaternion;
+    return Math.atan2(2 * (q[0] * q[3] + q[1] * q[2]), 1 - 2 * (q[2] * q[2] + q[3] * q[3]));
+  });
+  const yawBefore = await readYaw();
+  await page.evaluate(() => { window.__testAxes[0] = 0.45; window.__testAxes[1] = -1; });
+  await page.waitForTimeout(2500);
+  await page.evaluate(() => { window.__testAxes[0] = 0; window.__testAxes[1] = 0; });
+  const turnDrift = Math.abs((await readYaw()) - yawBefore);
+  assert.ok(turnDrift < 0.12, `imperfect forward stick should not spin the quad, yaw drift ${turnDrift}`);
+  console.log(`imperfect forward stick: yaw drift ${turnDrift.toFixed(3)}rad`);
+
   // RB 回直控（左前腿+全关节）：步行中目标角已同步实际关节，接管不弹跳
   await page.evaluate(() => { window.__testButtons[5].pressed = true; });
   await page.waitForFunction(() => window.__feudalQuadControl.selLeg === 0 && window.__feudalQuadControl.walking === false, null, { timeout: 5000 });

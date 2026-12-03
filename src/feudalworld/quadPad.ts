@@ -24,6 +24,11 @@ function shape(v: number): number {
   return Math.sign(v) * ((abs - DEAD) / (1 - DEAD));
 }
 
+function shapeWalkTurn(v: number): number {
+  const shaped = shape(v);
+  return shaped * shaped * shaped;
+}
+
 function connectedPad(): Gamepad | null {
   for (const item of navigator.getGamepads?.() ?? []) {
     if (item && item.connected) return item;
@@ -115,7 +120,7 @@ export function stepQuadPad(dt: number, keyboard?: QuadKeyboardDrive) {
   if (quadControl.walking) {
     // 键盘有输入时整组优先键盘；手柄摇杆漂移不应把 W/S 前进量抵消掉或夹进转向。
     const useKeyboard = Boolean(keyboard?.x || keyboard?.y);
-    const kx = Math.max(-1, Math.min(1, useKeyboard ? keyboard?.x ?? 0 : ax));
+    const kx = Math.max(-1, Math.min(1, useKeyboard ? keyboard?.x ?? 0 : shapeWalkTurn(pad.axes[0] ?? 0)));
     const ky = Math.max(-1, Math.min(1, useKeyboard ? keyboard?.y ?? 0 : ay));
     quadControl.walk[0] = -ky * 0.12;
     quadControl.walk[1] = 0;
