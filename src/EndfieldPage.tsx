@@ -2455,6 +2455,13 @@ export default function EndfieldPage() {
   })));
   useEffect(() => () => { critters.forEach((item) => item.geometry.dispose()); }, [critters]);
   const [stage, setStage] = useState<THREE.Object3D | null>(null);
+  useEffect(() => {
+    // 每次进入河湾小镇内建场景都自动召回小伴；移除/休眠只影响当前场景停留期间。
+    if (stage?.userData.feudalworldBuiltin) {
+      setCompanionEnabled(true);
+      setCompanionSleeping(false);
+    }
+  }, [stage]);
   const [sceneName, setSceneName] = useState<string | null>(null);
   const sceneNameRef = useRef<string | null>(null);
   sceneNameRef.current = sceneName;

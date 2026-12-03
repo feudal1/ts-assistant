@@ -556,6 +556,18 @@ export function CharacterController({
     if (locomotion) {
       const state = seated ? "sit" : riding || driving ? "idle" : jump.time >= 0 ? "jump" : moving ? (running || actualSpeed > RUN_SPEED_THRESHOLD ? "run" : "walk") : playing ? "walk" : "idle";
       const animSpeed = state === "run" ? RUN_ANIM_SPEED : WALK_ANIM_SPEED;
+      // 动作槽来自不同 VMD/程序化片段，覆盖骨骼集合不一致。切状态时先把骨骼和 helper 备份
+      // 一起回绑定位姿；否则上一段动作里存在、下一段不写的骨会永远冻在残姿（下车/停步后朝向反）。
+      if (locomotion.current !== state && skinned) {
+        resetToBindPose(object);
+        const entry = helper?.objects.get(skinned) as { backupBones?: Float32Array } | undefined;
+        if (entry?.backupBones) {
+          skinned.skeleton.bones.forEach((bone, index) => {
+            bone.position.toArray(entry.backupBones!, index * 7);
+            bone.quaternion.toArray(entry.backupBones!, index * 7 + 3);
+          });
+        }
+      }
       updateLocomotion(locomotion, state, moving ? actualSpeed / animSpeed : 0.5);
       if (skinned && helper?.objects.has(skinned)) {
         helper.enable?.("ik", Boolean(locomotion.ik[state]));

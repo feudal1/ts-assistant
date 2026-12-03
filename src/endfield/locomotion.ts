@@ -46,17 +46,6 @@ export function createLocomotionClips(object: THREE.Object3D): Record<Locomotion
   const make = (state: LocomotionState) => {
     const duration = state === "jump" ? JUMP_DURATION : state === "run" ? 0.56 : state === "sit" ? 0.6 : 0.9;
     const tracks: THREE.KeyframeTrack[] = [];
-    // 程序化动作也必须持有顶层根骨轨道。否则从 VMD 走跑切到 idle/sit 时，
-    // 根骨不再被动画写入，会把上一段动作/坐姿残留的旋转冻在骨架上。
-    if (mesh.skeleton) {
-      const bindPose = mesh.userData.bindPose as THREE.Vector3[] | undefined;
-      for (const bone of bones.filter((b) => !(b.parent as THREE.Bone | null)?.isBone)) {
-        const index = bones.indexOf(bone);
-        const position = bindPose?.[index] ?? bone.position;
-        tracks.push(new THREE.QuaternionKeyframeTrack(`.bones[${bone.name}].quaternion`, [0], [0, 0, 0, 1]));
-        tracks.push(new THREE.VectorKeyframeTrack(`.bones[${bone.name}].position`, [0], [position.x, position.y, position.z]));
-      }
-    }
     for (const bone of bones) {
       const key = normalizeBoneKey(bone.name);
       if (!/^(upperleg|lowerleg|foot|upperarm|forearm)[LR]$/.test(key)) continue;
