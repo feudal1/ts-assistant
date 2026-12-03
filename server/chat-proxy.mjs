@@ -10184,6 +10184,8 @@ server.listen(PORT, HOST, () => {
   startGameBuddyWatcher();
   // Ctrl+Alt+G 离线热键桩：陪玩没跑时按下热键自动拉起并弹对话窗
   startGameBuddyHotkeyStub();
+  // Devin/四足爬楼训练看守：独立于游戏陪玩进程常驻，训练停了自动呼叫 Devin 续训
+  startGameBuddyDevinWatch();
   // B站私信/回复/艾特监听：有新消息 → 8796 bili_msg → 陪玩字幕+朗读提醒，
   // 同时投任务栏铃铛队列（onTaskbarNotice → /api/taskbar-notify）
   startBiliMsgWatcher({ onTaskbarNotice: appendTaskbarNotice });
@@ -10286,7 +10288,7 @@ import { handleMusicRoom } from "./musicRoom.mjs";
 import { handleCoursePicker } from "./coursePicker.mjs";
 import { handleMechVideoWatch } from "./mechVideoWatch.mjs";
 import { handleSimpleRobot } from "./simpleRobot.mjs";
-import { handleGameBuddy, startGameBuddyWatcher, startGameBuddyHotkeyStub } from "./gameBuddy.mjs";
+import { handleGameBuddy, startGameBuddyWatcher, startGameBuddyHotkeyStub, startGameBuddyDevinWatch } from "./gameBuddy.mjs";
 import { handleDevinAgent } from "./devinAgent.mjs";
 import { handleBiliMsg, startBiliMsgWatcher } from "./biliMsg.mjs";
 import { handleIfreeTodo, startIfreeTodoWatcher } from "./ifreeTodo.mjs";

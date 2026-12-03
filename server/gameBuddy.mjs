@@ -385,6 +385,42 @@ export function startGameBuddyHotkeyStub() {
   stubTimer.unref();
 }
 
+// ---------------------------------------------------------------------------
+// Devin/四足爬楼常驻看守（game-buddy/app/devinwatch.py）：陪玩本体按游戏生命周期
+// 起停，训练看守却要 7x24；所以由 chat-proxy 常驻拉起轻量 pythonw 进程。
+// 看守本体与 game-buddy 内嵌线程用命名互斥协调，只有一方轮询；事件能连上 8796
+// 时推给陪玩字幕/语音，陪玩不在线也照常自动呼叫 Devin。
+const GB_DEVINWATCH = join(GB_REPO, "app", "devinwatch.py");
+let devinWatchChild = null;
+let devinWatchTimer = null;
+
+function spawnDevinWatch() {
+  if (!existsSync(GB_DEVINWATCH)) return false;
+  const child = spawn("pythonw", [GB_DEVINWATCH], {
+    cwd: join(GB_REPO, "app"),
+    stdio: "ignore",
+    windowsHide: true,
+  });
+  child.unref();
+  devinWatchChild = child;
+  const forget = () => {
+    if (devinWatchChild === child) devinWatchChild = null;
+  };
+  child.on("exit", forget);
+  child.on("error", forget);
+  return true;
+}
+
+/** chat-proxy 启动时调用一次：常驻 Devin/爬楼训练看守，每分钟确认还活着。 */
+export function startGameBuddyDevinWatch() {
+  if (devinWatchTimer) return;
+  spawnDevinWatch();
+  devinWatchTimer = setInterval(() => {
+    if (!devinWatchChild) spawnDevinWatch();
+  }, 60_000);
+  devinWatchTimer.unref();
+}
+
 /** 任务栏 stop 键点下时通知看守：游戏里手动关 = 本局不再自动拉起。 */
 export function noteGameBuddyUserStop() {
   if (watchGameRunning) {
