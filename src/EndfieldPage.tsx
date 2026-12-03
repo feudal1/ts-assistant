@@ -2284,6 +2284,13 @@ export default function EndfieldPage() {
     if (text.includes(" · ")) setCompanionMessages((messages) => [...messages, `小伴：${text.split(" · ").slice(1).join(" · ")}`].slice(-50));
   }, []);
   const [companionCommand, setCompanionCommand] = useState<CompanionCommand>({ id: 0, message: "" });
+  const sendCompanionCommand = useCallback((message: string) => {
+    // 对小伴说话本身就是召唤：即使被移除或休眠，也先拉回场景再处理命令。
+    setCompanionEnabled(true);
+    setCompanionSleeping(false);
+    setCompanionMessages((messages) => [...messages, `你：${message}`].slice(-50));
+    setCompanionCommand((current) => ({ id: current.id + 1, message }));
+  }, []);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const motionInputRef = useRef<HTMLInputElement | null>(null);
   const modelRef = useRef<THREE.Object3D | null>(null);
@@ -5592,7 +5599,7 @@ export default function EndfieldPage() {
             </div>
           </div>
         ) : null}
-        {itemMode === "contacts" ? <CompanionPanel sleeping={companionSleeping} onSleepChange={setCompanionSleeping} messages={companionMessages} selected={contactSelected} onSelect={() => { setContactIndex(0); setContactSelected(true); }} onBack={() => contactSelected ? setContactSelected(false) : setItemMode("wheel")} enabled={companionEnabled} onToggle={() => setCompanionEnabled((enabled) => !enabled)} status={companionStatus} padIndex={contactIndex} modelPath={companionModel} modelChoices={modelChoices} onModelChange={setCompanionModel} onCommand={(message) => { setCompanionMessages((messages) => [...messages, `你：${message}`].slice(-50)); setCompanionCommand((current) => ({ id: current.id + 1, message })); }} /> : null}
+        {itemMode === "contacts" ? <CompanionPanel sleeping={companionSleeping} onSleepChange={setCompanionSleeping} messages={companionMessages} selected={contactSelected} onSelect={() => { setContactIndex(0); setContactSelected(true); }} onBack={() => contactSelected ? setContactSelected(false) : setItemMode("wheel")} enabled={companionEnabled} onToggle={() => setCompanionEnabled((enabled) => !enabled)} status={companionStatus} padIndex={contactIndex} modelPath={companionModel} modelChoices={modelChoices} onModelChange={setCompanionModel} onCommand={sendCompanionCommand} /> : null}
         {itemMode === "character" ? (
           <div className="endfield-inventory">
             <div className="endfield-inventory-panel endfield-char-panel">

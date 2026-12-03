@@ -71,6 +71,9 @@ try {
   await page.getByRole("menuitem", { name: /通讯录/ }).click();
   await page.waitForFunction(() => window.__endfieldMode === "contacts", null, { timeout: 5000 });
   await page.getByRole("button", { name: /AI 小伴/ }).first().click();
+  // 先把小伴移出场景：对它说话发「上车」时应自动召唤回来并直接坐副驾驶。
+  await page.getByRole("button", { name: "移除 AI 小伴" }).click();
+  await page.waitForFunction(() => !window.__feudalCompanion, null, { timeout: 5000 });
   await page.getByPlaceholder("跟着我 / 等我 / 上车 / 去附近逛逛").fill("上车");
   await page.getByRole("button", { name: "发送" }).click();
   await page.waitForFunction(() => window.__feudalCompanion?.userData.feudalQuadPassenger

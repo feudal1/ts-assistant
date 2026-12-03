@@ -482,6 +482,10 @@ export function CompanionPanel({ enabled, onToggle, status, onCommand, selected,
   const [message, setMessage] = useState("");
   const choices = [{ path: HEXAPOD_COMPANION, label: "六足机器人（实验）" }, ...modelChoices];
   const currentLabel = choices.find((choice) => choice.path === modelPath)?.label ?? modelPath;
+  const commandForm = <form onSubmit={(event) => { event.preventDefault(); if (message.trim()) { onCommand(message.trim()); setMessage(""); } }}>
+    <input data-pad-contact aria-label="对小伴说话" className={padIndex === 3 ? "feudalworld-pad-focus" : ""} placeholder="跟着我 / 等我 / 上车 / 去附近逛逛" value={message} maxLength={1000} onChange={(event) => setMessage(event.target.value)} />
+    <button data-pad-contact type="submit" className={padIndex === 4 ? "feudalworld-pad-focus" : ""} disabled={!message.trim()}>发送</button>
+  </form>;
   return <div className="endfield-inventory"><section className="endfield-inventory-panel feudalworld-contacts" aria-label="通讯录">
     <header className="endfield-inventory-head"><strong>{selected ? "AI 小伴 · 对话" : "通讯录"}</strong><button type="button" onClick={onBack}>返回</button></header>
     {!selected ? <button type="button" className={`endfield-char-row${padIndex === 0 ? " endfield-char-row--active" : ""}`} onClick={onSelect}><strong>AI 小伴</strong><span>　游戏旅伴 · {enabled ? "在场" : "未加入"} · 选择对话</span></button> : <>
@@ -499,9 +503,7 @@ export function CompanionPanel({ enabled, onToggle, status, onCommand, selected,
       }}>换一个伙伴形象</button>
       <p>小伴能跟随、等待和附近探索；你开赛车时它会自动坐上右侧座位。你坐上四足驾驶台后对它说「上车」，它会坐副驾驶座；说「下车」或你下车后它会离开。模型库 PMX/PMD 会使用自带走跑跳骨架动作，OBJ 只作为静态身体。</p><p>AI 思考与「模型设置 → 出题」共用。</p><ModelPicker page="quiz" /><p role="status">{status || "准备加入…"}</p>
       <div className="feudalworld-contact-messages" role="log" aria-label="小伴聊天记录">{messages.length ? messages.map((line, i) => <p key={i}><StickerMessage text={line} /></p>) : <p>和小伴打个招呼吧。</p>}</div>
-      <form onSubmit={(event) => { event.preventDefault(); if (message.trim()) { onCommand(message.trim()); setMessage(""); } }}>
-        <input data-pad-contact aria-label="对小伴说话" className={padIndex === 3 ? "feudalworld-pad-focus" : ""} placeholder="跟着我 / 等我 / 上车 / 去附近逛逛" value={message} maxLength={1000} onChange={(event) => setMessage(event.target.value)} />
-        <button data-pad-contact type="submit" className={padIndex === 4 ? "feudalworld-pad-focus" : ""} disabled={!message.trim()}>发送</button>
-      </form></>}</>}</>}
+      {commandForm}</>}</>}</>}
+    {!enabled || sleeping ? commandForm : null}
   </section></div>;
 }
