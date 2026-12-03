@@ -146,6 +146,7 @@ export function CharacterController({
   const aimPitchTouchedRef = useRef(false);
   const liftRef = useRef(0);
   const seatedRef = useRef(false);
+  const preSeatYawRef = useRef<number | null>(null);
   const scratch = useRef({
     move: new THREE.Vector3(),
     forward: new THREE.Vector3(),
@@ -265,15 +266,25 @@ export function CharacterController({
     const driving = carOf(object);
     const seatObject = quadControl.seatMode ? quadControl.seatObject : null;
     const seated = Boolean(seatObject?.parent);
-    // 刚下车：把角色放回四足旁边地面，避免从椅子的空中安装位直接掉落。
+    // 刚上车先记住步行朝向；刚下车恢复它。椅子/四足本身可能带俯仰滚转，
+    // 直接把座位 yaw 带回家会让角色下车后朝向反掉。
+    if (!seated && !seatedRef.current) preSeatYawRef.current = yawRef.current;
+    if (!seatedRef.current && seated && preSeatYawRef.current == null) preSeatYawRef.current = yawRef.current;
     if (seatedRef.current && !seated) {
+      const exitYaw = preSeatYawRef.current ?? yawRef.current;
+      yawRef.current = exitYaw;
+      object.rotation.set(0, exitYaw, 0);
+      preSeatYawRef.current = null;
+      const locomotionRuntime = object.userData.feudalLocomotion as LocomotionRuntime | undefined;
+      locomotionRuntime?.mixer.stopAllAction();
+      if (locomotionRuntime) locomotionRuntime.current = undefined;
+      resetToBindPose(object);
       const root = quadControl.selfRoot;
       if (root) {
         const x = root.position.x + 4 * quadControl.bodyScale;
         const z = root.position.z + 2 * quadControl.bodyScale;
         const y = worldCollision ? groundHeight(x, z, worldCollision, root.position.y) : 0;
         object.position.set(x, y, z);
-        object.rotation.set(0, yawRef.current, 0);
         jumpRef.current.velocity = 0;
         jumpRef.current.time = -1;
       }

@@ -651,6 +651,7 @@ export function chooseMotionForModel<T extends { file: string }>(modelPath: stri
 export async function loadVmdClipFromUrl(
   url: string,
   mesh: THREE.SkinnedMesh,
+  options: { forwardCorrect?: boolean } = {},
 ): Promise<{ clip: THREE.AnimationClip; rig: VmdRigBinding }> {
   const loader = new MMDLoader();
   let source = clipCache.get(url);
@@ -688,7 +689,8 @@ export async function loadVmdClipFromUrl(
     build(data: VmdData, target: typeof bindingMesh): THREE.AnimationClip;
   };
   const clip = builder.build(vmd, bindingMesh);
-  if (shouldYawCorrectVmdForRig(mesh)) yawRotateRootMotion(clip, mesh);
+  if (options.forwardCorrect !== false && shouldYawCorrectVmdForRig(mesh)) yawRotateRootMotion(clip, mesh);
+  ensureRootRotationTrack(clip, mesh);
   rig.auxFollowBones = augmentClipWithAuxFollow(clip, mesh);
   rig.rootMotionSuppressed = suppressHorizontalRootMotion(clip, mesh);
   return { clip, rig };
@@ -979,6 +981,18 @@ export function yawRotateRootMotion(clip: THREE.AnimationClip, mesh: THREE.Skinn
         scratch.toArray(positionTrack.values, i);
       }
     }
+  }
+  clip.resetDuration();
+  return clip;
+}
+
+/** 保证动作停止/切换时顶层根骨旋转仍由当前动作接管，避免上一段走跑校正残留到站姿。 */
+export function ensureRootRotationTrack(clip: THREE.AnimationClip, mesh: THREE.SkinnedMesh): THREE.AnimationClip {
+  const topBones = mesh.skeleton?.bones.filter((bone) => !(bone.parent as THREE.Bone | null)?.isBone) ?? [];
+  for (const bone of topBones) {
+    const quaternionName = `.bones[${bone.name}].quaternion`;
+    if (clip.tracks.some((track) => track.name === quaternionName)) continue;
+    clip.tracks.push(new THREE.QuaternionKeyframeTrack(quaternionName, [0], [0, 0, 0, 1]));
   }
   clip.resetDuration();
   return clip;

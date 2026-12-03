@@ -2542,9 +2542,9 @@ export default function EndfieldPage() {
       const requestId = ++motionRequestRef.current;
       try {
         const url = apiUrl(["motions", file]) + (mtimeMs ? `?v=${mtimeMs}` : "");
-        const { clip, rig } = await loadVmdClipFromUrl(url, mesh);
-        const clips = createLocomotionClips(mesh);
         const slot = motionSlotForFile(file) ?? "walk";
+        const { clip, rig } = await loadVmdClipFromUrl(url, mesh, { forwardCorrect: slot !== "idle" });
+        const clips = createLocomotionClips(mesh);
         clips[slot] = clip;
         const ik: LocomotionRuntime["ik"] = { [slot]: hasIkTracks(clip) };
         // 其余槽位自动补齐：专属 → 通用 → 标准身体，绑不上的槽留程序化动作兜底。
@@ -2557,6 +2557,7 @@ export default function EndfieldPage() {
               const loaded = await loadVmdClipFromUrl(
                 apiUrl(["motions", candidate.file]) + `?v=${candidate.mtimeMs ?? 0}`,
                 mesh,
+                { forwardCorrect: other !== "idle" },
               );
               clips[other] = loaded.clip;
               ik[other] = hasIkTracks(loaded.clip);
