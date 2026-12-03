@@ -2973,6 +2973,11 @@ export default function EndfieldPage() {
 
   const applyScene = useCallback(async (entry: SceneEntry) => {
     setStatus({ kind: "loading", message: `正在加载场景 ${entry.name}…` });
+    // 开始加载河湾小镇就同步召回小伴，不等场景对象落地；重新点同一个场景也会触发。
+    if (entry.kind === "builtin") {
+      setCompanionEnabled(true);
+      setCompanionSleeping(false);
+    }
     try {
       const urls = entry.files.map(
         (file) => `/api/endfield/scenes/${file.split("/").map((part) => encodeURIComponent(part)).join("/")}`,

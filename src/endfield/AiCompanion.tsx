@@ -119,6 +119,7 @@ export function AiCompanion({ player, stage, command, onStatus, modelPath }: {
   }, [player, stage]);
   const action = useRef<Decision["action"]>("follow");
   const manualQuadExit = useRef(false);
+  const sceneSummonRef = useRef<THREE.Object3D | null>(null);
   const target = useRef(new THREE.Vector3());
   const jump = useRef({ offset: 0, velocity: 0 });
   const [say, setSay] = useState("主人，我是你的旅伴小伴。");
@@ -358,6 +359,13 @@ export function AiCompanion({ player, stage, command, onStatus, modelPath }: {
 
   useFrame((_, rawDelta) => {
     const root = body.root;
+    // 召唤/换场景后的第一帧直接落到玩家身边。否则根对象是在角色回出生点之前创建的，
+    // 小伴虽然“在场景里”，却会停在上一幕坐标附近，看起来像没有被召唤。
+    if (sceneSummonRef.current !== stage) {
+      sceneSummonRef.current = stage;
+      root.position.set(player.position.x + 10, player.position.y, player.position.z + 8);
+      action.current = "follow";
+    }
     const delta = Math.min(rawDelta, 0.05);
     if (modelPath === HEXAPOD_COMPANION) {
       body.physics?.update(delta);
