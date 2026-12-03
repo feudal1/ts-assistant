@@ -10194,6 +10194,11 @@ server.listen(PORT, HOST, () => {
     onTaskbarNotice: appendTaskbarNotice,
     listTaskbarNotices: readTaskbarNotices,
   });
+  // ifree 待做任务页（todo-task）：30 分钟一轮 FTP 读 todo-task-data.json，新未完成任务投任务栏铃铛
+  startIfreeTodoTaskWatcher({
+    onTaskbarNotice: appendTaskbarNotice,
+    listTaskbarNotices: readTaskbarNotices,
+  });
   // dist-web（公网隧道/iPad 的打包页）：启动查一遍，之后每 5 分钟巡检，源码更新就后台重打
   void ensureDistWebFresh("startup");
   setInterval(() => void ensureDistWebFresh("interval"), 300_000).unref();
@@ -10292,6 +10297,7 @@ import { handleGameBuddy, startGameBuddyWatcher, startGameBuddyHotkeyStub, start
 import { handleDevinAgent } from "./devinAgent.mjs";
 import { handleBiliMsg, startBiliMsgWatcher } from "./biliMsg.mjs";
 import { handleIfreeTodo, startIfreeTodoWatcher } from "./ifreeTodo.mjs";
+import { startIfreeTodoTaskWatcher } from "./ifreeTodoTask.mjs";
 import { handleRadarTeach } from "./radarTeachControl.mjs";
 import { handleHinaStory, startHinaStoryListener } from "./hinaStoryProxy.mjs";
 import { handleCustomStory } from "./customStory.mjs";

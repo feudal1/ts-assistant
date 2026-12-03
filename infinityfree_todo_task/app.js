@@ -1,5 +1,8 @@
 (() => {
   const STORAGE_KEY = "todo_task_page_tasks_v1";
+  // 服务端正本（同目录 api.php → todo-task-data.json）：手机/电脑打开同一份，
+  // chat-proxy 走 FTP 读它把新任务投任务栏铃铛。图片 dataURL 不同步，只留本地。
+  const API_URL = "api.php";
 
   const els = {
     counts: document.getElementById("todoCounts"),
@@ -191,6 +194,73 @@
   function persistAndRender() {
     saveTasks(tasks);
     render();
+    syncPush();
+  }
+
+  /** 上传用副本：去掉图片 dataURL（体积大，服务端只存文字） */
+  function stripForSync(list) {
+    return list.map((t) => ({
+      id: t.id,
+      title: t.title,
+      note: t.note,
+      completed: t.completed,
+      awaitingConfirm: t.awaitingConfirm === true,
+      createdAt: t.createdAt,
+      completedAt: t.completedAt,
+    }));
+  }
+
+  let syncPushTimer = 0;
+  function syncPush() {
+    window.clearTimeout(syncPushTimer);
+    syncPushTimer = window.setTimeout(async () => {
+      try {
+        const res = await fetch(API_URL, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ tasks: stripForSync(tasks) }),
+        });
+        const j = await res.json();
+        if (j && j.ok) {
+          setStatus(`已同步服务器（${new Date().toLocaleTimeString()}）`);
+        } else {
+          setStatus(`服务器保存失败：${(j && j.error) || res.status}，本地仍在`);
+        }
+      } catch {
+        setStatus("服务器连不上，仅保存在本地");
+      }
+    }, 400);
+  }
+
+  /** 开机拉服务端：服务端为准；本地多出来的（离线新建没传上去的）补进来再传一次；
+   *  图片按 id 从本地副本找回（服务端不存图）。 */
+  async function syncPullOnBoot() {
+    try {
+      const res = await fetch(API_URL, { cache: "no-store" });
+      const j = await res.json();
+      if (!j || !j.ok || !Array.isArray(j.tasks)) throw new Error("bad");
+      const remote = j.tasks.filter(isValidTask);
+      const localImages = new Map();
+      for (const t of tasks) {
+        if (isSafeImageUrl(t.imageDataUrl)) localImages.set(t.id, t.imageDataUrl);
+      }
+      const withImages = remote.map((t) =>
+        localImages.has(t.id) ? { ...t, imageDataUrl: localImages.get(t.id) } : t,
+      );
+      const remoteIds = new Set(remote.map((t) => t.id));
+      const localOnly = tasks.filter((t) => !remoteIds.has(t.id));
+      tasks = [...localOnly, ...withImages];
+      saveTasks(tasks);
+      render();
+      if (localOnly.length > 0) {
+        setStatus(`补传 ${localOnly.length} 条本地任务到服务器…`);
+        syncPush();
+      } else {
+        setStatus(`已从服务器同步（${new Date().toLocaleTimeString()}）`);
+      }
+    } catch {
+      setStatus("服务器连不上，显示本地副本");
+    }
   }
 
   function toggleCompleted(taskId) {
@@ -340,4 +410,5 @@
   setStatus(
     tasks.length > 0 ? `已加载 ${tasks.length} 项` : "已从本地加载",
   );
+  void syncPullOnBoot();
 })();
