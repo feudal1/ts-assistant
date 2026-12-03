@@ -2543,7 +2543,7 @@ export default function EndfieldPage() {
       try {
         const url = apiUrl(["motions", file]) + (mtimeMs ? `?v=${mtimeMs}` : "");
         const slot = motionSlotForFile(file) ?? "walk";
-        const { clip, rig } = await loadVmdClipFromUrl(url, mesh, { forwardCorrect: slot !== "idle" });
+        const { clip, rig } = await loadVmdClipFromUrl(url, mesh);
         const clips = createLocomotionClips(mesh);
         clips[slot] = clip;
         const ik: LocomotionRuntime["ik"] = { [slot]: hasIkTracks(clip) };
@@ -2557,7 +2557,6 @@ export default function EndfieldPage() {
               const loaded = await loadVmdClipFromUrl(
                 apiUrl(["motions", candidate.file]) + `?v=${candidate.mtimeMs ?? 0}`,
                 mesh,
-                { forwardCorrect: other !== "idle" },
               );
               clips[other] = loaded.clip;
               ik[other] = hasIkTracks(loaded.clip);

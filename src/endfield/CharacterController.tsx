@@ -275,10 +275,6 @@ export function CharacterController({
       yawRef.current = exitYaw;
       object.rotation.set(0, exitYaw, 0);
       preSeatYawRef.current = null;
-      const locomotionRuntime = object.userData.feudalLocomotion as LocomotionRuntime | undefined;
-      locomotionRuntime?.mixer.stopAllAction();
-      if (locomotionRuntime) locomotionRuntime.current = undefined;
-      resetToBindPose(object);
       const root = quadControl.selfRoot;
       if (root) {
         const x = root.position.x + 4 * quadControl.bodyScale;

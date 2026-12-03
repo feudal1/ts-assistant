@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { ensureRootRotationTrack, normalizeBoneKey } from "./modelLoader";
+import { normalizeBoneKey } from "./modelLoader";
 
 export const LIGHTWEIGHT_CHARACTER = "builtin:riverbend-traveler";
 export const JUMP_DURATION = 0.8;
@@ -86,9 +86,7 @@ export function createLocomotionClips(object: THREE.Object3D): Record<Locomotion
     }
     return new THREE.AnimationClip(`builtin-${state}`, duration, tracks);
   };
-  const clips = { idle: make("idle"), walk: make("walk"), run: make("run"), jump: make("jump"), sit: make("sit") };
-  if (mesh.skeleton) for (const clip of Object.values(clips)) ensureRootRotationTrack(clip, mesh);
-  return clips;
+  return { idle: make("idle"), walk: make("walk"), run: make("run"), jump: make("jump"), sit: make("sit") };
 }
 
 export function installLocomotion(
