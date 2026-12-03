@@ -78,17 +78,22 @@ try {
     const collision = window.__endfieldStage.userData.feudalworldCollision;
     const bounds = collision.groundBounds ?? collision.bounds;
     const area = collision.groundTerrain.area;
-    let fallback = null;
+    let positive = null;
+    let negative = null;
     for (let x = bounds.minX + 30; x <= bounds.maxX - 30; x += 40) {
       for (let z = bounds.minZ + 30; z <= bounds.maxZ - 30; z += 40) {
         if (x >= area.minX && x <= area.maxX && z >= area.minZ && z <= area.maxZ) continue;
         const h = collision.groundTerrain.height(x, z);
-        if (!Number.isFinite(h) || h <= 0) continue;
-        if (!fallback || h > fallback.h) fallback = { x, z, h };
-        if (h > 15 && h < 80) return { x, z, h };
+        if (!Number.isFinite(h)) continue;
+        const slope = Math.max(
+          Math.abs(collision.groundTerrain.height(x + 10, z) - collision.groundTerrain.height(x - 10, z)) / 20,
+          Math.abs(collision.groundTerrain.height(x, z + 10) - collision.groundTerrain.height(x, z - 10)) / 20,
+        );
+        if (h < -5 && (!negative || slope < negative.slope)) negative = { x, z, h, slope };
+        if (h > 15 && h < 80 && (!positive || slope < positive.slope)) positive = { x, z, h, slope };
       }
     }
-    return fallback;
+    return positive ? { ...positive, negative } : null;
   });
   assert.ok(spot && spot.h > 2, "test needs a positive natural terrain spot");
   await page.evaluate(({ x, z }) => { window.__feudalQuadControl.spawnEntityAt(x, z); }, spot);
@@ -99,6 +104,25 @@ try {
   const terrainEnd = await page.evaluate((h) => window.__feudalQuad.position.y - h, spot.h);
   assert.ok(Math.abs(terrainEnd - terrainStart) < 5, `quad should remain on natural terrain h=${spot.h}, offset ${terrainStart} -> ${terrainEnd}`);
   console.log(`natural terrain supports quad physics at h=${spot.h.toFixed(2)}`);
+
+  // 河岸/坡谷低于 z=0：物理兜底平面和高度场都必须跟随负地形，
+  // 否则机器人会被隐形 z=0 平面托住或卡住，表现为河边平坡不能前进。
+  assert.ok(spot.negative, "test needs a negative riverbank/valley terrain spot");
+  await page.evaluate(({ x, z }) => { window.__feudalQuadControl.spawnEntityAt(x, z); }, spot.negative);
+  await page.waitForFunction(() => window.__feudalQuadControl.entityMode === "active" && window.__feudalQuad.userData.physics, null, { timeout: 30000 });
+  await page.waitForTimeout(1200);
+  const negativeStart = await page.evaluate((h) => ({ offset: window.__feudalQuad.position.y - h, pos: window.__feudalQuad.position.toArray() }), spot.negative.h);
+  assert.ok(negativeStart.offset > 18 && negativeStart.offset < 42,
+    `quad should stand on negative terrain h=${spot.negative.h}, body clearance ${negativeStart.offset}`);
+  await page.evaluate(() => { window.__feudalQuadControl.selfMode = true; });
+  await page.keyboard.down("w");
+  await page.waitForTimeout(2600);
+  await page.keyboard.up("w");
+  await page.evaluate(() => { window.__feudalQuadControl.selfMode = false; });
+  const negativeEnd = await page.evaluate(() => window.__feudalQuad.position.toArray());
+  const negativeTravel = Math.hypot(negativeEnd[0] - negativeStart.pos[0], negativeEnd[2] - negativeStart.pos[2]);
+  assert.ok(negativeTravel > 1.5, `quad should crawl on negative riverbank terrain, moved ${negativeTravel}`);
+  console.log(`negative riverbank terrain supports quad physics at h=${spot.negative.h.toFixed(2)}, travel=${negativeTravel.toFixed(2)}`);
 
   assert.deepEqual(errors, []);
   console.log("feudalworld-quad-terrain-ui OK");

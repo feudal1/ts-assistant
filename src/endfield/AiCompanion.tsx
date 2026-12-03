@@ -10,6 +10,8 @@ import { HexapodPhysics } from "../feudalworld/hexapodPhysics";
 import { createVillagePlayer } from "../feudalworld/villageWorld";
 import { carOf, enterCarPassenger, exitCar, syncCarRider } from "../feudalworld/car";
 import { seatRider, standable } from "../feudalworld/horse";
+import { quadControl } from "../feudalworld/quadControl";
+import { enterQuadPassenger, exitQuadPassenger, quadPassengerOf, syncQuadPassenger } from "../feudalworld/quadPassenger";
 import { groundHeight, moveInWorld, type WorldCollision } from "../feudalworld/worldPhysics";
 import { createLocomotionClips, installLocomotion, LIGHTWEIGHT_CHARACTER, updateLocomotion, type LocomotionRuntime } from "./locomotion";
 import { loadObjFromUrl, loadPmxFromUrl, resetToBindPose, visualYawOffsetForPmxPath } from "./modelLoader";
@@ -161,7 +163,7 @@ export function AiCompanion({ player, stage, command, onStatus, modelPath }: {
         body.humanoid = loaded;
         body.root.add(loaded.visual);
         body.root.userData.feudalLocomotion = loaded.runtime;
-        context.current.onStatus("小伴已加入：会跟随你，也会在你开赛车时坐上右侧座位。");
+        context.current.onStatus("小伴已加入：会跟随你；开赛车或四足时可以坐上副驾驶。");
       }).catch((error: unknown) => {
         if (alive) context.current.onStatus(`伙伴模型加载失败：${error instanceof Error ? error.message : String(error)}`);
       });
@@ -331,7 +333,25 @@ export function AiCompanion({ player, stage, command, onStatus, modelPath }: {
     void decide();
     return () => { alive = false; clearTimeout(timer); controller.abort(); pending.current = undefined; document.removeEventListener("visibilitychange", visibility); };
   }, [body, modelPath]);
-  useEffect(() => { if (command.id) request.current(command.message); }, [command]);
+  useEffect(() => {
+    if (!command.id) return;
+    const text = command.message;
+    const quadSeat = quadControl.seatMode ? quadControl.seatObject : null;
+    if (/上车|坐上来|副驾驶/.test(text) && quadSeat) {
+      enterQuadPassenger(body.root, quadSeat);
+      action.current = "follow";
+      setSay("好，我坐副驾驶。");
+      onStatus("小伴已坐上四足副驾驶座");
+      return;
+    }
+    if (/下车|下来/.test(text) && quadPassengerOf(body.root)) {
+      exitQuadPassenger(body.root);
+      setSay("好，我下来了。");
+      onStatus("小伴已离开四足副驾驶座");
+      return;
+    }
+    request.current(text);
+  }, [command, body, onStatus]);
 
   useFrame((_, rawDelta) => {
     const root = body.root;
@@ -345,7 +365,15 @@ export function AiCompanion({ player, stage, command, onStatus, modelPath }: {
 
     const collision = stage?.userData.feudalworldCollision as WorldCollision | undefined;
     const playerCar = carOf(player);
+    const playerQuadSeat = quadControl.seatMode ? quadControl.seatObject : null;
     let ownCar = carOf(root);
+    let ownQuadSeat = quadPassengerOf(root);
+
+    // 玩家离开驾驶台或椅子被移除时，小伴也跟着下车，避免悬空留在座位上。
+    if ((!playerQuadSeat || ownQuadSeat?.seatObject !== playerQuadSeat) && ownQuadSeat) {
+      exitQuadPassenger(root);
+      ownQuadSeat = undefined;
+    }
 
     // GTA-style passenger behavior: a following companion gets into the player's car;
     // if the car is already pulling away, recall straight into the passenger seat.
@@ -362,11 +390,17 @@ export function AiCompanion({ player, stage, command, onStatus, modelPath }: {
       } else exitCar(root, undefined, -1);
     }
     ownCar = carOf(root);
+    ownQuadSeat = quadPassengerOf(root);
 
     let moving = false;
     let actualSpeed = 0;
     let seated = false;
-    if (ownCar) {
+    if (ownQuadSeat) {
+      syncQuadPassenger(root);
+      seated = true;
+      jump.current.offset = 0;
+      jump.current.velocity = 0;
+    } else if (ownCar) {
       syncCarRider(root);
       root.position.y += ownCar.lift;
       seated = true;
@@ -417,10 +451,10 @@ export function AiCompanion({ player, stage, command, onStatus, modelPath }: {
     const runtime = body.humanoid?.runtime;
     if (runtime) {
       const jumping = jump.current.offset > 0 || jump.current.velocity > 0;
-      const state = seated ? "idle" : jumping ? "jump" : moving ? (actualSpeed > 20 ? "run" : "walk") : "idle";
+      const state = ownQuadSeat ? "sit" : seated ? "idle" : jumping ? "jump" : moving ? (actualSpeed > 20 ? "run" : "walk") : "idle";
       updateLocomotion(runtime, state, moving ? THREE.MathUtils.clamp(actualSpeed / (state === "run" ? 40 : 13), 0.45, 1.5) : 0.5);
       runtime.mixer.update(delta);
-      if (seated) seatRider(root);
+      if (seated && !ownQuadSeat) seatRider(root);
     }
     root.userData.aiAction = seated ? "ride" : action.current;
     (window as unknown as Record<string, unknown>).__feudalCompanion = root;
@@ -463,7 +497,7 @@ export function CompanionPanel({ enabled, onToggle, status, onCommand, selected,
         const index = choices.findIndex((choice) => choice.path === modelPath);
         onModelChange(choices[(index + 1) % choices.length].path);
       }}>换一个伙伴形象</button>
-      <p>小伴能跟随、等待和附近探索；你开赛车时它会自动坐上右侧座位，下车后从另一侧下来。模型库 PMX/PMD 会使用自带走跑跳骨架动作，OBJ 只作为静态身体。</p><p>AI 思考与「模型设置 → 出题」共用。</p><ModelPicker page="quiz" /><p role="status">{status || "准备加入…"}</p>
+      <p>小伴能跟随、等待和附近探索；你开赛车时它会自动坐上右侧座位。你坐上四足驾驶台后对它说「上车」，它会坐副驾驶座；说「下车」或你下车后它会离开。模型库 PMX/PMD 会使用自带走跑跳骨架动作，OBJ 只作为静态身体。</p><p>AI 思考与「模型设置 → 出题」共用。</p><ModelPicker page="quiz" /><p role="status">{status || "准备加入…"}</p>
       <div className="feudalworld-contact-messages" role="log" aria-label="小伴聊天记录">{messages.length ? messages.map((line, i) => <p key={i}><StickerMessage text={line} /></p>) : <p>和小伴打个招呼吧。</p>}</div>
       <form onSubmit={(event) => { event.preventDefault(); if (message.trim()) { onCommand(message.trim()); setMessage(""); } }}>
         <input data-pad-contact aria-label="对小伴说话" className={padIndex === 3 ? "feudalworld-pad-focus" : ""} placeholder="跟着我 / 等我 / 上车 / 去附近逛逛" value={message} maxLength={1000} onChange={(event) => setMessage(event.target.value)} />

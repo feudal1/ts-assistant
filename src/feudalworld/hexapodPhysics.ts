@@ -28,9 +28,10 @@ export function physicsTerrain(world: WorldCollision | undefined, scale: number 
   const terrain: PhysicsTerrainPiece[] = [];
   if (!world) return terrain;
   for (const wall of world.colliders) {
+    const base = Math.max(0, (wall.minY ?? 0) / scale);
     const height = (wall.maxY ?? 40) / scale;
-    if (height <= 0) continue;
-    terrain.push({ min: [wall.minX/scale, -wall.maxZ/scale, 0], max: [wall.maxX/scale, -wall.minZ/scale, height] });
+    if (height <= base) continue;
+    terrain.push({ min: [wall.minX/scale, -wall.maxZ/scale, base], max: [wall.maxX/scale, -wall.minZ/scale, height] });
   }
   for (const surface of world.surfaces ?? []) {
     if (surface.height <= 0) continue;
@@ -55,6 +56,7 @@ export function physicsTerrain(world: WorldCollision | undefined, scale: number 
     const halfX = (outer.maxX - outer.minX) / 2 / scale;
     const halfY = (outer.maxZ - outer.minZ) / 2 / scale;
     const heights: number[] = [];
+    let minHeight = 0;
     let maxHeight = 0;
     for (let row = 0; row < nrow; row++) {
       const physicsY = halfY - (2 * halfY * row) / (nrow - 1);
@@ -62,19 +64,21 @@ export function physicsTerrain(world: WorldCollision | undefined, scale: number 
       for (let col = 0; col < ncol; col++) {
         const x = outer.minX + ((outer.maxX - outer.minX) * col) / (ncol - 1);
         const sampled = outside(x, z) ? ground.height(x, z) : 0;
-        const height = Math.max(0, Number.isFinite(sampled) ? sampled : 0) / scale;
+        const height = (Number.isFinite(sampled) ? sampled : 0) / scale;
         heights.push(height);
+        minHeight = Math.min(minHeight, height);
         maxHeight = Math.max(maxHeight, height);
       }
     }
-    if (maxHeight > 1e-7) {
+    const range = maxHeight - minHeight;
+    if (range > 1e-7) {
       terrain.push({
         type: "hfield",
-        pos: [centerX, centerY, 0],
-        size: [halfX, halfY, maxHeight, 0.005],
+        pos: [centerX, centerY, minHeight],
+        size: [halfX, halfY, range, 0.005],
         nrow,
         ncol,
-        elevation: heights.map((height) => Number((height / maxHeight).toFixed(6))),
+        elevation: heights.map((height) => Number(((height - minHeight) / range).toFixed(6))),
       });
     }
   }

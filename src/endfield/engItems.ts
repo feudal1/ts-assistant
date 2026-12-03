@@ -290,10 +290,28 @@ function drivingSeatGeometry(): THREE.BufferGeometry {
     add(new THREE.BoxGeometry(0.45, 1.7, 0.45), wood, sx * 2.55, 5.55, -1.45);
     add(new THREE.BoxGeometry(0.45, 0.38, 3.25), wood, sx * 2.55, 6.35, -0.1);
   }
+  // 副驾驶座：贴在驾驶员右侧（-X），驾驶位本身的中心/朝向/安装锚点保持不动。
+  const px = -5.15;
+  add(new THREE.BoxGeometry(2.7, 0.34, 2.2), metal, px, 0.17, 0);
+  add(new THREE.BoxGeometry(1.05, 3.9, 1.05), dark, px, 2.12, -0.15);
+  add(new THREE.BoxGeometry(1.55, 0.45, 1.55), metal, px, 4.0, -0.1);
+  add(new THREE.BoxGeometry(4.8, 0.65, 4.3), dark, px, 4.25, 0);
+  add(new THREE.BoxGeometry(4.45, 0.45, 3.95), "#406d74", px, 4.8, 0.08);
+  const passengerBack = new THREE.BoxGeometry(4.8, 5.0, 0.58);
+  passengerBack.rotateX(-0.1);
+  add(passengerBack, wood, px, 7.15, -2.05);
+  add(new THREE.BoxGeometry(3.9, 0.5, 0.34), "#406d74", px, 7.2, -1.72);
+  add(new THREE.BoxGeometry(0.45, 1.7, 0.45), wood, px - 2.2, 5.55, -1.45);
+  add(new THREE.BoxGeometry(0.45, 0.38, 3.25), wood, px - 2.2, 6.35, -0.1);
   const geometry = mergeGeometries(parts, false);
   parts.forEach((g) => g.dispose());
   if (!geometry) throw new Error("驾驶台几何合并失败");
+  // seatOnGround 会按包围盒重居中 X；这里先记下偏移再补回，保证驾驶位 x=0 的既有摆位不被副驾驶改变。
+  geometry.computeBoundingBox();
+  const bb = geometry.boundingBox!;
+  const centerX = (bb.min.x + bb.max.x) / 2;
   seatOnGround(geometry);
+  geometry.translate(centerX, 0, 0);
   return geometry;
 }
 
