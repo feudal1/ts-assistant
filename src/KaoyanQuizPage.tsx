@@ -579,6 +579,15 @@ export default function KaoyanQuizPage({ subject, initialQuestion, onQuestionCha
     await nextQuestion();
   }
 
+  /** 草稿纸「选题」面板点题：按 id 从题库换成那道题（题目 id 变化草稿纸自动重挂成它的纸） */
+  function pickQuestionById(id: string) {
+    const q = (history ?? []).find((h) => h.id === id);
+    if (!q) return;
+    setQuestion(q);
+    setShowAnalysis(false);
+    setCopied(false);
+  }
+
   function removeSkipEntry(id: string) {
     const next = skipList.filter((e) => e.id !== id);
     setSkipList(next);
@@ -1202,15 +1211,19 @@ export default function KaoyanQuizPage({ subject, initialQuestion, onQuestionCha
             onGradedWrong={() => recordWontDo()}
             difficulty={difficulty}
             onDifficultyChange={setDifficulty}
+            pickerQuestions={history ?? []}
+            onPickQuestion={pickQuestionById}
             onClose={() => setDraftOpen(false)}
           />
         ) : (
-          /* 没打开题目：开共用草稿纸（数学/英语/机械共用一张） */
+          /* 没打开题目：开共用草稿纸（数学/英语/机械共用一张）；选题面板选中题后变成那道题的草稿纸 */
           <KaoyanScratchPaper
             key={SHARED_DRAFT_ID}
             questionId={SHARED_DRAFT_ID}
             subject={subject}
             question={null}
+            pickerQuestions={history ?? []}
+            onPickQuestion={pickQuestionById}
             onClose={() => setDraftOpen(false)}
           />
         )

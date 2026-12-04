@@ -293,6 +293,17 @@ const NEXT_DIFF_LABEL: Record<"easy" | "medium" | "hard", string> = {
   hard: "困难",
 };
 
+/** 选题面板用的题库条目（出题页 history 直接传入，多余字段结构化兼容） */
+export type BankPickItem = {
+  id: string;
+  stem: string;
+  date?: string;
+  seq?: number;
+  source?: string;
+  difficulty?: string | null;
+  generatedAt?: string;
+};
+
 export default function KaoyanScratchPaper({
   questionId,
   subject,
@@ -303,6 +314,8 @@ export default function KaoyanScratchPaper({
   onGradedWrong,
   difficulty,
   onDifficultyChange,
+  pickerQuestions,
+  onPickQuestion,
   onClose,
 }: {
   questionId: string;
@@ -324,6 +337,10 @@ export default function KaoyanScratchPaper({
   /** 「下一题」难度（出题页状态）；传了才显示难度切换 */
   difficulty?: "easy" | "medium" | "hard";
   onDifficultyChange?: (d: "easy" | "medium" | "hard") => void;
+  /** 「选题」面板的题库列表（出题页 history）；和 onPickQuestion 一起传才显示选题按钮 */
+  pickerQuestions?: BankPickItem[];
+  /** 选题面板点题回调：按 id 换当前题（题目 id 变化草稿纸整体重挂，当前草稿已自动保存） */
+  onPickQuestion?: (id: string) => void;
   onClose: () => void;
 }) {
   const hasQuestion = !!question;
@@ -341,6 +358,9 @@ export default function KaoyanScratchPaper({
   const [imageWarn, setImageWarn] = useState("");
   /** 「下一题」生成中：换题前禁用按钮防连点 */
   const [nextBusy, setNextBusy] = useState(false);
+  /** 「选题」面板开合与搜索词 */
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [pickerQuery, setPickerQuery] = useState("");
   /** 「AI 出教学视频」下发中/下发结果提示：Devin 出片窗口在桌面弹出，进度看窗口，本页不等 */
   const [videoBusy, setVideoBusy] = useState(false);
   const [videoMsg, setVideoMsg] = useState("");
@@ -974,6 +994,16 @@ export default function KaoyanScratchPaper({
   const reviewScore = review ? reviewScoreOf(review) : null;
   const reviewHasError = Boolean(reviewError) || (reviewScore != null && reviewScore < 10);
 
+  /** 选题面板：按搜索词过滤题干摘要，一次最多渲染 100 条防大题库卡顿 */
+  const pickerList = (() => {
+    const all = pickerQuestions ?? [];
+    const q = pickerQuery.trim().toLowerCase();
+    const filtered = q
+      ? all.filter((h) => cleanStemSnippet(h.stem).toLowerCase().includes(q))
+      : all;
+    return { total: filtered.length, items: filtered.slice(0, 100) };
+  })();
+
   const saveLabel =
     saveState === "loading"
       ? "读取中…"
@@ -1067,6 +1097,16 @@ export default function KaoyanScratchPaper({
             {videoMsg}
           </span>
         ) : null}
+        {pickerQuestions?.length && onPickQuestion ? (
+          <button
+            type="button"
+            onClick={() => setPickerOpen((v) => !v)}
+            style={toolBtn}
+            title="打开题库选题：点哪道就换哪道题做（当前草稿已自动保存），不用退出草稿纸回出题页翻"
+          >
+            {pickerOpen ? "收起选题" : `选题（${pickerQuestions.length}）`}
+          </button>
+        ) : null}
         {hasQuestion && onNextQuestion && difficulty && onDifficultyChange ? (
           <span
             role="group"
@@ -1139,6 +1179,72 @@ export default function KaoyanScratchPaper({
           关闭（Esc）
         </button>
       </div>
+      {pickerOpen && onPickQuestion ? (
+        <div style={pickerPanelStyle}>
+          <div style={{ display: "flex", gap: 8, alignItems: "center", marginBottom: 8 }}>
+            <input
+              value={pickerQuery}
+              autoFocus
+              placeholder="搜索题干关键词…"
+              onChange={(e) => setPickerQuery(e.target.value)}
+              style={{
+                font: "0.85rem system-ui,sans-serif",
+                padding: "7px 10px",
+                borderRadius: 8,
+                border: "1px solid #c9c4ae",
+                flex: 1,
+                minWidth: 120,
+                color: "#2f3a4a",
+              }}
+            />
+            <span style={{ fontSize: "0.75rem", color: "#8a94a4", whiteSpace: "nowrap" }}>
+              {pickerList.total > pickerList.items.length
+                ? `显示前 ${pickerList.items.length} / ${pickerList.total} 题`
+                : `${pickerList.total} 题`}
+            </span>
+          </div>
+          <div style={{ overflowY: "auto", maxHeight: "42vh" }}>
+            {pickerList.items.length === 0 ? (
+              <p style={{ color: "#8a94a4", fontSize: "0.85rem", margin: "8px 0" }}>没有匹配的题。</p>
+            ) : (
+              pickerList.items.map((h) => (
+                <button
+                  key={h.id}
+                  type="button"
+                  onClick={() => {
+                    setPickerOpen(false);
+                    setPickerQuery("");
+                    if (h.id !== questionId) onPickQuestion(h.id);
+                  }}
+                  style={{
+                    width: "100%",
+                    textAlign: "left",
+                    font: "0.85rem/1.5 system-ui,sans-serif",
+                    color: "#2f3a4a",
+                    background: h.id === questionId ? "#eef4ee" : "#fff",
+                    border: h.id === questionId ? "1px solid #7da78c" : "1px solid #e2ddcc",
+                    borderRadius: 8,
+                    padding: "7px 10px",
+                    marginBottom: 5,
+                    cursor: "pointer",
+                  }}
+                >
+                  <span style={{ color: "#8a94a4", marginRight: 8, fontSize: "0.75rem" }}>
+                    {h.source === "import" ? "导入" : typeof h.seq === "number" ? `第${h.seq}题` : ""}
+                    {h.date ? ` ${h.date.slice(5).replace("-", "/")}` : ""}
+                    {h.difficulty
+                      ? ` · ${NEXT_DIFF_LABEL[h.difficulty as "easy" | "medium" | "hard"] ?? h.difficulty}`
+                      : ""}
+                    {h.id === questionId ? " · 当前" : ""}
+                  </span>
+                  {cleanStemSnippet(h.stem).slice(0, 70)}
+                  {cleanStemSnippet(h.stem).length > 70 ? "…" : ""}
+                </button>
+              ))
+            )}
+          </div>
+        </div>
+      ) : null}
       {mode === "ink" ? (
         <div ref={inkToolbarHostRef} style={inkToolbarHostStyle} />
       ) : null}
@@ -1257,6 +1363,19 @@ export default function KaoyanScratchPaper({
   );
 }
 
+/** 选题面板摘要用：剥掉 LaTeX 定界符、环境名和命令，留纯文本 */
+function cleanStemSnippet(s: string): string {
+  return String(s ?? "")
+    .replace(/\\begin\{[^}]*\}|\\end\{[^}]*\}/g, " ")
+    .replace(/\\\\/g, " ")
+    .replace(/\\\[|\\\]|\$\$?/g, " ")
+    .replace(/\\[a-zA-Z]+\*?/g, " ")
+    .replace(/\\[(),]/g, " ")
+    .replace(/[{}&^_]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
 /** 高度随内容自动长高的输入框 */
 function AutoTextarea({
   value,
@@ -1312,6 +1431,14 @@ const headerStyle: CSSProperties = {
   borderBottom: "1px solid #e2ddcc",
   flexShrink: 0,
   flexWrap: "wrap",
+};
+
+/** 「选题」面板：顶栏下方展开，不随纸面滚动 */
+const pickerPanelStyle: CSSProperties = {
+  flexShrink: 0,
+  background: "#fbfaf3",
+  borderBottom: "1px solid #e2ddcc",
+  padding: "10px 16px 12px",
 };
 
 /** 手写工具条的固定宿主行：KaoyanInkCanvas 把笔/框选/橡皮等按钮传送到这里 */
