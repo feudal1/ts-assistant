@@ -20,11 +20,12 @@ type LiteMessage = {
   createdAt: number;
 };
 
-type LiteBackend = "glm" | "cursor";
+type LiteBackend = "glm" | "cursor" | "buddy";
 
 const BACKEND_LABELS: Record<LiteBackend, string> = {
   glm: "GLM（ZCode 无头）",
   cursor: "Cursor Agent",
+  buddy: "陪玩 AI",
 };
 
 const HISTORY_STORAGE_KEY = "chat-lite-messages-v1";
@@ -37,9 +38,10 @@ const CAPTURE_TIMEOUT_MS = 20_000;
 
 function loadStoredBackend(): LiteBackend {
   try {
-    return readScopedLocal(BACKEND_STORAGE_KEY) === "cursor" ? "cursor" : "glm";
+    const saved = readScopedLocal(BACKEND_STORAGE_KEY);
+    return saved === "cursor" || saved === "glm" ? saved : "buddy";
   } catch {
-    return "glm";
+    return "buddy";
   }
 }
 
@@ -314,9 +316,9 @@ export default function AiChatLitePage() {
       <div className="chat-header-row">
         <p className="chat-intro">
           聊天版 AI 对话：发送时自动附上本机主屏幕的截图（由 chat-proxy 在服务端抓取，无需授权弹窗），
-          截图会立即显示在对话里，AI 结合截图回答；后端为无头 CLI，只分析不执行操作。
+          截图会立即显示在对话里，AI 结合截图回答；GLM/Cursor 是无头 CLI，只分析不执行操作。
           可以只发截图不打字，也可以关掉「自动截图」发纯文字。
-          回复由 GLM（ZCode --prompt --attach）或 Cursor Agent（--print）生成，通常需要几十秒到几分钟。
+          后端可选陪玩 AI（game-buddy 人设/记忆，回复同步出字幕语音）、GLM（ZCode --prompt --attach）或 Cursor Agent（--print）。
         </p>
       </div>
 
@@ -393,9 +395,13 @@ export default function AiChatLitePage() {
             <select
               className="chat-lite-backend"
               value={backend}
-              onChange={(e) => setBackend(e.target.value === "cursor" ? "cursor" : "glm")}
-              title="选择接收消息的无头 CLI 后端"
+              onChange={(e) => {
+                const value = e.target.value;
+                setBackend(value === "cursor" || value === "buddy" ? value : "glm");
+              }}
+              title="选择接收消息的后端"
             >
+              <option value="buddy">{BACKEND_LABELS.buddy}</option>
               <option value="glm">{BACKEND_LABELS.glm}</option>
               <option value="cursor">{BACKEND_LABELS.cursor}</option>
             </select>
@@ -414,7 +420,7 @@ export default function AiChatLitePage() {
         ) : null}
         {sending && !sendingHint ? (
           <p className="chat-sending-hint" role="status">
-            {backend === "glm" ? "GLM/ZCode" : "Cursor Agent"} 无头运行中，可能需要几十秒到几分钟…
+            {backend === "buddy" ? "陪玩 AI" : backend === "glm" ? "GLM/ZCode" : "Cursor Agent"} 处理中，可能需要几十秒到几分钟…
           </p>
         ) : null}
       </div>

@@ -421,6 +421,43 @@ export function startGameBuddyDevinWatch() {
   devinWatchTimer.unref();
 }
 
+async function gameBuddyChatReady() {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 1200);
+  try {
+    const r = await fetch(`http://127.0.0.1:${GB_PAGE_PORT}/api/chat`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json; charset=utf-8" },
+      body: "{}",
+      signal: ctrl.signal,
+    });
+    return r.ok;
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function waitMs(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+export async function ensureGameBuddyForChat(timeoutMs = 15000) {
+  if (await gameBuddyChatReady()) return { ok: true, online: true, started: false };
+  if (!(await pushPortAlive())) {
+    if (!startGameBuddyProcess()) {
+      return { ok: false, online: false, message: `找不到 game-buddy 启动脚本（${GB_REPO}）` };
+    }
+  }
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    await waitMs(500);
+    if (await gameBuddyChatReady()) return { ok: true, online: true, started: true };
+  }
+  return { ok: false, online: false, message: "game-buddy 已拉起但聊天接口还没准备好" };
+}
+
 /** 任务栏 stop 键点下时通知看守：游戏里手动关 = 本局不再自动拉起。 */
 export function noteGameBuddyUserStop() {
   if (watchGameRunning) {

@@ -71,6 +71,10 @@
 - **执行必须打调用日志**：`pipeRequest` 每次调用自动落盘 `E:\my_data\ai_workflow_runs\calls.jsonl`（`scripts/sw-ai/runLog.ts`）。执行编号流程时参数里带 `_wf: {num:N, step:"...", note:"..."}`；流程开始 / AI 核对结论 / 结束摘要用 `logWorkflowEvent`（`scripts/sw-ai/runLog.js`）打点。
 - 配合面/拟用面预览历史存在 `E:\my_data\mate_face_visuals\`，GLB 可 `npx electron scripts/render-mate-face-visual.mjs` 离屏渲染成 PNG 对照图。
 
+## AI 聊天页
+
+- 「AI 聊天」（`src/AiChatLitePage.tsx` + `server/chatLiteHarness.mjs`）后端 `buddy` = game-buddy 陪玩 AI：chat-proxy 先把截图文件读成 base64，POST 本机 `8797 /api/chat`；没在跑会经 `ensureGameBuddyForChat` 拉起并等就绪。回复使用 game-buddy 的人设/滚动上下文/话题台账/音乐命令/Devin 派遣，网页显示中文字幕，同一回复仍走陪玩字幕+TTS。改这条链要同步跑 `cd ../game-buddy/app && python selftest.py` 和 `npm run build:web`。
+
 ## AI 记忆库
 
 - AI 记忆库 = `C:\my_data\ai_memory\memories.jsonl`，一行一条 JSON：`{"id","ts","source","ai"|"user","title","content","tags":[]}`。「AI 记忆库」页负责查看、搜索、增删改。

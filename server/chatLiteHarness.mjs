@@ -12,6 +12,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
+import { ensureGameBuddyForChat } from "./gameBuddy.mjs";
 
 const execFileAsync = promisify(execFile);
 
@@ -240,6 +241,42 @@ async function runCursor({ prompt }) {
   });
 }
 
+async function runBuddy({ text, screenshotPath }) {
+  const ready = await ensureGameBuddyForChat();
+  if (!ready.ok) return { ok: false, text: ready.message || "game-buddy 不在线" };
+  const images = [];
+  if (screenshotPath) {
+    try {
+      images.push((await fs.readFile(screenshotPath)).toString("base64"));
+    } catch (err) {
+      return { ok: false, text: `读取截图失败：${err instanceof Error ? err.message : String(err)}` };
+    }
+  }
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 150_000);
+  try {
+    const upstream = await fetch("http://127.0.0.1:8797/api/chat", {
+      method: "POST",
+      headers: { "Content-Type": "application/json; charset=utf-8" },
+      body: JSON.stringify({ text, images }),
+      signal: ctrl.signal,
+    });
+    const data = await upstream.json().catch(() => ({}));
+    if (!upstream.ok) {
+      return { ok: false, text: data?.error || `game-buddy HTTP ${upstream.status}` };
+    }
+    if (!data?.ok) {
+      return { ok: false, text: data?.error || "陪玩 AI 回复失败" };
+    }
+    return { ok: true, text: cleanOutput(data.reply || data.raw || "（空回复）") };
+  } catch (err) {
+    const detail = err?.name === "AbortError" ? "陪玩 AI 回复超时（>150s）" : err instanceof Error ? err.message : String(err);
+    return { ok: false, text: detail };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /**
  * POST /api/chat-lite/capture：只截屏不对话。返回 { ok, screenshotPath, screenshotDataUrl, error }，
  * 供页面先把截图显示在对话流里，再用 /api/chat-lite 的 screenshotPath 复用这张图。
@@ -264,7 +301,7 @@ export async function handleChatLiteCapture(req, res) {
 }
 
 /**
- * POST /api/chat-lite：{ text, backend: "glm"|"cursor", screenshotPath?, shot?, recent?: [{role,text}] }
+ * POST /api/chat-lite：{ text, backend: "glm"|"cursor"|"buddy", screenshotPath?, shot?, recent?: [{role,text}] }
  * 优先复用 screenshotPath（/api/chat-lite/capture 的产物）；传 shot=true 时就地截一张。
  * text 与截图至少要有一样。
  */
@@ -276,7 +313,7 @@ export async function handleChatLite(req, res) {
     sendJson(res, 400, { ok: false, error: "请求体不是合法 JSON" });
     return;
   }
-  const backend = body?.backend === "cursor" ? "cursor" : "glm";
+  const backend = body?.backend === "cursor" ? "cursor" : body?.backend === "buddy" ? "buddy" : "glm";
   const text = typeof body?.text === "string" ? body.text.trim() : "";
   const recent = sanitizeRecent(body?.recent);
   const createdAt = typeof body?.createdAt === "number" && Number.isFinite(body.createdAt) ? body.createdAt : Date.now();
@@ -328,11 +365,15 @@ export async function handleChatLite(req, res) {
     },
   ]);
 
-  const prompt = buildPrompt(text, recent, screenshotPath);
+  const prompt = backend === "buddy" ? text : buildPrompt(text, recent, screenshotPath);
   const startedAt = Date.now();
   let result;
   try {
-    result = backend === "cursor" ? await runCursor({ prompt, screenshotPath }) : await runGlm({ prompt, screenshotPath });
+    result = backend === "buddy"
+      ? await runBuddy({ text, screenshotPath })
+      : backend === "cursor"
+        ? await runCursor({ prompt, screenshotPath })
+        : await runGlm({ prompt, screenshotPath });
   } catch (err) {
     result = { ok: false, text: err instanceof Error ? err.message : String(err) };
   }
