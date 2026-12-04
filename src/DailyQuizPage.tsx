@@ -52,8 +52,9 @@ const BTN: React.CSSProperties = {
 export default function DailyQuizPage() {
   const [day, setDay] = useState<DailyQuizDay | null>(null);
   const [phase, setPhase] = useState<Phase>({ kind: "loading" });
-  /** 今天 B 站分P直链（视频传完才有；没传好为 null 不显示按钮） */
+  /** 今天 B 站分P直链（数学/机械两个视频；没传好为 null 不显示按钮） */
   const [biliLink, setBiliLink] = useState<{ url: string; part?: string } | null>(null);
+  const [mechBiliLink, setMechBiliLink] = useState<{ url: string; part?: string } | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const phaseRef = useRef<Phase>(phase);
   phaseRef.current = phase;
@@ -63,7 +64,8 @@ export default function DailyQuizPage() {
     const pull = () => {
       void fetchDailyBiliLink().then((r) => {
         if (stop) return;
-        if (r.ok && r.url) setBiliLink({ url: r.url, part: r.part });
+        if (r.ok && r.url) setBiliLink({ url: r.math?.url || r.url, part: r.math?.part || r.part });
+        if (r.ok && r.mech?.url) setMechBiliLink({ url: r.mech.url, part: r.mech.part });
         // 视频一般出题后几十分钟才传完：没拿到就 5 分钟后再探一次
         else window.setTimeout(() => { if (!stop) pull(); }, 5 * 60 * 1000);
       });
@@ -173,12 +175,16 @@ export default function DailyQuizPage() {
         </span>
         <div style={{ flex: 1 }} />
         {day?.done ? <span style={{ fontSize: 12, color: "#2a7a5c" }}>今日已完成</span> : null}
-        {biliLink ? (
+        {[
+          { link: biliLink, label: "数学视频" },
+          { link: mechBiliLink, label: "机械视频" },
+        ].map(({ link, label }) => link ? (
           <a
-            href={biliLink.url}
+            key={label}
+            href={link.url}
             target="_blank"
             rel="noreferrer"
-            title={biliLink.part ? `B站分P：${biliLink.part}` : "打开今天每日两题的 B 站视频"}
+            title={link.part ? `B站分P：${link.part}` : `打开今天每日两题的 B 站${label}`}
             style={{
               fontSize: 12,
               fontWeight: 600,
@@ -190,9 +196,9 @@ export default function DailyQuizPage() {
               whiteSpace: "nowrap",
             }}
           >
-            B站看视频 ▶
+            {label} ▶
           </a>
-        ) : null}
+        ) : null)}
       </div>
 
       <div

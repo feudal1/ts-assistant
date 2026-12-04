@@ -242,34 +242,65 @@ export function buildDailyNarrationPrompt(subject, q) {
     ? "中国の大学院入学試験・機械設計基礎（機械原理と機械設計）"
     : "中国の大学院入学試験・数学一";
   const user = [
-    `次の${course}の問題について、約 3 分の日本語動画ナレーション原稿を書いてください。`,
+    `次の${course}の問題について、動画用の日本語ナレーションと中国語字幕を JSON で書いてください。`,
     "",
     `問題：${q.stem}`,
     `正答：${q.answer}`,
     `解説：${q.analysis || "（なし）"}`,
     "",
-    "要件：必ず自然な日本語だけで書くこと。問題文や解説が中国語でも、説明文を中国語に写し替えないこと。",
+    '出力は必ず JSON オブジェクトのみ：{"ja":"日本語ナレーション","zh":["中文字幕1","中文字幕2"]}。',
+    "コードブロック、見出し、注釈、JSON 以外の文字は禁止。",
+    "ja フィールドは必ず自然な日本語だけで書くこと。問題文や解説が中国語でも、説明文を中国語に写し替えないこと。",
     "講師の口調で、冒頭は「では、この問題を見ていきましょう」のような自然な導入にする。",
     "構成：まず答えとテーマ → 使う公式や定理の基礎講義（名前、各記号の意味、直感的な意味、定義や簡単な式変形からの導出）→ 条件の読み取りと、何を見たら何を連想するか → 解法の筋道",
     "→ 重要な計算や考え方を順に説明 → 間違えやすい点 → 一言で締める。",
     "視聴者は公式を何も知らない前提で書くこと。公式をいきなり引用せず、使う前に必ず「この公式は何か」「なぜ成り立つか」をやさしく説明する。",
     "例えば、条件付き期待・全分散の公式、二項分布の期待値と分散、一様分布や指数分布の基本量、遊星歯車の変換機構法などを使う場合は、定義に戻った簡単な導出か、少なくとも式の形になる理由を口頭で説明してから使う。",
     "「公式より」「定理から」だけで済ませるのは禁止。基礎公式そのものも既知とみなさず、期待値や分散の定義が必要なら短く復習する。",
-    "1300〜1800 字程度の連続した話し言葉にし、やや丁寧すぎるくらいでもよいので省略しすぎない。",
-    "見出し・箇条書き・markdown・LaTeX は禁止。数式や記号はそのまま書かず、音声で読める日本語にする",
+    "ja は 1300〜1800 字程度の連続した話し言葉にし、やや丁寧すぎるくらいでもよいので省略しすぎない。",
+    "ja には箇条書き・markdown・LaTeX を入れず、数式や記号はそのまま書かず、音声で読める日本語にする",
     "（例：z1 は「ゼットいち」、nH は「エヌエイチ」、分数は「〇分の△」）。",
+    "zh は ja の内容に対応する自然な中国語字幕。日本語の文の順番に合わせて配列化し、各要素は 8〜32 字程度の短い字幕文にする。",
+    "zh には markdown・JSON 説明・複雑な数式を入れない。字幕なので、数式は「z 一」「n H」「二分の一」のような読める簡潔な中文表記にする。",
   ].join("\n");
   return {
-    system: `あなたは${course}の先生です。動画用に、自然で丁寧な日本語のナレーション原稿を書いてください。`,
+    system: `あなたは${course}の先生です。動画用に、自然で丁寧な日本語ナレーションと対応する中国語字幕を JSON で書いてください。`,
     user,
   };
 }
 
+function normalizeZhSubtitles(value) {
+  const arr = Array.isArray(value)
+    ? value
+    : String(value || "").split(/\r?\n+|(?<=[。！？!?；;])/);
+  return arr.map((s) => String(s || "").trim()).filter(Boolean);
+}
+
+/** 中文字幕必须真的有成片汉字：防止模型把 zh 字段也写成日语/空稿。 */
+export function isChineseSubtitle(text) {
+  const s = String(text || "");
+  const han = (s.match(/[\u4e00-\u9fff]/g) || []).length;
+  return han >= 30;
+}
+
+function buildZhSubtitlePrompt(ja) {
+  return {
+    system: "你是中日视频字幕翻译。只输出自然、简洁、忠实的中文，不解释。",
+    user: [
+      "把下面的日语讲解稿翻成中文字幕。",
+      "只返回 JSON 对象：{\"zh\":[\"中文字幕1\",\"中文字幕2\"]}。",
+      "zh 数组按日语句子的顺序对应；每条 8〜32 字，复杂公式写成“z 一”“二分の一”这类可读中文，不写 markdown。",
+      "",
+      String(ja || ""),
+    ].join("\n"),
+  };
+}
+
 /** POST /api/daily-quiz/narrate {index, date?, subject?, force?}：给当天第 index 题
- * 写日语口播讲解稿（B站视频讲解分P用，玛丽配音约 3 分钟 ≈ 900~1200 日文字）。
+ * 写日语口播讲解稿 + 中文字幕（B站视频讲解分P用，玛丽配音，ja 约 1300~1800 字）。
  * subject="math"（默认）读 questions[i]，"mech" 读 mech[i]。
- * 结果缓存进对应题的 narration/narrationLang 字段；force=true 无视缓存重写。
- * 旧中文缓存不认作有效缓存，下次取稿会自动重写成日语。 */
+ * 结果缓存进对应题的 narration/narrationZh/narrationLang 字段；force=true 无视缓存重写。
+ * 旧中文缓存或无中文字幕的缓存不认作有效缓存，下次取稿会自动重写成 ja+zh JSON。 */
 export async function narrateDailyQuiz(index, date = null, subject = "math", force = false) {
   const dir = await dailyDir();
   const day_key = date || todayKey();
@@ -278,54 +309,80 @@ export async function narrateDailyQuiz(index, date = null, subject = "math", for
   const list = subject === "mech" ? day?.mech : day?.questions;
   const q = list?.[index];
   if (!q) return { ok: false, message: `${day_key} 没有${subject === "mech" ? "机械" : "数学"}第 ${index} 题` };
-  if (q.narration && !force && (q.narrationLang === "ja" || isJapaneseNarration(q.narration))) {
-    return { ok: true, narration: q.narration, cached: true, lang: "ja" };
+  const cachedZh = normalizeZhSubtitles(q.narrationZh);
+  if (q.narration && q.narration.length >= 1200 && cachedZh.length && !force &&
+      (q.narrationLang === "ja" || isJapaneseNarration(q.narration))) {
+    return {
+      ok: true,
+      narration: q.narration,
+      narrationZh: cachedZh.join("\n"),
+      cached: true,
+      lang: "ja",
+    };
   }
-  const { chatWithFallback } = await import("./kaoyanQuiz.mjs");
+  const { chatWithFallback, extractJson } = await import("./kaoyanQuiz.mjs");
   const prompt = buildDailyNarrationPrompt(subject, q);
   let narration = "";
+  let subtitles = [];
   for (let attempt = 0; attempt < 2; attempt++) {
     const user = attempt === 0
       ? prompt.user
-      : `${prompt.user}\n\n重要：前回の出力は日本語になっていませんでした。ひらがな・カタカナを交えた自然な日本語だけで書き直してください。`;
-    const { content } = await chatWithFallback({ system: prompt.system, user });
-    narration = String(content || "").trim().replace(/\s+/g, " ");
-    if (isJapaneseNarration(narration)) break;
-    if (attempt === 1) return { ok: false, message: "口播稿没有写成日语，已拒绝改用兜底配音" };
+      : `${prompt.user}\n\n重要：前回の出力は ja/zh、文字数、言語のいずれかの要件を満たしていません。必ず JSON オブジェクトのみを返し、ja は 1300〜1800 字の自然な日本語、zh は対応する中国語字幕配列にしてください。`;
+    const { content } = await chatWithFallback({ system: prompt.system, user, timeoutMs: 180_000, extraBody: { max_tokens: 6000 } });
+    try {
+      const parsed = extractJson(content);
+      narration = String(parsed?.ja || parsed?.narration || "").trim().replace(/\s+/g, " ");
+      subtitles = normalizeZhSubtitles(parsed?.zh || parsed?.narrationZh || parsed?.subtitles);
+    } catch {
+      narration = String(content || "").trim().replace(/\s+/g, " ");
+      subtitles = [];
+    }
+    if (isJapaneseNarration(narration) && !isChineseSubtitle(subtitles.join("\n"))) {
+      try {
+        const trPrompt = buildZhSubtitlePrompt(narration);
+        const tr = await chatWithFallback({
+          system: trPrompt.system,
+          user: trPrompt.user,
+          timeoutMs: 120_000,
+        });
+        try {
+          const parsed = extractJson(tr.content);
+          subtitles = normalizeZhSubtitles(parsed?.zh || parsed?.subtitles);
+        } catch {
+          subtitles = normalizeZhSubtitles(tr.content);
+        }
+      } catch {
+        subtitles = [];
+      }
+    }
+    const zhText = subtitles.join("\n");
+    if (isJapaneseNarration(narration) && isChineseSubtitle(zhText) && narration.length >= 1200) break;
+    if (attempt === 1) return { ok: false, message: "口播稿没有写成 1300〜1800 字的日语+中文字幕 JSON，已拒绝改用兜底配音" };
   }
-  if (!narration) return { ok: false, message: "口播稿生成为空" };
+  if (!narration || !subtitles.length || narration.length < 1200) {
+    return { ok: false, message: "口播稿或中文字幕生成为空/过短" };
+  }
+  const narrationZh = subtitles.join("\n");
   // 重读再写：生成稿期间可能有机械题补抽等并发写，整个 day 覆盖会丢数据
   const latest = await readJson(file, null) || day;
   const latestList = subject === "mech" ? latest.mech : latest.questions;
   if (latestList?.[index]) {
     latestList[index].narration = narration;
+    latestList[index].narrationZh = narrationZh;
     latestList[index].narrationLang = "ja";
   }
   await fs.promises.writeFile(file, JSON.stringify(latest, null, 1), "utf-8");
-  return { ok: true, narration, lang: "ja" };
+  return { ok: true, narration, narrationZh, lang: "ja" };
 }
 
-/** GET /api/daily-quiz/bili-link?date=：当天每日两题的 B 站视频直链。
- * daily_quiz_video.py 传完视频写 <date>.bili.done（内容=合集 bvid，每天同一个合集），
- * 当天的题是合集里 [MM-DD] 前缀的分P——这里拉 pagelist 找到当天第一 P，拼 ?p=N 跳转链接。
- * 结果按日期内存缓存（分P上传后 pagelist 才更新，失败不缓存，下次重试）。 */
+/** GET /api/daily-quiz/bili-link?date=：当天每日题的 B 站视频直链。
+ * 2026-12-04 起数学/机械拆成两个长期合集，.bili.done 写 {"math":"BV...","mech":"BV..."}；
+ * 旧日期仍可能是单个合集 bvid。这里拉 pagelist 找 [MM-DD] 第一 P，拼 ?p=N 跳转链接。 */
 const biliLinkCache = new Map();
-export async function getDailyBiliLink(date = null) {
-  const dayKey = date || todayKey();
-  const hit = biliLinkCache.get(dayKey);
-  if (hit) return hit;
-  const dir = await dailyDir();
-  let bvid = "";
-  try {
-    bvid = (await fs.promises.readFile(path.join(dir, `${dayKey}.bili.done`), "utf-8")).trim();
-  } catch {
-    return { ok: false, message: "今天的视频还没传到 B 站（或还没出题）" };
-  }
-  if (!/^BV[0-9A-Za-z]+$/.test(bvid)) return { ok: false, message: "B 站标记内容异常" };
-  const mmdd = `[${dayKey.slice(5)}]`;
-  let url = `https://www.bilibili.com/video/${bvid}`;
-  let page = null;
-  let part = "";
+
+async function dailyBiliEntry(bvid, mmdd) {
+  if (!/^BV[0-9A-Za-z]+$/.test(String(bvid || ""))) return null;
+  const out = { url: `https://www.bilibili.com/video/${bvid}`, bvid };
   try {
     const resp = await fetch(`https://api.bilibili.com/x/player/pagelist?bvid=${encodeURIComponent(bvid)}`, {
       headers: { "User-Agent": "Mozilla/5.0", Referer: "https://www.bilibili.com/" },
@@ -333,18 +390,56 @@ export async function getDailyBiliLink(date = null) {
     });
     const data = await resp.json();
     const list = Array.isArray(data?.data) ? data.data : [];
-    // 一天 10P 都是 [MM-DD] 开头（数1题卡/答案/讲解、数2、机械×2），跳第一 P = 当天开头
     const found = list.find((p) => String(p?.part || "").trimStart().startsWith(mmdd));
     if (found) {
-      page = found.page;
-      part = String(found.part || "");
-      url = `https://www.bilibili.com/video/${bvid}?p=${found.page}`;
+      out.page = found.page;
+      out.part = String(found.part || "");
+      out.url = `https://www.bilibili.com/video/${bvid}?p=${found.page}`;
     }
   } catch {
     // pagelist 拉不到就只给合集首页，不挡跳转
   }
-  const out = { ok: true, url, bvid, ...(page ? { page, part } : { note: "没找到当天分P，给的是合集首页" }) };
-  if (page) biliLinkCache.set(dayKey, out); // 只有定位到分P才缓存：没传完时下回重试
+  return out;
+}
+
+export async function getDailyBiliLink(date = null) {
+  const dayKey = date || todayKey();
+  const hit = biliLinkCache.get(dayKey);
+  if (hit) return hit;
+  const dir = await dailyDir();
+  let marker = "";
+  try {
+    marker = (await fs.promises.readFile(path.join(dir, `${dayKey}.bili.done`), "utf-8")).trim();
+  } catch {
+    return { ok: false, message: "今天的视频还没传到 B 站（或还没出题）" };
+  }
+  let bvids = { math: marker };
+  try {
+    const parsed = JSON.parse(marker);
+    if (parsed && typeof parsed === "object") {
+      bvids = {
+        math: parsed.math?.bvid || parsed.math,
+        mech: parsed.mech?.bvid || parsed.mech,
+      };
+    }
+  } catch {}
+  const mmdd = `[${dayKey.slice(5)}]`;
+  const [math, mech] = await Promise.all([
+    dailyBiliEntry(bvids.math, mmdd),
+    dailyBiliEntry(bvids.mech, mmdd),
+  ]);
+  const primary = math || mech;
+  if (!primary) return { ok: false, message: "B 站标记内容异常" };
+  const out = {
+    ok: true,
+    url: primary.url,
+    bvid: primary.bvid,
+    ...(primary.page ? { page: primary.page, part: primary.part } : {}),
+    ...(math ? { math } : {}),
+    ...(mech ? { mech } : {}),
+    ...(!primary.page ? { note: "没找到当天分P，给的是合集首页" } : {}),
+  };
+  if (primary.page) biliLinkCache.set(dayKey, out); // 只有定位到分P才缓存：没传完时下回重试
   return out;
 }
 

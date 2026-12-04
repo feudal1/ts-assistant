@@ -52,8 +52,10 @@ export function quizSegmentUrl(name: string): string {
   return u.toString();
 }
 
-/** 当天每日两题的 B 站分P直链；视频还没传完（无 .bili.done 标记）时 ok=false */
-export async function fetchDailyBiliLink(): Promise<{ ok: boolean; url?: string; page?: number; part?: string; message?: string }> {
+export type DailyBiliLink = { url: string; bvid?: string; page?: number; part?: string };
+
+/** 当天每日两题的 B 站分P直链；数学/机械是两个合集，旧日期可能只有 url */
+export async function fetchDailyBiliLink(): Promise<{ ok: boolean; url?: string; page?: number; part?: string; math?: DailyBiliLink; mech?: DailyBiliLink; message?: string }> {
   try {
     const res = await fetchChatApi("/api/daily-quiz/bili-link", { cache: "no-store" });
     return (await res.json()) as { ok: boolean; url?: string; page?: number; part?: string; message?: string };
