@@ -366,6 +366,9 @@ export default function KancolleFleetPage() {
                     <div style={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: 8, marginBottom: 9 }}>
                       <b>{selectedPlan.title}</b>
                       {selectedPlan.map === "2-3" ? <StatusBadge status={selectedPlan.fullAir23} /> : null}
+                      {selectedPlan.map === "2-2" ? (
+                        <span style={badgeStyle(selectedPlan.fullAirMin >= 81 ? "sure" : "bad")}>2-2空确 {signed(selectedPlan.fullAirMin - 81)}</span>
+                      ) : null}
                       {selectedPlan.map === "3-3" ? (
                         <span style={badgeStyle(selectedPlan.fullAirMin >= 156 ? "sure" : "bad")}>3-3空确 {signed(selectedPlan.fullAirMin - 156)}</span>
                       ) : null}
