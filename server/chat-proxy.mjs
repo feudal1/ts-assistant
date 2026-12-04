@@ -7928,6 +7928,17 @@ const server = createServer(async (req, res) => {
     }
     return;
   }
+  // 当天每日两题的 B 站分P直链（视频上传后才有，?date=YYYY-MM-DD 可查历史天）
+  if (req.method === "GET" && pathname === "/api/daily-quiz/bili-link") {
+    try {
+      const date = new URL(String(req.url || ""), "http://x").searchParams.get("date") || null;
+      const { getDailyBiliLink } = await import("./dailyQuiz.mjs");
+      json(res, 200, await getDailyBiliLink(date));
+    } catch (err) {
+      json(res, 500, { ok: false, message: err instanceof Error ? err.message : String(err) });
+    }
+    return;
+  }
 
   if (req.method === "POST" && pathname === "/api/kaoyan/check") {
     try {

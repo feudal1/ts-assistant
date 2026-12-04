@@ -51,3 +51,13 @@ export function quizSegmentUrl(name: string): string {
   u.searchParams.set("id", `phil_video_build/_quiz/${name}.mp4`);
   return u.toString();
 }
+
+/** 当天每日两题的 B 站分P直链；视频还没传完（无 .bili.done 标记）时 ok=false */
+export async function fetchDailyBiliLink(): Promise<{ ok: boolean; url?: string; page?: number; part?: string; message?: string }> {
+  try {
+    const res = await fetchChatApi("/api/daily-quiz/bili-link", { cache: "no-store" });
+    return (await res.json()) as { ok: boolean; url?: string; page?: number; part?: string; message?: string };
+  } catch {
+    return { ok: false };
+  }
+}

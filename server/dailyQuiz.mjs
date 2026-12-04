@@ -302,6 +302,49 @@ export async function narrateDailyQuiz(index, date = null, subject = "math", for
   return { ok: true, narration, lang: "ja" };
 }
 
+/** GET /api/daily-quiz/bili-link?date=：当天每日两题的 B 站视频直链。
+ * daily_quiz_video.py 传完视频写 <date>.bili.done（内容=合集 bvid，每天同一个合集），
+ * 当天的题是合集里 [MM-DD] 前缀的分P——这里拉 pagelist 找到当天第一 P，拼 ?p=N 跳转链接。
+ * 结果按日期内存缓存（分P上传后 pagelist 才更新，失败不缓存，下次重试）。 */
+const biliLinkCache = new Map();
+export async function getDailyBiliLink(date = null) {
+  const dayKey = date || todayKey();
+  const hit = biliLinkCache.get(dayKey);
+  if (hit) return hit;
+  const dir = await dailyDir();
+  let bvid = "";
+  try {
+    bvid = (await fs.promises.readFile(path.join(dir, `${dayKey}.bili.done`), "utf-8")).trim();
+  } catch {
+    return { ok: false, message: "今天的视频还没传到 B 站（或还没出题）" };
+  }
+  if (!/^BV[0-9A-Za-z]+$/.test(bvid)) return { ok: false, message: "B 站标记内容异常" };
+  const mmdd = `[${dayKey.slice(5)}]`;
+  let url = `https://www.bilibili.com/video/${bvid}`;
+  let page = null;
+  let part = "";
+  try {
+    const resp = await fetch(`https://api.bilibili.com/x/player/pagelist?bvid=${encodeURIComponent(bvid)}`, {
+      headers: { "User-Agent": "Mozilla/5.0", Referer: "https://www.bilibili.com/" },
+      signal: AbortSignal.timeout(10000),
+    });
+    const data = await resp.json();
+    const list = Array.isArray(data?.data) ? data.data : [];
+    // 一天 10P 都是 [MM-DD] 开头（数1题卡/答案/讲解、数2、机械×2），跳第一 P = 当天开头
+    const found = list.find((p) => String(p?.part || "").trimStart().startsWith(mmdd));
+    if (found) {
+      page = found.page;
+      part = String(found.part || "");
+      url = `https://www.bilibili.com/video/${bvid}?p=${found.page}`;
+    }
+  } catch {
+    // pagelist 拉不到就只给合集首页，不挡跳转
+  }
+  const out = { ok: true, url, bvid, ...(page ? { page, part } : { note: "没找到当天分P，给的是合集首页" }) };
+  if (page) biliLinkCache.set(dayKey, out); // 只有定位到分P才缓存：没传完时下回重试
+  return out;
+}
+
 /** POST /api/daily-quiz/result {id, correct}：记自评对错；两题都答完写 done + .done 标记 */
 export async function recordDailyQuizResult(id, correct) {
   const dir = await dailyDir();

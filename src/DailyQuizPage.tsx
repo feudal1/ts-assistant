@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import MathText from "./MathText";
 import {
   fetchDailyQuiz,
+  fetchDailyBiliLink,
   postDailyQuizResult,
   quizSegmentUrl,
   type DailyQuizDay,
@@ -51,9 +52,25 @@ const BTN: React.CSSProperties = {
 export default function DailyQuizPage() {
   const [day, setDay] = useState<DailyQuizDay | null>(null);
   const [phase, setPhase] = useState<Phase>({ kind: "loading" });
+  /** 今天 B 站分P直链（视频传完才有；没传好为 null 不显示按钮） */
+  const [biliLink, setBiliLink] = useState<{ url: string; part?: string } | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const phaseRef = useRef<Phase>(phase);
   phaseRef.current = phase;
+
+  useEffect(() => {
+    let stop = false;
+    const pull = () => {
+      void fetchDailyBiliLink().then((r) => {
+        if (stop) return;
+        if (r.ok && r.url) setBiliLink({ url: r.url, part: r.part });
+        // 视频一般出题后几十分钟才传完：没拿到就 5 分钟后再探一次
+        else window.setTimeout(() => { if (!stop) pull(); }, 5 * 60 * 1000);
+      });
+    };
+    pull();
+    return () => { stop = true; };
+  }, []);
 
   const applyDay = useCallback((d: DailyQuizDay) => {
     setDay(d);
@@ -156,6 +173,26 @@ export default function DailyQuizPage() {
         </span>
         <div style={{ flex: 1 }} />
         {day?.done ? <span style={{ fontSize: 12, color: "#2a7a5c" }}>今日已完成</span> : null}
+        {biliLink ? (
+          <a
+            href={biliLink.url}
+            target="_blank"
+            rel="noreferrer"
+            title={biliLink.part ? `B站分P：${biliLink.part}` : "打开今天每日两题的 B 站视频"}
+            style={{
+              fontSize: 12,
+              fontWeight: 600,
+              color: "#fff",
+              background: "#f06292",
+              borderRadius: 8,
+              padding: "5px 12px",
+              textDecoration: "none",
+              whiteSpace: "nowrap",
+            }}
+          >
+            B站看视频 ▶
+          </a>
+        ) : null}
       </div>
 
       <div
