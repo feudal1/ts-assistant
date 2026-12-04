@@ -9,40 +9,40 @@
       "label": "Head 刚性",
       "note": "直接绑 Head，不做 chain 物理",
       "color": "#b8bfc7",
-      "vertices": 1571,
-      "faces": 2199
+      "vertices": 1285,
+      "faces": 1830
     },
     {
       "key": "pc07",
       "label": "Pc07 主长发",
       "note": "活跃 chain，5 节点",
       "color": "#eb1f1f",
-      "vertices": 1014,
-      "faces": 1340
+      "vertices": 1143,
+      "faces": 1506
     },
     {
       "key": "pc33",
       "label": "Pc33 主长发",
       "note": "活跃 chain，5 节点",
       "color": "#1a5cff",
-      "vertices": 944,
-      "faces": 1240
+      "vertices": 1033,
+      "faces": 1361
     },
     {
       "key": "pc12",
       "label": "Pc12 侧发",
       "note": "活跃 chain；用户选中的大侧发之一",
       "color": "#ff850a",
-      "vertices": 261,
-      "faces": 352
+      "vertices": 297,
+      "faces": 398
     },
     {
       "key": "pc37",
       "label": "Pc37 侧发",
       "note": "活跃 chain；用户选中的大侧发之一",
       "color": "#05c7b8",
-      "vertices": 314,
-      "faces": 410
+      "vertices": 346,
+      "faces": 446
     },
     {
       "key": "tip_r",
