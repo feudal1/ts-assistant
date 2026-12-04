@@ -322,6 +322,8 @@ export default function KaoyanScratchPaper({
   subject: string;
   question?: {
     stem: string;
+    /** 题目来源（导入题「每日两题 YYYY-MM-DD」会带，用于定位 B 站讲解视频分P） */
+    origin?: string;
     choices?: { key: string; text: string }[] | null;
     answer: string;
     analysis: string;
@@ -361,6 +363,8 @@ export default function KaoyanScratchPaper({
   /** 「选题」面板开合与搜索词 */
   const [pickerOpen, setPickerOpen] = useState(false);
   const [pickerQuery, setPickerQuery] = useState("");
+  /** 「每日两题」题的 B 站讲解视频直链（视频传完才有，没有 = 不显示按钮） */
+  const [biliLink, setBiliLink] = useState<{ url: string; part?: string } | null>(null);
   /** 「AI 出教学视频」下发中/下发结果提示：Devin 出片窗口在桌面弹出，进度看窗口，本页不等 */
   const [videoBusy, setVideoBusy] = useState(false);
   const [videoMsg, setVideoMsg] = useState("");
@@ -429,6 +433,40 @@ export default function KaoyanScratchPaper({
       return null;
     }
   }, []);
+
+  // 「每日两题」题的 B 站讲解视频直链：origin 带「每日两题 YYYY-MM-DD」时按天查分P，
+  // 视频传完才显示按钮；传完一般比出题晚几十分钟，没拿到 5 分钟后再探一次
+  useEffect(() => {
+    const m = /每日两题\s*(\d{4})-(\d{2})-(\d{2})/.exec(question?.origin || "");
+    if (!m) {
+      setBiliLink(null);
+      return;
+    }
+    const date = `${m[1]}-${m[2]}-${m[3]}`;
+    let stop = false;
+    let timer = 0;
+    const pull = () => {
+      void (async () => {
+        try {
+          const res = await fetchChatApi(`/api/daily-quiz/bili-link?date=${date}`, nativeProbeTimeout(10000));
+          const data = (await res.json()) as { ok?: boolean; url?: string; part?: string };
+          if (stop) return;
+          if (data.ok && data.url) {
+            setBiliLink({ url: data.url, part: data.part });
+          } else {
+            timer = window.setTimeout(pull, 5 * 60 * 1000);
+          }
+        } catch {
+          if (!stop) timer = window.setTimeout(pull, 5 * 60 * 1000);
+        }
+      })();
+    };
+    pull();
+    return () => {
+      stop = true;
+      window.clearTimeout(timer);
+    };
+  }, [question?.origin]);
 
   // 初次加载：服务器优先，localStorage 兜底。题目图在读完草稿后另贴。
   useEffect(() => {
@@ -1080,6 +1118,26 @@ export default function KaoyanScratchPaper({
           >
             {showAnswer ? "收起答案" : "看答案"}
           </button>
+        ) : null}
+        {biliLink ? (
+          <a
+            href={biliLink.url}
+            target="_blank"
+            rel="noreferrer"
+            title={biliLink.part ? `这道题当天每日两题的 B 站讲解视频（分P：${biliLink.part}）` : "这道题当天每日两题的 B 站讲解视频"}
+            style={{
+              ...toolBtn,
+              textDecoration: "none",
+              background: "#f06292",
+              borderColor: "#f06292",
+              color: "#fff",
+              fontWeight: 600,
+              display: "inline-flex",
+              alignItems: "center",
+            }}
+          >
+            B站讲解 ▶
+          </a>
         ) : null}
         {hasQuestion ? (
           <button
