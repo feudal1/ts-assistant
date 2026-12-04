@@ -391,6 +391,7 @@ function showDirectHome(): void
             'label' => '学习',
             'items' => [
                 ['每日两题', '/daily-quiz', '/page-icons/chr_1030.png', '每日两题', 'mesh-tab'],
+                ['考研公式大全', '/kaoyan-formula', '/page-icons/chr_1065.png', '考研数学一/机械设计基础公式本地速查', 'mesh-tab'],
                 ['AI 机械需求', '/mech-challenge', '/page-icons/chr_1067.png', 'AI 出机械建模轨迹需求题', 'mesh-tab'],
                 ['B站听歌', '/music-room', '/page-icons/chr_1068.png', 'B站听歌', 'mesh-tab'],
                 ['AI 选课', '/course-picker', '/page-icons/chr_1067.png', 'AI 选课', 'mesh-tab'],
@@ -501,6 +502,7 @@ function showDirectHome(): void
                 ['考研数学一', '/kaoyan/', '/page-icons/chr_1065.png', '考研数学一（固定入口自动跳当前局域网地址）', 'public'],
                 ['考研英语一', '/kaoyan-english', '/page-icons/chr_1066.png', '考研英语一', 'mesh-tab'],
                 ['考研机械设计基础', '/kaoyan-mechanical', '/page-icons/chr_1067.png', '考研机械设计基础', 'mesh-tab'],
+                ['考研公式大全', '/kaoyan-formula', '/page-icons/chr_1065.png', '考研数学一/机械设计基础公式本地速查', 'mesh-tab'],
             ],
         ],
         [

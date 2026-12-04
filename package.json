@@ -18,6 +18,7 @@
     "build:bundle": "vite build",
     "build:web": "node scripts/build-web.mjs",
     "typecheck": "tsc -b",
+    "check:formulas": "tsx scripts/check-kaoyan-formulas.mts",
     "preview": "vite preview",
     "preview:web": "vite preview --mode web --outDir dist-web --port 4173 --strictPort --host",
     "publish:bom": "npm run build:web && concurrently -n api,web -c yellow,cyan \"node server/chat-proxy.mjs\" \"vite preview --mode web --outDir dist-web --port 4173 --strictPort --host\"",

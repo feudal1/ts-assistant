@@ -7,6 +7,7 @@ import { requestRootTab } from "./rootTabs";
 import { fetchChatApi, isCapacitorNative, nativeProbeTimeout, nativeServerReachable } from "./chatProxyUrl";
 import * as bank from "./kaoyanLocalBank";
 import { directGenerateKaoyanQuestion, hasDirectConfig, todayKey } from "./kaoyanDirectGenerate";
+import { openKaoyanFormulaBook } from "./kaoyanFormulaNav";
 
 type Choice = { key: string; text: string };
 export type Question = {
@@ -761,6 +762,16 @@ export default function KaoyanQuizPage({ subject, initialQuestion, onQuestionCha
             ))}
           </div>
         </div>
+        {subject !== "english" ? (
+          <button
+            type="button"
+            onClick={() => openKaoyanFormulaBook(subject === "mechanical" ? "mechanical" : "math")}
+            style={btn(accent, false)}
+            title="打开本地内置、可离线搜索的公式大全"
+          >
+            公式大全
+          </button>
+        ) : null}
         <button type="button" onClick={() => void generate()} disabled={busy} style={btn(accent, true)}>
           {busy ? "正在出题…" : "生成一题"}
         </button>
