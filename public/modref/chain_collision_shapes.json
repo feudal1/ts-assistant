@@ -100,12 +100,12 @@
           "pairJoint": "",
           "pairJointHash": 0,
           "shape": 1,
-          "radius": 0.15,
+          "radius": 0.082,
           "endRadius": 0.10000000149011612,
           "pos": [
             0.0,
-            0.0560000017285347,
-            0.01
+            0.04,
+            0.015
           ],
           "pairPos": [
             0.0,
@@ -281,12 +281,12 @@
           "pairJoint": "",
           "pairJointHash": 0,
           "shape": 1,
-          "radius": 0.15,
+          "radius": 0.082,
           "endRadius": 0.10000000149011612,
           "pos": [
             0.0,
-            0.0560000017285347,
-            0.01
+            0.04,
+            0.015
           ],
           "pairPos": [
             0.0,
