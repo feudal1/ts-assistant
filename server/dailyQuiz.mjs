@@ -229,11 +229,44 @@ export async function getDailyQuiz() {
   return { date, done: false, pending: true, questions: [] };
 }
 
+/** 口播稿必须真的是日语：中文稿也可能夹一两个日文符号，
+ * 所以要求至少有成片假名；900+ 字的正常日语稿通常远超这个阈值。 */
+export function isJapaneseNarration(text) {
+  const s = String(text || "");
+  const kana = (s.match(/[\u3040-\u30ff]/g) || []).length;
+  return kana >= 30;
+}
+
+export function buildDailyNarrationPrompt(subject, q) {
+  const course = subject === "mech"
+    ? "中国の大学院入学試験・機械設計基礎（機械原理と機械設計）"
+    : "中国の大学院入学試験・数学一";
+  const user = [
+    `次の${course}の問題について、約 3 分の日本語動画ナレーション原稿を書いてください。`,
+    "",
+    `問題：${q.stem}`,
+    `正答：${q.answer}`,
+    `解説：${q.analysis || "（なし）"}`,
+    "",
+    "要件：必ず自然な日本語だけで書くこと。問題文や解説が中国語でも、説明文を中国語に写し替えないこと。",
+    "講師の口調で、冒頭は「では、この問題を見ていきましょう」のような自然な導入にする。",
+    "構成：まず答えとテーマ → 条件の読み取りと、何を見たら何を連想するか → 解法の筋道",
+    "→ 重要な計算や考え方を順に説明 → 間違えやすい点 → 一言で締める。",
+    "900〜1200 字程度の連続した話し言葉にし、やや丁寧すぎるくらいでもよいので省略しすぎない。",
+    "見出し・箇条書き・markdown・LaTeX は禁止。数式や記号はそのまま書かず、音声で読める日本語にする",
+    "（例：z1 は「ゼットいち」、nH は「エヌエイチ」、分数は「〇分の△」）。",
+  ].join("\n");
+  return {
+    system: `あなたは${course}の先生です。動画用に、自然で丁寧な日本語のナレーション原稿を書いてください。`,
+    user,
+  };
+}
+
 /** POST /api/daily-quiz/narrate {index, date?, subject?, force?}：给当天第 index 题
- * 写中文口播讲解稿（B站视频讲解分P用，玛丽配音约 3 分钟 ≈ 800~1100 字）。
+ * 写日语口播讲解稿（B站视频讲解分P用，玛丽配音约 3 分钟 ≈ 900~1200 日文字）。
  * subject="math"（默认）读 questions[i]，"mech" 读 mech[i]。
- * 结果缓存进对应题的 narration 字段；force=true 无视缓存重写（加长/改稿后用）。
- * 不传 date 时默认今天；传了读指定日期（补发/重做旧视频用）。 */
+ * 结果缓存进对应题的 narration/narrationLang 字段；force=true 无视缓存重写。
+ * 旧中文缓存不认作有效缓存，下次取稿会自动重写成日语。 */
 export async function narrateDailyQuiz(index, date = null, subject = "math", force = false) {
   const dir = await dailyDir();
   const day_key = date || todayKey();
@@ -242,34 +275,31 @@ export async function narrateDailyQuiz(index, date = null, subject = "math", for
   const list = subject === "mech" ? day?.mech : day?.questions;
   const q = list?.[index];
   if (!q) return { ok: false, message: `${day_key} 没有${subject === "mech" ? "机械" : "数学"}第 ${index} 题` };
-  if (q.narration && !force) return { ok: true, narration: q.narration, cached: true };
+  if (q.narration && !force && (q.narrationLang === "ja" || isJapaneseNarration(q.narration))) {
+    return { ok: true, narration: q.narration, cached: true, lang: "ja" };
+  }
   const { chatWithFallback } = await import("./kaoyanQuiz.mjs");
-  const course = subject === "mech" ? "机械设计基础（机械原理+机械设计）" : "考研数学";
-  const user = [
-    `把下面这道${course}题写成一段视频配音讲解稿（讲满 3 分钟左右）：`,
-    "",
-    `题目：${q.stem}`,
-    `正确答案：${q.answer}`,
-    `解析：${q.analysis || "（无）"}`,
-    "",
-    "要求：中文、老师口吻（「来看这道题」）；结构按：先报答案和考点 → 题目条件怎么读、",
-    "看到什么条件该想到什么 → 解题思路的来龙去脉 → 关键步骤一步步讲透",
-    "（说思路和算理，不要逐字念公式符号，公式画面里都有）→ 容易错的点提醒 → 一句话收尾；",
-    "800~1100 字连续口播文本，宁可啰嗦一点也要讲透，不要缩写提纲；",
-    "不要标题、不要列表、不要 LaTeX、不要 markdown，直接给可朗读的连续文本。",
-  ].join("\n");
-  const { content } = await chatWithFallback({
-    system: `你是${course}老师，给视频写配音口播稿，口语、细致、有耐心。`,
-    user,
-  });
-  const narration = String(content || "").trim().replace(/\s+/g, " ");
+  const prompt = buildDailyNarrationPrompt(subject, q);
+  let narration = "";
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const user = attempt === 0
+      ? prompt.user
+      : `${prompt.user}\n\n重要：前回の出力は日本語になっていませんでした。ひらがな・カタカナを交えた自然な日本語だけで書き直してください。`;
+    const { content } = await chatWithFallback({ system: prompt.system, user });
+    narration = String(content || "").trim().replace(/\s+/g, " ");
+    if (isJapaneseNarration(narration)) break;
+    if (attempt === 1) return { ok: false, message: "口播稿没有写成日语，已拒绝改用兜底配音" };
+  }
   if (!narration) return { ok: false, message: "口播稿生成为空" };
   // 重读再写：生成稿期间可能有机械题补抽等并发写，整个 day 覆盖会丢数据
   const latest = await readJson(file, null) || day;
   const latestList = subject === "mech" ? latest.mech : latest.questions;
-  if (latestList?.[index]) latestList[index].narration = narration;
+  if (latestList?.[index]) {
+    latestList[index].narration = narration;
+    latestList[index].narrationLang = "ja";
+  }
   await fs.promises.writeFile(file, JSON.stringify(latest, null, 1), "utf-8");
-  return { ok: true, narration };
+  return { ok: true, narration, lang: "ja" };
 }
 
 /** POST /api/daily-quiz/result {id, correct}：记自评对错；两题都答完写 done + .done 标记 */
