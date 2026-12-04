@@ -100,12 +100,12 @@
           "pairJoint": "",
           "pairJointHash": 0,
           "shape": 1,
-          "radius": 0.0949999988079071,
+          "radius": 0.085,
           "endRadius": 0.10000000149011612,
           "pos": [
             0.0,
             0.0560000017285347,
-            0.02
+            0.01
           ],
           "pairPos": [
             0.0,
@@ -210,8 +210,8 @@
           "pairJoint": "Neck_1",
           "pairJointHash": 3946539076,
           "shape": 2,
-          "radius": 0.07000000029802322,
-          "endRadius": 0.07000000029802322,
+          "radius": 0.05,
+          "endRadius": 0.05,
           "pos": [
             0.0,
             0.0,
@@ -281,12 +281,12 @@
           "pairJoint": "",
           "pairJointHash": 0,
           "shape": 1,
-          "radius": 0.0949999988079071,
+          "radius": 0.085,
           "endRadius": 0.10000000149011612,
           "pos": [
             0.0,
             0.0560000017285347,
-            0.02
+            0.01
           ],
           "pairPos": [
             0.0,
@@ -435,8 +435,8 @@
           "pairJoint": "Neck_1",
           "pairJointHash": 3946539076,
           "shape": 2,
-          "radius": 0.07000000029802322,
-          "endRadius": 0.07000000029802322,
+          "radius": 0.05,
+          "endRadius": 0.05,
           "pos": [
             0.0,
             0.0,
