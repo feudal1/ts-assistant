@@ -365,7 +365,11 @@ export default function KancolleFleetPage() {
                   <>
                     <div style={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: 8, marginBottom: 9 }}>
                       <b>{selectedPlan.title}</b>
-                      <StatusBadge status={selectedPlan.fullAir23} />
+                      {selectedPlan.map === "2-3" ? <StatusBadge status={selectedPlan.fullAir23} /> : null}
+                      {selectedPlan.map === "3-3" ? (
+                        <span style={badgeStyle(selectedPlan.fullAirMin >= 156 ? "sure" : "bad")}>3-3空确 {signed(selectedPlan.fullAirMin - 156)}</span>
+                      ) : null}
+                      {selectedPlan.map === "2-4" ? <span style={badgeStyle("ok")}>B/I无空战</span> : null}
                       <span style={{ fontSize: 12, color: "#627d98" }}>
                         现在机数 {fmtAir(selectedPlan.airMin, selectedPlan.airMax)} · 满编 {fmtAir(selectedPlan.fullAirMin, selectedPlan.fullAirMax)} · 捕获 {selectedPlan.capturedAt || "未知"}
                       </span>
