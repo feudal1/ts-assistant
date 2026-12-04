@@ -10,7 +10,10 @@ test("每日题讲解提示词明确要求日语口播", () => {
   });
   assert.match(system, /日本語/);
   assert.match(user, /自然な日本語だけ/);
-  assert.match(user, /900〜1200 字/);
+  assert.match(user, /1300〜1800 字/);
+  assert.match(user, /公式を何も知らない前提/);
+  assert.match(user, /なぜ成り立つか/);
+  assert.match(user, /「公式より」「定理から」だけで済ませるのは禁止/);
   assert.match(user, /中国語に写し替えない/);
   assert.match(user, /歯車問題/);
 });
