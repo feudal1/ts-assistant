@@ -1,8 +1,8 @@
 ﻿import assert from "node:assert/strict";
 import test from "node:test";
-import { buildDailyNarrationPrompt, isChineseSubtitle, isJapaneseNarration } from "../server/dailyQuiz.mjs";
+import { buildDailyNarrationPrompt, isChineseSubtitle, isJapaneseNarration, normalizeSlides } from "../server/dailyQuiz.mjs";
 
-test("每日题讲解提示词明确要求日语口播+中文字幕 JSON", () => {
+test("每日题讲解提示词明确要求日语口播+中文字幕+板书幻灯片 JSON", () => {
   const { system, user } = buildDailyNarrationPrompt("mech", {
     stem: "歯車問題",
     answer: "正答",
@@ -17,7 +17,25 @@ test("每日题讲解提示词明确要求日语口播+中文字幕 JSON", () =>
   assert.match(user, /「公式より」「定理から」だけで済ませるのは禁止/);
   assert.match(user, /中国語字幕/);
   assert.match(user, /8〜32 字/);
+  assert.match(user, /slides/);
+  assert.match(user, /LaTeX/);
   assert.match(user, /歯車問題/);
+});
+
+test("幻灯片数组只留 at 递增且越界的合法条目", () => {
+  const raw = [
+    { t: "全方差公式", at: 6, lines: ["$D(Y)=E[D(Y|X)]+D[E(Y|X)]$", "先条件再摊平"] },
+    { t: "代入计算", at: 3, lines: ["$E[D(Y|X)]=\\frac{1}{3}$"] },   // at 倒退 -> 丢
+    { t: "易错点", at: 30, lines: ["别漏条件内部波动"] },
+    { t: "", at: 40, lines: ["空标题丢"] },
+    { t: "越界", at: 99, lines: ["行号超字幕数丢"] },
+  ];
+  assert.deepEqual(normalizeSlides(raw, 50), [
+    { t: "全方差公式", at: 6, lines: ["$D(Y)=E[D(Y|X)]+D[E(Y|X)]$", "先条件再摊平"] },
+    { t: "易错点", at: 30, lines: ["别漏条件内部波动"] },
+  ]);
+  assert.deepEqual(normalizeSlides("nope", 50), []);
+  assert.deepEqual(normalizeSlides([], 50), []);
 });
 
 test("日语口播识别要求成片假名，中文稿不通过", () => {

@@ -248,7 +248,7 @@ export function buildDailyNarrationPrompt(subject, q) {
     `正答：${q.answer}`,
     `解説：${q.analysis || "（なし）"}`,
     "",
-    '出力は必ず JSON オブジェクトのみ：{"ja":"日本語ナレーション","zh":["中文字幕1","中文字幕2"]}。',
+    '出力は必ず JSON オブジェクトのみ：{"ja":"日本語ナレーション","zh":["中文字幕1","中文字幕2"],"slides":[{"t":"小見出し","at":行番号,"lines":["行1","行2"]}]}。',
     "コードブロック、見出し、注釈、JSON 以外の文字は禁止。",
     "ja フィールドは必ず自然な日本語だけで書くこと。問題文や解説が中国語でも、説明文を中国語に写し替えないこと。",
     "講師の口調で、冒頭は「では、この問題を見ていきましょう」のような自然な導入にする。",
@@ -262,6 +262,11 @@ export function buildDailyNarrationPrompt(subject, q) {
     "（例：z1 は「ゼットいち」、nH は「エヌエイチ」、分数は「〇分の△」）。",
     "zh は ja の内容に対応する自然な中国語字幕。日本語の文の順番に合わせて配列化し、各要素は 8〜32 字程度の短い字幕文にする。",
     "zh には markdown・JSON 説明・複雑な数式を入れない。字幕なので、数式は「z 一」「n H」「二分の一」のような読める簡潔な中文表記にする。",
+    "slides は動画の板書スライド 3〜8 枚。口播の各教学段落（公式講義・読み取り・推導・易错点）ごとに 1 枚作り、",
+    "その段落で黑板に書くべき公式・算式・短い要点を lines に 1〜6 行書く。数式は必ず LaTeX（$...$ または \\[...\\]、KaTeX で描画する）で書き、",
+    "中国語の説明は 1 行 30 字以内。slide 内容を口播稿にそのまま写さないこと——黑板に書く式と要点だけ。",
+    "t は 16 字以内の中国語小見出し。at はそのスライドが話し始める zh 配列の行番号（0 起算、必ず 1 以上で昇順；",
+    "最初の答え・テーマ紹介の部分はスライド不要、at は必ず 1 以上）。",
   ].join("\n");
   return {
     system: `あなたは${course}の先生です。動画用に、自然で丁寧な日本語ナレーションと対応する中国語字幕を JSON で書いてください。`,
@@ -283,6 +288,25 @@ export function isChineseSubtitle(text) {
   return han >= 30;
 }
 
+/** 讲解幻灯片数组 -> 规范 [{t,at,lines}]；at=起始 zh 行号（≥1 且严格递增，
+ * 第 0 段画面固定是答案卡）。坏条目跳过，全坏返回 []。 */
+export function normalizeSlides(value, zhLen) {
+  if (!Array.isArray(value) || !zhLen) return [];
+  const out = [];
+  let prev = 0;
+  for (const s of value.slice(0, 10)) {
+    const t = String(s?.t ?? s?.title ?? "").trim();
+    const at = Number(s?.at);
+    const lines = (Array.isArray(s?.lines) ? s.lines : [s?.lines])
+      .map((l) => String(l || "").trim()).filter(Boolean)
+      .slice(0, 7).map((l) => l.slice(0, 90));
+    if (!t || t.length > 30 || !Number.isInteger(at) || at <= prev || at >= zhLen || !lines.length) continue;
+    out.push({ t, at, lines });
+    prev = at;
+  }
+  return out;
+}
+
 function buildZhSubtitlePrompt(ja) {
   return {
     system: "你是中日视频字幕翻译。只输出自然、简洁、忠实的中文，不解释。",
@@ -294,6 +318,43 @@ function buildZhSubtitlePrompt(ja) {
       String(ja || ""),
     ].join("\n"),
   };
+}
+
+/** 只补板书幻灯片：看着已有中文字幕行，给各教学段落写该上黑板的公式/要点。 */
+export function buildNarrationSlidesPrompt(q, zhItems) {
+  const numbered = zhItems.map((s, i) => `${i}: ${s}`).join("\n");
+  return {
+    system: "你是考研课程讲师。只输出 JSON，不解释。",
+    user: [
+      "下面是一道题的视频讲解中文字幕（带行号）。请给讲解配板书幻灯片。",
+      `题目：${q.stem}`,
+      `正答：${q.answer}`,
+      `解説：${q.analysis || "（无）"}`,
+      "",
+      numbered,
+      "",
+      '只返回 JSON：{"slides":[{"t":"小标题","at":起始行号,"lines":["行1","行2"]}]}。',
+      "slides 3〜8 张，对应各教学段落（公式讲解/读条件/推导/易错点），at 是该段第一条字幕的行号，必须 ≥1 且严格递增（第 0 段开场报答案已有答案卡，不用做）。",
+      "lines 每张 1〜6 行：该段要写在黑板上的公式或算式，一律用 LaTeX（$...$ 或 \\[...\\]，KaTeX 渲染）写；需要中文注解时每行 ≤30 字。不要抄字幕整句，只要公式和要点。",
+      "t 为 ≤16 字中文小标题。",
+    ].join("\n"),
+  };
+}
+
+async function generateNarrationSlides(q, zhItems) {
+  const { chatWithFallback, extractJson } = await import("./kaoyanQuiz.mjs");
+  const p = buildNarrationSlidesPrompt(q, zhItems);
+  for (let i = 0; i < 2; i++) {
+    try {
+      const { content } = await chatWithFallback({
+        system: p.system, user: p.user, timeoutMs: 120_000,
+        extraBody: { max_tokens: 3000 },
+      });
+      const slides = normalizeSlides(extractJson(content)?.slides, zhItems.length);
+      if (slides.length) return slides;
+    } catch { /* 重试 */ }
+  }
+  return [];
 }
 
 /** POST /api/daily-quiz/narrate {index, date?, subject?, force?}：给当天第 index 题
@@ -312,10 +373,24 @@ export async function narrateDailyQuiz(index, date = null, subject = "math", for
   const cachedZh = normalizeZhSubtitles(q.narrationZh);
   if (q.narration && q.narration.length >= 1200 && cachedZh.length && !force &&
       (q.narrationLang === "ja" || isJapaneseNarration(q.narration))) {
+    let slides = normalizeSlides(q.narrationSlides, cachedZh.length);
+    if (!slides.length) {
+      // 老缓存没幻灯片：只补板书（不重写稿），拿到就回写 day
+      slides = await generateNarrationSlides(q, cachedZh);
+      if (slides.length) {
+        const latest = await readJson(file, null) || day;
+        const latestList = subject === "mech" ? latest.mech : latest.questions;
+        if (latestList?.[index]) {
+          latestList[index].narrationSlides = slides;
+          await fs.promises.writeFile(file, JSON.stringify(latest, null, 1), "utf-8");
+        }
+      }
+    }
     return {
       ok: true,
       narration: q.narration,
       narrationZh: cachedZh.join("\n"),
+      slides,
       cached: true,
       lang: "ja",
     };
@@ -324,18 +399,21 @@ export async function narrateDailyQuiz(index, date = null, subject = "math", for
   const prompt = buildDailyNarrationPrompt(subject, q);
   let narration = "";
   let subtitles = [];
+  let slides = [];
   for (let attempt = 0; attempt < 2; attempt++) {
     const user = attempt === 0
       ? prompt.user
-      : `${prompt.user}\n\n重要：前回の出力は ja/zh、文字数、言語のいずれかの要件を満たしていません。必ず JSON オブジェクトのみを返し、ja は 1300〜1800 字の自然な日本語、zh は対応する中国語字幕配列にしてください。`;
+      : `${prompt.user}\n\n重要：前回の出力は ja/zh/slides、文字数、言語のいずれかの要件を満たしていません。必ず JSON オブジェクトのみを返し、ja は 1300〜1800 字の自然な日本語、zh は対応する中国語字幕配列、slides は板書スライド配列（各 {t,at,lines}、at は zh の 1 以上の行番号で昇順）にしてください。`;
     const { content } = await chatWithFallback({ system: prompt.system, user, timeoutMs: 180_000, extraBody: { max_tokens: 6000 } });
     try {
       const parsed = extractJson(content);
       narration = String(parsed?.ja || parsed?.narration || "").trim().replace(/\s+/g, " ");
       subtitles = normalizeZhSubtitles(parsed?.zh || parsed?.narrationZh || parsed?.subtitles);
+      slides = normalizeSlides(parsed?.slides, subtitles.length);
     } catch {
       narration = String(content || "").trim().replace(/\s+/g, " ");
       subtitles = [];
+      slides = [];
     }
     if (isJapaneseNarration(narration) && !isChineseSubtitle(subtitles.join("\n"))) {
       try {
@@ -356,8 +434,12 @@ export async function narrateDailyQuiz(index, date = null, subject = "math", for
       }
     }
     const zhText = subtitles.join("\n");
-    if (isJapaneseNarration(narration) && isChineseSubtitle(zhText) && narration.length >= 1200) break;
-    if (attempt === 1) return { ok: false, message: "口播稿没有写成 1300〜1800 字的日语+中文字幕 JSON，已拒绝改用兜底配音" };
+    if (isJapaneseNarration(narration) && isChineseSubtitle(zhText) &&
+        narration.length >= 1200 && slides.length) break;
+    if (attempt === 1) {
+      if (isJapaneseNarration(narration) && isChineseSubtitle(zhText) && narration.length >= 1200) break;
+      return { ok: false, message: "口播稿没有写成 1300〜1800 字的日语+中文字幕 JSON，已拒绝改用兜底配音" };
+    }
   }
   if (!narration || !subtitles.length || narration.length < 1200) {
     return { ok: false, message: "口播稿或中文字幕生成为空/过短" };
@@ -370,9 +452,11 @@ export async function narrateDailyQuiz(index, date = null, subject = "math", for
     latestList[index].narration = narration;
     latestList[index].narrationZh = narrationZh;
     latestList[index].narrationLang = "ja";
+    if (slides.length) latestList[index].narrationSlides = slides;
+    else delete latestList[index].narrationSlides;
   }
   await fs.promises.writeFile(file, JSON.stringify(latest, null, 1), "utf-8");
-  return { ok: true, narration, narrationZh, lang: "ja" };
+  return { ok: true, narration, narrationZh, slides, lang: "ja" };
 }
 
 /** GET /api/daily-quiz/bili-link?date=：当天每日题的 B 站视频直链。
