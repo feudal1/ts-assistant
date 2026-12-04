@@ -73,7 +73,7 @@
 
 ## AI 聊天页
 
-- 「AI 聊天」（`src/AiChatLitePage.tsx` + `server/chatLiteHarness.mjs`）后端 `buddy` = game-buddy 陪玩 AI：chat-proxy 先把截图文件读成 base64，POST 本机 `8797 /api/chat`；没在跑会经 `ensureGameBuddyForChat` 拉起并等就绪。回复使用 game-buddy 的人设/滚动上下文/话题台账/音乐命令/Devin 派遣，网页显示中文字幕，同一回复仍走陪玩字幕+TTS。改这条链要同步跑 `cd ../game-buddy/app && python selftest.py` 和 `npm run build:web`。
+- 「AI 聊天」（`src/AiChatLitePage.tsx` + `server/chatLiteHarness.mjs`）**固定走 game-buddy 陪玩 AI**（2026-01 起 GLM/Cursor CLI 后端与后端选择框已删除，`/api/chat-lite` 无视 `backend` 字段、不需要 `recent`——陪玩自己带记忆）：chat-proxy 先把截图文件读成 base64，POST 本机 `8797 /api/chat`；没在跑会经 `ensureGameBuddyForChat` 拉起并等就绪。回复使用 game-buddy 的人设/滚动上下文/话题台账/音乐命令/Devin 派遣，网页显示中文字幕，同一回复仍走陪玩字幕+TTS。改这条链要同步跑 `cd ../game-buddy/app && python selftest.py` 和 `npm run build:web`。
 
 ## AI 记忆库
 
