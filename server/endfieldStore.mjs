@@ -571,8 +571,8 @@ async function isPropModelPath(root, rel) {
 }
 
 async function isSceneName(root, name) {
-  // 内置场景白名单：与前端 villageWorld.ts VILLAGE_SCENE / stairGym.ts GYM_SCENE 同源
-  if (name === "河湾小镇（轻量）" || name === "四足爬梯试验场") return true;
+  // 内置场景白名单：与前端 villageWorld.ts VILLAGE_SCENE / stairGym.ts GYM_SCENE / shootingRange.ts 同源
+  if (name === "河湾小镇（轻量）" || name === "四足爬梯试验场" || name === "机械射击厂") return true;
   const clean = String(name || "").replace(/\\/g, "/").split("/").filter(Boolean)[0] || "";
   if (!clean || clean.includes("..")) return false;
   return isDirectory(path.join(root, "scenes", clean));
