@@ -1,5 +1,6 @@
 import type { CSSProperties } from "react";
 import ModCollisionMonitor from "./ModCollisionMonitor";
+import ModHairPhysicsMonitor from "./ModHairPhysicsMonitor";
 
 type Term = {
   name: string;
@@ -8,7 +9,7 @@ type Term = {
   note: string;
 };
 
-// ---------- 绑骨分区(无物理基线,顶点色=主导权重骨) ----------
+// ---------- 绑骨分区(历史无物理基线参考,顶点色=主导权重骨) ----------
 const ZONE_TERMS: Term[] = [
   { name: "Head", cn: "头绑区", color: "#e03333", note: "红色:7896v。长发主体+脸/冠/口齿(jin)全绑头,跟头部刚性转动——长发现在是一块 overall 刚体,无物理版就这样" },
   { name: "Neck_1", cn: "颈绑区", color: "#ff8c1a", note: "橙色:3926v。后发际线以下贴颈部分+部分身体皮肤" },
@@ -40,16 +41,17 @@ const KNIFE_TERMS: Term[] = [
 
 // ---------- 文件 ----------
 const FILE_TERMS: Term[] = [
-  { name: "cha000_00.mesh", cn: "身体网格", note: "cha000/001/002/003 共 7 槽同步,1,979,504 字节,无 Pc 物理骨(全部并锚)" },
+  { name: "cha000_00.mesh", cn: "身体网格", note: "cha000/001/002/003 共 7 槽同步,1,822,112 字节；hei 发根/发帽已改绑 Head 与主导 Pc 发链" },
   { name: "cha000.skeleton.5", cn: "骨架", note: "10,568 字节,未变" },
-  { name: "cha000_00.chain.53", cn: "链文件", note: "无物理版 19 组(原生小链),Pc 链全部去除" },
+  { name: "cha000_00.chain.53", cn: "链文件", note: "当前物理版：头发用原生发链参数，裙摆用原生裙摆参数；Pc08~11/Pc35~36 末端分支不独立模拟" },
   { name: "wp\\wp50\\wp5000\\00\\", cn: "刀目录", note: "mesh + ALBD + NRMR 三个松散文件覆盖" },
 ];
 
 // ---------- 已知问题/状态 ----------
 const STATE_TERMS: Term[] = [
-  { name: "当前版本", cn: "无物理·发梯度", note: "Pc 骨已剥离;头发按高度梯度绑(z1.45+→Head、1.15~1.32→Neck、0.8~1.0→Spine_2、0.6↓→Spine_0),转头不再甩发片" },
-  { name: "物理版", cn: "封存", note: "41 链物理版文件还在 run\\out,验证通过后可切回" },
+  { name: "当前版本", cn: "原生结构移植", note: "头发 9 条活跃 Pc 链使用 RE4R 原生发链参数；Pc07/Pc33 保留完整 5 节点，Pc12/Pc37 大侧发也参与物理" },
+  { name: "裙摆物理", cn: "原生裙摆", note: "8 条裙摆/星饰链使用官方 Skirt02 参数：gravityY=-30、节点半径 0.02~0.03" },
+  { name: "待核对", cn: "上下不一致", note: "重点看顶部 Head 刚性区、Pc12/Pc37 侧发链、主长发 Pc07/Pc33 与末端继承区之间的过渡是否断层" },
   { name: "待核对", cn: "眼部棋盘格", note: "脸上/头侧偶尔有黑白格小片=缺贴图,疑似目/目光系 UV 或材质槽位问题" },
 ];
 
@@ -104,10 +106,12 @@ export default function ModMonitorPage() {
         图里颜色=主导权重骨分区,说要改哪块直接报名字(例:&quot;Hip 蓝区裙摆太僵&quot;/&quot;Head 红区发梢穿模&quot;)。
       </p>
 
+      <ModHairPhysicsMonitor />
+
       <ModCollisionMonitor />
 
       <div style={card}>
-        <h3 style={{ marginTop: 0 }}>绑骨分区（无物理基线版）</h3>
+        <h3 style={{ marginTop: 0 }}>绑骨分区（历史无物理基线参考）</h3>
         <div style={{ display: "flex", gap: 12, flexWrap: "wrap" }}>
           <img src="/modref/aha_zone_front.png" style={img} alt="分区·前" />
           <img src="/modref/aha_zone_back.png" style={img} alt="分区·后" />

@@ -1,0 +1,107 @@
+{
+  "mesh": "cha000_00.mesh.221108797",
+  "object": "Group_0_Sub_2__hei",
+  "vertexCount": 5906,
+  "faceCount": 7848,
+  "legend": [
+    {
+      "key": "head",
+      "label": "Head 刚性",
+      "note": "直接绑 Head，不做 chain 物理",
+      "color": "#b8bfc7",
+      "vertices": 1571,
+      "faces": 2199
+    },
+    {
+      "key": "pc07",
+      "label": "Pc07 主长发",
+      "note": "活跃 chain，5 节点",
+      "color": "#eb1f1f",
+      "vertices": 1014,
+      "faces": 1340
+    },
+    {
+      "key": "pc33",
+      "label": "Pc33 主长发",
+      "note": "活跃 chain，5 节点",
+      "color": "#1a5cff",
+      "vertices": 944,
+      "faces": 1240
+    },
+    {
+      "key": "pc12",
+      "label": "Pc12 侧发",
+      "note": "活跃 chain；用户选中的大侧发之一",
+      "color": "#ff850a",
+      "vertices": 261,
+      "faces": 352
+    },
+    {
+      "key": "pc37",
+      "label": "Pc37 侧发",
+      "note": "活跃 chain；用户选中的大侧发之一",
+      "color": "#05c7b8",
+      "vertices": 314,
+      "faces": 410
+    },
+    {
+      "key": "tip_r",
+      "label": "Pc08~11 末端分支",
+      "note": "chain group 已关闭，作为子骨继承 Pc07",
+      "color": "#9e3dff",
+      "vertices": 658,
+      "faces": 861
+    },
+    {
+      "key": "tip_l",
+      "label": "Pc35~36 末端分支",
+      "note": "chain group 已关闭，作为子骨继承 Pc33",
+      "color": "#3de033",
+      "vertices": 284,
+      "faces": 332
+    },
+    {
+      "key": "front",
+      "label": "前发/侧顶发",
+      "note": "Pc04/05/28/29/30，直接挂 Head 的活跃 chain",
+      "color": "#ff38ad",
+      "vertices": 854,
+      "faces": 1110
+    },
+    {
+      "key": "otherpc",
+      "label": "其他 Pc",
+      "note": "其他物理骨",
+      "color": "#f2e033",
+      "vertices": 0,
+      "faces": 0
+    },
+    {
+      "key": "mixed",
+      "label": "混合过渡",
+      "note": "无任一骨组超过 45%，上下/bone 过渡区",
+      "color": "#ff00ff",
+      "vertices": 6,
+      "faces": 4
+    },
+    {
+      "key": "other",
+      "label": "其他/未识别",
+      "note": "Neck/身体骨或无有效权重",
+      "color": "#38383d",
+      "vertices": 0,
+      "faces": 0
+    }
+  ],
+  "views": [
+    "front",
+    "back",
+    "side",
+    "iso"
+  ],
+  "notes": [
+    "颜色按导出 mesh 当前真实主导权重计算，不是 chain 文件推测。",
+    "Pc08~11/Pc35~36 虽然没有独立 chain group，但骨骼仍继承主链运动。",
+    "灰白色 Head 区越大，代表越刚性；品红是权重混合过渡区。"
+  ]
+}
