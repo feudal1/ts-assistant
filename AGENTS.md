@@ -111,6 +111,8 @@
 - 「监督代理」页（菜单 → 监控）：按钮启动、**默认不启动**，启动后每 10 分钟全屏截图交给 AI 分析「用户在干嘛」；重启 chat-proxy 后自动回到未启动。实现看 `server/supervisorAgentControl.mjs`。
 - 模型**强制 grok-4.7 @ rab**（2026-09-30 用户拍板，不要换）。
 
+- plainCompletion 支持 `provider=<供应商名>`（2026-12-05，chat-proxy.mjs pickUpstreamChatChain）：wawa/rabit/gongyi 等 providerRules 里的名字，该供应商整条 modelOrder 链优先、其余回退；入口 DEEPSEEK_API_KEY 检查同步放行。背景：zcode GLM Coding Plan key 429（1309/1113）时 free 池垃圾模型（flint 慢、scaledown 坏）堵死回退链实测 267s，game-buddy 点名 wawa 后 5-44s 出结果。
+
 ## 模型设置（出题 / 日奈 / 剧情 / Ollama / LM Studio）
 
 - 「模型设置」页（菜单 → 设置）：配出题（考研三页共用）、日奈剧情与自定义剧情的模型 + 本地 Ollama / LM Studio 服务地址。出题三页按钮行、日奈页顶栏、自定义剧情页顶栏有同样的下拉，改的都是同一份服务器配置 `C:\my_data\model_settings\model-settings.json`（`/api/model-settings` GET/PUT，实现 `server/modelSettings.mjs`）。

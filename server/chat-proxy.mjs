@@ -2844,7 +2844,8 @@ async function pickUpstreamChatChain(messages) {
   }
   const preferZcode =
     chatRequestContext.getStore()?.preferZcode === true && Boolean(ZCODE_API_KEY);
-  if (!preferZcode) {
+  const preferProvider = String(chatRequestContext.getStore()?.preferProvider || '').trim();
+  if (!preferZcode && !preferProvider) {
     const def = pickDefaultUpstreamChat(messages);
     return [{ ...def, label: `default/${def.model}`, allowReasoningEffort: true }];
   }
@@ -2910,6 +2911,14 @@ async function pickUpstreamChatChain(messages) {
       // 默认上游没配 key → 只有 GLM 打头
     }
     chain.unshift(...head);
+  }
+  if (preferProvider) {
+    const prefix = preferProvider + '/';
+    const pref = chain.filter((u) => String(u.label).startsWith(prefix));
+    if (pref.length) {
+      const rest = chain.filter((u) => !String(u.label).startsWith(prefix));
+      return [...pref, ...rest];
+    }
   }
   return chain;
 }
@@ -10063,6 +10072,11 @@ const server = createServer(async (req, res) => {
       !preferFree &&
       (body?.provider === "zcode" ||
         (typeof body?.model === "string" && body.model.trim().toLowerCase().startsWith("glm")));
+    // provider=<供应商名>（如 wawa/rabit/gongyi）：该供应商整条链优先，其余仍作回退
+    const preferProvider =
+      !preferFree && !preferZcode && typeof body?.provider === "string"
+        ? body.provider.trim()
+        : "";
     const reasoningEffort =
       ["none", "minimal", "low", "medium", "high"].includes(body?.reasoning_effort)
         ? body.reasoning_effort
@@ -10073,6 +10087,7 @@ const server = createServer(async (req, res) => {
         sheetMetalPipelineConfirmed: body?.sheetMetalPipelineConfirmed === true,
         preferZcode,
         preferFree,
+        preferProvider,
         reasoningEffort,
       },
       async () => {
@@ -10090,7 +10105,8 @@ const server = createServer(async (req, res) => {
       ""
     ).trim();
     if (!DEEPSEEK_API_KEY && !(vision && aliVisionKey) && !(preferZcode && ZCODE_API_KEY)
-        && !(preferFree && loadProviderFallbackProviders().some((p) => p.openrouter))) {
+        && !(preferFree && loadProviderFallbackProviders().some((p) => p.openrouter))
+        && !preferProvider) {
       json(res, 500, {
         error:
           "Missing DEEPSEEK_API_KEY。纯文本对话必填；若仅使用流程「附图→AI 命名」，可只配置 ALI_VISION_API_KEY（阿里云 DashScope）；用 ZCode（智谱 GLM）请在「模型设置」页填 Key 并带 provider=zcode。",
