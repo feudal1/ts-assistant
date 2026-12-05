@@ -1,0 +1,73 @@
+{
+  "date": "2026-12-05",
+  "questions": [
+    {
+      "id": "kq_mx9qpe3k_mtbt_dynl",
+      "date": "2026-12-05",
+      "generatedAt": "2026-12-05T01:34:37.472Z",
+      "source": "import",
+      "origin": "每日两题 2026-12-05",
+      "folder": "fd_mwn06ahn_ko7u",
+      "subject": "math",
+      "stem": "计算累次积分 \\(I=\\int_0^1 dx\\int_x^1 e^{y^2}\\,dy\\)，则 \\(I=\\)（ ）",
+      "answer": "A",
+      "analysis": "交换积分次序，积分区域为 \\(0\\le x\\le y\\le 1\\)，故 \\(I=\\int_0^1 dy\\int_0^y e^{y^2}dx=\\int_0^1 y e^{y^2}dy=\\frac{e-1}{2}\\)。",
+      "copyText": "计算累次积分 \\(I=\\int_0^1 dx\\int_x^1 e^{y^2}\\,dy\\)，则 \\(I=\\)（ ）",
+      "choices": [
+        {
+          "key": "A",
+          "text": "\\(\\frac{e-1}{2}\\)"
+        },
+        {
+          "key": "B",
+          "text": "\\(\\frac{e+1}{2}\\)"
+        },
+        {
+          "key": "C",
+          "text": "\\(e-1\\)"
+        },
+        {
+          "key": "D",
+          "text": "\\(\\frac{e}{2}\\)"
+        }
+      ],
+      "difficulty": "中等",
+      "model": "",
+      "req": ""
+    },
+    {
+      "id": "kq_mx9qpe3k_sw5s_b738",
+      "date": "2026-12-05",
+      "generatedAt": "2026-12-05T01:34:37.472Z",
+      "source": "import",
+      "origin": "每日两题 2026-12-05",
+      "folder": "fd_mwn06ahn_ko7u",
+      "subject": "math",
+      "stem": "设 \\(p>0\\)，若级数 \\[ \\sum_{n=1}^{\\infty}(-1)^n\\left(1-\\cos\\frac{1}{n}\\right)^p \\] 条件收敛，则 \\(p\\) 的取值范围是（ ）",
+      "answer": "B",
+      "analysis": "因为 \\(1-\\cos\\frac1n\\sim\\frac{1}{2n^2}\\)，故加绝对值后与 \\(\\sum n^{-2p}\\) 同敛散，绝对收敛当且仅当 \\(2p>1\\)，即 \\(p>\\frac12\\)。当 \\(p>0\\) 时，\\(b_n=(1-\\cos\\frac1n)^p\\) 单调递减趋于 0，交错级数收敛；因此条件收敛对应 \\(0<p\\le\\frac12\\)。",
+      "copyText": "设 \\(p>0\\)，若级数 \\[ \\sum_{n=1}^{\\infty}(-1)^n\\left(1-\\cos\\frac{1}{n}\\right)^p \\] 条件收敛，则 \\(p\\) 的取值范围是（ ）",
+      "choices": [
+        {
+          "key": "A",
+          "text": "\\(0<p<\\frac12\\)"
+        },
+        {
+          "key": "B",
+          "text": "\\(0<p\\le\\frac12\\)"
+        },
+        {
+          "key": "C",
+          "text": "\\(p>\\frac12\\)"
+        },
+        {
+          "key": "D",
+          "text": "\\(p>0\\)"
+        }
+      ],
+      "difficulty": "中等",
+      "model": "",
+      "req": ""
+    }
+  ]
+}
