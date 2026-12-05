@@ -51,6 +51,10 @@ function Start-DailyQuiz {
   $today = Get-Date -Format 'yyyy-MM-dd'
   $dirs = @('C:\my_data\kaoyan_quiz', 'E:\my_data\kaoyan_quiz') | Where-Object { Test-Path $_ }
   $store = if ($dirs.Count -gt 0) { $dirs[0] } else { 'C:\my_data\kaoyan_quiz' }
+  if (Test-Path (Join-Path $store 'daily\PAUSED')) {
+    "daily-quiz skipped: paused" | Out-File -FilePath $status -Append -Encoding utf8
+    return
+  }
   if (Test-Path (Join-Path $store "daily\$today.bili.done")) {
     "daily-quiz skipped: $today already on bilibili" | Out-File -FilePath $status -Append -Encoding utf8
     return
