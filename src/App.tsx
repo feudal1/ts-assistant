@@ -24,6 +24,7 @@ const PlanCardsPage = lazy(() => import("./PlanCardsPage"));
 const PlanQuotaPage = lazy(() => import("./PlanQuotaPage"));
 const ExtraPartListPage = lazy(() => import("./ExtraPartListPage"));
 const PcMonitorPage = lazy(() => import("./PcMonitorPage"));
+const ServiceMonitorPage = lazy(() => import("./ServiceMonitorPage"));
 const FleetMachinesPage = lazy(() => import("./FleetMachinesPage"));
 const TStartupLogPage = lazy(() => import("./TStartupLogPage"));
 const GitLogPage = lazy(() => import("./GitLogPage"));
@@ -619,6 +620,8 @@ export default function App() {
       <ExtraPartListPage />
     ) : tab === "pcMonitor" ? (
       <PcMonitorPage />
+    ) : tab === "serviceMonitor" ? (
+      <ServiceMonitorPage />
     ) : tab === "fleetMachines" ? (
       <FleetMachinesPage />
     ) : tab === "tStartupLog" ? (

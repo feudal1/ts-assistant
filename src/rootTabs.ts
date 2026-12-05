@@ -39,6 +39,7 @@ export type RootTab =
   | "planQuota"
   | "extraPartList"
   | "pcMonitor"
+  | "serviceMonitor"
   | "fleetMachines"
   | "tStartupLog"
   | "gitLog"
@@ -126,6 +127,7 @@ export const ROOT_TAB_IDS: readonly RootTab[] = [
   "planQuota",
   "extraPartList",
   "pcMonitor",
+  "serviceMonitor",
   "fleetMachines",
   "tStartupLog",
   "gitLog",
@@ -214,6 +216,7 @@ export const ROOT_TAB_LABELS: Record<RootTab, string> = {
   planQuota: "用量查询",
   extraPartList: "多做零件清单",
   pcMonitor: "电脑监控",
+  serviceMonitor: "服务监控",
   fleetMachines: "电脑状态",
   tStartupLog: "启动日志",
   gitLog: "Git 记录",
@@ -546,7 +549,7 @@ export const ROOT_NAV_ITEMS: readonly RootNavItem[] = [
           "orders",
         ],
       },
-      { label: "监控", tabs: ["pcMonitor", "fleetMachines", "tStartupLog", "gitLog", "supervisorAgent", "modMonitor", "quadTrain"] },
+      { label: "监控", tabs: ["pcMonitor", "serviceMonitor", "fleetMachines", "tStartupLog", "gitLog", "supervisorAgent", "modMonitor", "quadTrain"] },
 
       { label: "语音", tabs: ["ttsAudio"] },
       {

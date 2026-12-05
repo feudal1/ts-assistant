@@ -458,6 +458,7 @@ function showDirectHome(): void
             'label' => '监控',
             'items' => [
                 ['电脑监控', '/pc-monitor', '/page-icons/chr_1035.png', '电脑监控', 'mesh-tab'],
+                ['服务监控', '/service-monitor', '/page-icons/chr_1036.png', '开机服务与常驻守护监控', 'mesh-tab'],
                 ['电脑状态', '/fleet-machines', '/page-icons/chr_1036.png', '电脑状态', 'mesh-tab'],
                 ['启动日志', '/t-startup-log', '/page-icons/chr_1037.png', '启动日志', 'mesh-tab'],
                 ['Git 记录', '/git-log', '/page-icons/chr_1038.png', 'Git 记录', 'mesh-tab'],

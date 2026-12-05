@@ -7,6 +7,10 @@ export function devinDashboardIframeUrl(): string {
   return `${getChatProxyOrigin()}/devin-dashboard-proxy/`;
 }
 
+export function devinDashboardServicesIframeUrl(): string {
+  return `${getChatProxyOrigin()}/devin-dashboard-proxy/#services`;
+}
+
 export type DevinDashboardResult = {
   ok: boolean;
   message: string;

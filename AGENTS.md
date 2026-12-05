@@ -30,6 +30,7 @@
 ## Devin 会话总览
 
 - 常用里的「Devin」= `devinDashboard` 页（`src/DevinDashboardPage.tsx`），内嵌兄弟仓库 `../devin-dashboard` 的本地+云端会话总览；原交互页改名「Devin CLI」并放在工作流组。
+- 监控组里的「服务监控」= `serviceMonitor` 页（`src/ServiceMonitorPage.tsx`），复用同一个 devin-dashboard 的 `#services` 视图，监控开机任务、常驻守护、按需伴随端口/进程、boot-status.log 与 devinwatch 快照。
 - `POST /api/devin-dashboard`（`server/devinDashboardWeb.mjs`）会在 8817 未就绪时拉起 `../devin-dashboard/server.mjs`，日志 `.local/devin-dashboard.log`。
 - iframe 必须走 chat-proxy/Vite 的 `/devin-dashboard-proxy/` 反代，不要直连 `127.0.0.1:8817`：手机/组网访问时 127.0.0.1 会指到访客自己的设备。反代特意不用 `/devin-dashboard/`——那是 React 页签自己的地址。devin-dashboard 前端资源与 API 路径保持相对路径，就是为了支持这个子路径反代。
 

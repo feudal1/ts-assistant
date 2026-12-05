@@ -42,6 +42,7 @@ export const PAGE_ICON_FILE_BY_TAB: Record<RootTab, string> = {
   planQuota: "chr_1033.png", // 爱慕织姬
   extraPartList: "chr_1034.png", // 稻荷一
   pcMonitor: "chr_1035.png", // 胜利奖券
+  serviceMonitor: "chr_1036.png", // 空中神宫（复用：服务/机器监控）
   fleetMachines: "chr_1036.png", // 空中神宫
   tStartupLog: "chr_1037.png", // 荣进闪耀
   gitLog: "chr_1038.png", // 真机伶
