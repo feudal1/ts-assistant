@@ -20,6 +20,7 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { createHash, randomUUID } from "node:crypto";
 import { casWrite } from "./revStore.mjs";
+import { handleBiliHd } from "./biliHdMux.mjs";
 let handleFeudal3dApi = async () => false;
 try {
   ({ handleFeudal3dApi } = await import("../../feudal3d/server/feudalApi.mjs"));
@@ -7860,6 +7861,9 @@ const server = createServer(async (req, res) => {
     }
     return;
   }
+
+  // TVPlay B站高清：登录 cookie 解析 dash 1080p，ffmpeg 实时混流成 fmp4 喂老电视 MediaPlayer
+  if (await handleBiliHd(req, res, pathname)) return;
 
   // TVPlay（海尔电视 App）美剧页等用的局域网中转：电视够不着的外网视频源走电脑代取。
   // m3u8 返回重写过分段地址的播放列表（分段继续回本端点）；其余直接管道转发并透传 Range。
