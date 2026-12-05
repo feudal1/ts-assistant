@@ -467,7 +467,18 @@ export const ROOT_NAV_ITEMS: readonly RootNavItem[] = [
           },
         ],
       },
-      { label: "学习", tabs: ["dailyQuiz", "kaoyanFormula", "mechChallenge", "musicRoom", "coursePicker", "mechVideoWatch", "aiMonitor", "mathVideos"] },
+      {
+        label: "学习",
+        tabs: ["dailyQuiz", "kaoyanFormula", "mechChallenge", "musicRoom", "coursePicker", "mechVideoWatch", "aiMonitor", "mathVideos"],
+        links: [
+          {
+            id: "mari-linear-web",
+            label: "玛丽线代",
+            title: "线性代数 42 讲玛丽语音版播放器：打开 http://127.0.0.1:8899；服务未启动时先启动再打开",
+            icon: "bilibili.ico",
+          },
+        ],
+      },
       {
         label: "常用",
         tabs: [

@@ -36,6 +36,7 @@ import { handleTeacher } from "./feudalworldTeacher.mjs";
 import { ensureDshWeb } from "./dshWeb.mjs";
 import { ensureStockWeb } from "./stockWeb.mjs";
 import { ensureLazy3dWeb } from "./lazy3dWeb.mjs";
+import { ensureMariLinearWeb } from "./mariLinearWeb.mjs";
 import { ensureDevinDashboard, proxyDevinDashboard } from "./devinDashboardWeb.mjs";
 import { handleKancolleFleet } from "./kancolleFleet.mjs";
 import { ensureDufsWeb } from "./dufsWeb.mjs";
@@ -6780,6 +6781,22 @@ const server = createServer(async (req, res) => {
       json(res, 500, {
         ok: false,
         url: "http://127.0.0.1:8897",
+        message: err instanceof Error ? err.message : String(err),
+      });
+    }
+    return;
+  }
+
+  // 菜单「玛丽线代」：8899 未响应时后台拉起 media/linear_algebra_mari/server.mjs，就绪后由页面打开。
+  const mariLinearWebPath = String(req.url || "").split(/[?#]/)[0];
+  if (mariLinearWebPath === "/api/mari-linear-web" && (req.method === "POST" || req.method === "GET")) {
+    try {
+      const result = await ensureMariLinearWeb();
+      json(res, result.ok ? 200 : 500, result);
+    } catch (err) {
+      json(res, 500, {
+        ok: false,
+        url: "http://127.0.0.1:8899",
         message: err instanceof Error ? err.message : String(err),
       });
     }

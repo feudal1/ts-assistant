@@ -18,6 +18,7 @@ import { fileAddressToDufsPath, requestFileBrowserJump } from "./fileBrowserAddr
 import { openDshWeb } from "./dshWeb";
 import { openStockWeb } from "./stockWeb";
 import { openLazy3dWeb } from "./lazy3dWeb";
+import { openMariLinearWeb } from "./mariLinearWeb";
 import { pageIconUrl } from "./pageIcons";
 
 type MenuHomePageProps = {
@@ -46,6 +47,9 @@ export default function MenuHomePage({ tab, selectTab }: MenuHomePageProps) {
   const [lazy3dBusy, setLazy3dBusy] = useState(false);
   const [lazy3dError, setLazy3dError] = useState("");
   const [lazy3dUrl, setLazy3dUrl] = useState("");
+  const [mariBusy, setMariBusy] = useState(false);
+  const [mariError, setMariError] = useState("");
+  const [mariUrl, setMariUrl] = useState("");
   const chili3dProjectPath = useChili3dProjectPath();
 
   // 未配置 Chili3D 本地项目地址时不显示对应页（配置入口在通用设置）
@@ -126,6 +130,26 @@ export default function MenuHomePage({ tab, selectTab }: MenuHomePageProps) {
     }
   }, [lazy3dBusy]);
 
+  const openMariLinear = useCallback(async () => {
+    if (mariBusy) return;
+    setMariBusy(true);
+    setMariError("");
+    setMariUrl("");
+    try {
+      const result = await openMariLinearWeb();
+      if (!result.ok) {
+        setMariError(result.message);
+        return;
+      }
+      if (result.opened === false) {
+        setMariError(result.message || "浏览器拦截了自动打开，请点下面的链接：");
+        setMariUrl(result.url || "");
+      }
+    } finally {
+      setMariBusy(false);
+    }
+  }, [mariBusy]);
+
   const kw = search.trim().toLowerCase();
   const tabHit = (id: RootTab) => ROOT_TAB_LABELS[id].toLowerCase().includes(kw);
 
@@ -196,6 +220,21 @@ export default function MenuHomePage({ tab, selectTab }: MenuHomePageProps) {
         >
           {renderLinkIcon(link)}
           {lazy3dBusy ? "正在启动…" : link.label}
+        </button>
+      );
+    }
+    if (link.id === "mari-linear-web") {
+      return (
+        <button
+          key={link.id}
+          type="button"
+          className="menu-home-item"
+          title={mariError || link.title}
+          disabled={mariBusy}
+          onClick={() => void openMariLinear()}
+        >
+          {renderLinkIcon(link)}
+          {mariBusy ? "正在启动…" : link.label}
         </button>
       );
     }
@@ -321,6 +360,16 @@ export default function MenuHomePage({ tab, selectTab }: MenuHomePageProps) {
                   {lazy3dUrl ? (
                     <a href={lazy3dUrl} target="lazy3d_web" rel="noreferrer">
                       打开 懒石3D
+                    </a>
+                  ) : null}
+                </div>
+              ) : null}
+              {sec.links.some((link) => link.id === "mari-linear-web") && mariError ? (
+                <div className="menu-home-link-error">
+                  {mariError}
+                  {mariUrl ? (
+                    <a href={mariUrl} target="mari_linear_web" rel="noreferrer">
+                      打开 玛丽线代
                     </a>
                   ) : null}
                 </div>
