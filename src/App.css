@@ -1910,6 +1910,39 @@ html.detached-window-orb #root {
   background: #f5f6f8;
 }
 
+.service-monitor-toolbar {
+  flex: 0 0 auto;
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  padding: 6px 8px;
+  border-bottom: 1px solid #e5e6eb;
+  background: #fff;
+}
+
+.service-monitor-home {
+  display: inline-flex;
+  align-items: center;
+  min-height: 28px;
+  padding: 0 10px;
+  border: 1px solid #c9cdd4;
+  border-radius: 6px;
+  background: #fff;
+  color: #1d2129;
+  font-size: 13px;
+  line-height: 1;
+  text-decoration: none;
+}
+
+.service-monitor-home:hover {
+  border-color: #94a3b8;
+  background: #f8fafc;
+}
+
+.service-monitor-home--external {
+  color: #315efb;
+}
+
 .devin-dashboard-frame {
   flex: 1;
   min-height: 0;

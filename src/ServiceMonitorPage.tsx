@@ -24,9 +24,27 @@ export default function ServiceMonitorPage() {
     void load();
   }, [load, attempt]);
 
+  const toolbar = (
+    <div className="service-monitor-toolbar">
+      <a className="service-monitor-home" href="/" title="回到工作助手菜单主页">
+        ← 菜单主页
+      </a>
+      <a
+        className="service-monitor-home service-monitor-home--external"
+        href="https://feudal.ifree.page/"
+        target="_blank"
+        rel="noreferrer"
+        title="打开我的主页"
+      >
+        我的主页 ↗
+      </a>
+    </div>
+  );
+
   if (state.kind !== "ready") {
     return (
       <div className="devin-dashboard-page">
+        {toolbar}
         <div className={state.kind === "error" ? "devin-dashboard-status devin-dashboard-status--error" : "devin-dashboard-status"}>
           <div>{state.message}</div>
           {state.kind === "error" ? (
@@ -41,6 +59,7 @@ export default function ServiceMonitorPage() {
 
   return (
     <div className="devin-dashboard-page">
+      {toolbar}
       <iframe
         key={`${state.url}-${attempt}`}
         className="devin-dashboard-frame"
