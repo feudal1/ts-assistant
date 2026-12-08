@@ -1,0 +1,73 @@
+{
+  "date": "2026-12-08",
+  "questions": [
+    {
+      "id": "kq_mxe0t4mv_n0oi_fz2a",
+      "date": "2026-12-08",
+      "generatedAt": "2026-12-08T01:28:32.695Z",
+      "source": "import",
+      "origin": "每日两题 2026-12-08",
+      "folder": "fd_mwn06ahn_ko7u",
+      "subject": "math",
+      "stem": "设 \\(X,Y\\) 相互独立，且均服从参数为 \\(1\\) 的指数分布，令 \\[ Z=\\min\\{X,Y\\},\\quad W=\\max\\{X,Y\\}. \\] 则 \\(D(W-Z)=\\)（ ）",
+      "answer": "B",
+      "analysis": "由指数分布无记忆性，\\(Z\\sim E(2)\\)，且 \\(W-Z\\) 与 \\(Z\\) 独立，\\(W-Z\\sim E(1)\\)。故 \\(D(W-Z)=1\\)。",
+      "copyText": "设 \\(X,Y\\) 相互独立，且均服从参数为 \\(1\\) 的指数分布，令 \\[ Z=\\min\\{X,Y\\},\\quad W=\\max\\{X,Y\\}. \\] 则 \\(D(W-Z)=\\)（ ）",
+      "choices": [
+        {
+          "key": "A",
+          "text": "\\(\\dfrac{1}{2}\\)"
+        },
+        {
+          "key": "B",
+          "text": "\\(1\\)"
+        },
+        {
+          "key": "C",
+          "text": "\\(\\dfrac{3}{2}\\)"
+        },
+        {
+          "key": "D",
+          "text": "\\(2\\)"
+        }
+      ],
+      "difficulty": "中等",
+      "model": "",
+      "req": ""
+    },
+    {
+      "id": "kq_mxe0t4mv_1xep_xgd3",
+      "date": "2026-12-08",
+      "generatedAt": "2026-12-08T01:28:32.695Z",
+      "source": "import",
+      "origin": "每日两题 2026-12-08",
+      "folder": "fd_mwn06ahn_ko7u",
+      "subject": "math",
+      "stem": "设函数 \\(f(u)\\) 在区间 \\((0,+\\infty)\\) 内可导，且对任意 \\(x>0,\\ y>0\\) 恒有 \\[ f(xy)=yf(x)+xf(y). \\] 若 \\(f'(1)=2\\)，则 \\(f(x)=\\)（ ）",
+      "answer": "B",
+      "analysis": "令 \\(y=1\\) 得 \\(f(x)=f(x)+xf(1)\\)，故 \\(f(1)=0\\)。固定 \\(x\\)，对 \\(y\\) 求导得 \\(xf'(xy)=f(x)+xf'(y)\\)，令 \\(y=1\\) 得 \\(xf'(x)=f(x)+xf'(1)=f(x)+2x\\)，即 \\(f'(x)-\\dfrac{1}{x}f(x)=2\\)。解一阶线性方程得 \\(f(x)=x(2\\ln x+C)\\)，由 \\(f(1)=0\\) 得 \\(C=0\\)，故 \\(f(x)=2x\\ln x\\)。",
+      "copyText": "设函数 \\(f(u)\\) 在区间 \\((0,+\\infty)\\) 内可导，且对任意 \\(x>0,\\ y>0\\) 恒有 \\[ f(xy)=yf(x)+xf(y). \\] 若 \\(f'(1)=2\\)，则 \\(f(x)=\\)（ ）",
+      "choices": [
+        {
+          "key": "A",
+          "text": "\\(x\\ln x\\)"
+        },
+        {
+          "key": "B",
+          "text": "\\(2x\\ln x\\)"
+        },
+        {
+          "key": "C",
+          "text": "\\(x\\ln(2x)\\)"
+        },
+        {
+          "key": "D",
+          "text": "\\(2x\\ln(2x)\\)"
+        }
+      ],
+      "difficulty": "中等",
+      "model": "",
+      "req": ""
+    }
+  ]
+}
