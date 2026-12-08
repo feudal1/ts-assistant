@@ -1,6 +1,87 @@
+import { useEffect, useState } from "react";
 import type { CSSProperties } from "react";
 import ModCollisionMonitor from "./ModCollisionMonitor";
 import ModHairPhysicsMonitor from "./ModHairPhysicsMonitor";
+
+type MonitorStep = {
+  seq: number;
+  label?: string;
+  note?: string;
+  views?: string[];
+  polys?: number;
+  ver?: number;
+  color?: string;
+};
+
+type MonitorProject = {
+  id: string;
+  steps: MonitorStep[];
+};
+
+function LiveModShots() {
+  const [projects, setProjects] = useState<MonitorProject[]>([]);
+  const [error, setError] = useState("");
+  const [loaded, setLoaded] = useState(false);
+
+  useEffect(() => {
+    let stop = false;
+    const load = async () => {
+      try {
+        const res = await fetch("/api/mod-monitor", { cache: "no-store" });
+        if (!res.ok) throw new Error("监控接口 " + res.status);
+        const data = await res.json();
+        if (!stop) {
+          setProjects(Array.isArray(data.projects) ? data.projects : []);
+          setError("");
+          setLoaded(true);
+        }
+      } catch (err) {
+        if (!stop) setError(err instanceof Error ? err.message : String(err));
+      }
+    };
+    void load();
+    const timer = window.setInterval(() => void load(), 4000);
+    return () => {
+      stop = true;
+      window.clearInterval(timer);
+    };
+  }, []);
+
+  const heise = projects.find((p) => p.id === "heise3");
+  const others = projects.filter((p) => p.id !== "heise3");
+  return (
+    <div style={card}>
+      <h3 style={{ marginTop: 0 }}>部件分色（重新导入，骨骼已解绑，网格未改）</h3>
+      {error ? <p style={{ color: "#e66" }}>{error}</p> : null}
+      {!loaded ? <p style={{ color: "#888" }}>正在读取监控…</p> : null}
+      {loaded && !heise ? <p style={{ color: "#888" }}>heise3 还没有快照。</p> : null}
+      {heise?.steps.map((step) => (
+        <div key={step.seq} style={{ marginBottom: 18 }}>
+          <div style={{ color: "#ffd700", marginBottom: 6 }}>
+            {step.color ? (
+              <span style={{ ...chip(step.color), width: 14, height: 14 }} />
+            ) : null}
+            {step.label || "部件 " + step.seq}
+            {step.polys ? <span style={{ color: "#888" }}> · {step.polys} 面</span> : null}
+          </div>
+          <div style={{ display: "flex", gap: 12, flexWrap: "wrap" }}>
+            {(step.views || []).map((view) => (
+              <img
+                key={view}
+                src={`/api/mod-monitor/img?p=heise3&s=${step.seq}&v=${view}&t=${step.ver || 0}`}
+                style={img}
+                alt={`${step.label || step.seq} ${view}`}
+              />
+            ))}
+          </div>
+        </div>
+      ))}
+      {others.length > 0 ? (
+        <p style={{ color: "#666" }}>另外还有 {others.map((p) => p.id).join("、")} 的历史快照。</p>
+      ) : null}
+    </div>
+  );
+}
 
 type Term = {
   name: string;
@@ -101,6 +182,7 @@ function TermTable({ terms }: { terms: Term[] }) {
 export default function ModMonitorPage() {
   return (
     <div style={{ padding: 24, color: "#ddd", overflowY: "auto", height: "100%", boxSizing: "border-box" }}>
+      <LiveModShots />
       <h2 style={{ marginTop: 0 }}>RE4 阿哈 mod 分区对照（指着改）</h2>
       <p style={{ color: "#888", marginTop: -8 }}>
         图里颜色=主导权重骨分区,说要改哪块直接报名字(例:&quot;Hip 蓝区裙摆太僵&quot;/&quot;Head 红区发梢穿模&quot;)。
