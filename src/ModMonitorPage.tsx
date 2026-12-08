@@ -51,7 +51,7 @@ function LiveModShots() {
   const others = projects.filter((p) => p.id !== "heise3");
   return (
     <div style={card}>
-      <h3 style={{ marginTop: 0 }}>部件分色（重新导入，骨骼已解绑，网格未改）</h3>
+      <h3 style={{ marginTop: 0 }}>身体和衣服分色（游戏里这一版静止姿）</h3>
       {error ? <p style={{ color: "#e66" }}>{error}</p> : null}
       {!loaded ? <p style={{ color: "#888" }}>正在读取监控…</p> : null}
       {loaded && !heise ? <p style={{ color: "#888" }}>heise3 还没有快照。</p> : null}
@@ -63,6 +63,7 @@ function LiveModShots() {
             ) : null}
             {step.label || "部件 " + step.seq}
             {step.polys ? <span style={{ color: "#888" }}> · {step.polys} 面</span> : null}
+            {step.note ? <span style={{ color: "#aaa" }}> · {step.note}</span> : null}
           </div>
           <div style={{ display: "flex", gap: 12, flexWrap: "wrap" }}>
             {(step.views || []).map((view) => (
