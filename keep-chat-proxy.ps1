@@ -22,6 +22,16 @@ function Get-ProxyNodes {
 }
 
 
+function Ensure-TabletAudioRelay {
+  if (Test-Listen 8876) { return }
+  if (-not (Get-ScheduledTask -TaskName 'tablet-audio-relay' -ErrorAction SilentlyContinue)) { return }
+  Write-Log '8876 down, schtasks /Run tablet-audio-relay'
+  & schtasks.exe /Run /TN 'tablet-audio-relay' | Out-Null
+  if ($LASTEXITCODE -ne 0) {
+    Write-Log ("schtasks /Run tablet-audio-relay failed exit=" + $LASTEXITCODE)
+  }
+}
+
 function Ensure-Vite {
   if (Test-Listen 5173) { return }
   Write-Log '5173 down, schtasks /Run 工作项目助手-vite'
@@ -50,7 +60,7 @@ function Ensure-Proxy {
 if ($Loop) {
   Write-Log 'watchdog loop start'
   while ($true) {
-    try { Ensure-Proxy; Ensure-Vite } catch { Write-Log ("watchdog error: " + $_) }
+    try { Ensure-Proxy; Ensure-Vite; Ensure-TabletAudioRelay } catch { Write-Log ("watchdog error: " + $_) }
     Start-Sleep -Seconds 8
   }
 } else {

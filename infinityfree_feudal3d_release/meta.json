@@ -1,0 +1,14 @@
+{
+  "app": "feudal3d",
+  "name": "Feudal3D",
+  "tagline": "自研三维建模 · 零件草图 · 拉伸 · 钣金 · 装配",
+  "versionName": "1.7",
+  "versionCode": 8,
+  "sizeBytes": 7894018,
+  "sizeLabel": "7.5 MB",
+  "apkUrl": "https://gitee.com/feudal_1/code/releases/download/apks/feudal3d.apk",
+  "giteeReleaseUrl": "https://gitee.com/feudal_1/code/releases/latest",
+  "webUrl": "https://feudal.ifree.page/app/",
+  "siteUrl": "https://feudal3d.infy.click/",
+  "updatedAt": "2026-12-06T14:48:36.865Z"
+}

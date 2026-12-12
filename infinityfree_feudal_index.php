@@ -349,11 +349,134 @@ function resolveHubHref(string $spec, string $kind): string
     return $spec;
 }
 
+function hubTodayDateStr(): string
+{
+    return (new DateTime('now', new DateTimeZone('Asia/Shanghai')))->format('Y-m-d');
+}
+
+/** @return array{date:string,exists:bool,schedule:?array}|null */
+function readTodayScheduleUpload(): ?array
+{
+    $path = __DIR__ . '/today-schedule.json';
+    if (!is_file($path)) {
+        return null;
+    }
+    $data = json_decode((string) file_get_contents($path), true);
+    if (!is_array($data)) {
+        return null;
+    }
+    $date = isset($data['date']) && is_string($data['date']) ? $data['date'] : '';
+    if ($date === '') {
+        return null;
+    }
+    $exists = !empty($data['exists']);
+    $schedule = ($exists && isset($data['schedule']) && is_array($data['schedule'])) ? $data['schedule'] : null;
+    return ['date' => $date, 'exists' => $exists, 'schedule' => $schedule];
+}
+
+function scheduleCategoryColor(string $cat): string
+{
+    $map = [
+        'study' => '#2563eb',
+        'exercise' => '#16a34a',
+        'life' => '#78716c',
+        'fun' => '#db2777',
+        'other' => '#64748b',
+    ];
+    return $map[$cat] ?? $map['other'];
+}
+
+function scheduleWeekdayLabel(string $date): string
+{
+    $parts = explode('-', $date);
+    if (count($parts) !== 3) {
+        return '';
+    }
+    $dt = DateTime::createFromFormat('Y-m-d', $date, new DateTimeZone('Asia/Shanghai'));
+    if (!$dt) {
+        return '';
+    }
+    $labels = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
+    return $labels[(int) $dt->format('w')] ?? '';
+}
+
+/** @param array{date:string,exists:bool,schedule:?array}|null $blob */
+function renderTodayScheduleItems(?array $blob, string $today, string $fullHref): string
+{
+    $esc = static fn(string $s): string => htmlspecialchars($s, ENT_QUOTES, 'UTF-8');
+    if (!$blob || $blob['date'] !== $today || !$blob['exists'] || !$blob['schedule']) {
+        $hint = '本机 sync-lan-gist 会把今天的日程同步到此页；也可以在局域网打开完整日程表编辑。';
+        return '<p class="menu-home-schedule-empty">' . $esc($hint) . '</p>'
+            . '<p class="menu-home-schedule-actions"><a class="menu-home-item" href="' . $esc($fullHref) . '" target="_blank" rel="noreferrer" data-tab="1">打开完整日程表</a></p>';
+    }
+    $schedule = $blob['schedule'];
+    $items = isset($schedule['items']) && is_array($schedule['items']) ? $schedule['items'] : [];
+    $sorted = [];
+    foreach ($items as $i => $it) {
+        if (!is_array($it)) {
+            continue;
+        }
+        $title = isset($it['title']) && is_string($it['title']) ? trim($it['title']) : '';
+        if ($title === '') {
+            continue;
+        }
+        $start = isset($it['start']) && is_string($it['start']) ? $it['start'] : '';
+        $sorted[] = ['it' => $it, 'title' => $title, 'start' => $start, 'i' => (int) $i];
+    }
+    usort($sorted, static function (array $a, array $b): int {
+        $sa = $a['start'] !== '' ? $a['start'] : '99:99';
+        $sb = $b['start'] !== '' ? $b['start'] : '99:99';
+        if ($sa === $sb) {
+            return $a['i'] <=> $b['i'];
+        }
+        return $sa < $sb ? -1 : 1;
+    });
+    if ($sorted === []) {
+        return '<p class="menu-home-schedule-empty">今天还没有日程条目。在 ZCode 里说「生成今天日程表」，或打开完整页套用模板。</p>'
+            . '<p class="menu-home-schedule-actions"><a class="menu-home-item" href="' . $esc($fullHref) . '" target="_blank" rel="noreferrer" data-tab="1">打开完整日程表</a></p>';
+    }
+    $done = 0;
+    foreach ($sorted as $row) {
+        if (!empty($row['it']['done'])) {
+            $done++;
+        }
+    }
+    $total = count($sorted);
+    $summary = isset($schedule['summary']) && is_string($schedule['summary']) ? trim($schedule['summary']) : '';
+    $out = '<p class="menu-home-schedule-meta">今日完成 ' . $done . '/' . $total . '</p>';
+    if ($summary !== '') {
+        $out .= '<p class="menu-home-schedule-summary">' . $esc($summary) . '</p>';
+    }
+    $out .= '<ul class="menu-home-schedule-list">';
+    foreach ($sorted as $row) {
+        $it = $row['it'];
+        $title = $row['title'];
+        $start = $row['start'];
+        $end = isset($it['end']) && is_string($it['end']) ? $it['end'] : '';
+        $cat = isset($it['category']) && is_string($it['category']) ? $it['category'] : 'other';
+        $isDone = !empty($it['done']);
+        $time = $start !== '' ? ($end !== '' ? $start . '–' . $end : $start) : '不限时';
+        $out .= '<li class="menu-home-schedule-row' . ($isDone ? ' is-done' : '') . '">';
+        $out .= '<span class="menu-home-schedule-dot" style="background:' . $esc(scheduleCategoryColor($cat)) . '"></span>';
+        $out .= '<span class="menu-home-schedule-time">' . $esc($time) . '</span>';
+        $out .= '<span class="menu-home-schedule-title">' . $esc($title) . '</span>';
+        $out .= '</li>';
+    }
+    $out .= '</ul>';
+    $out .= '<p class="menu-home-schedule-actions"><a class="menu-home-item" href="' . $esc($fullHref) . '" target="_blank" rel="noreferrer" data-tab="1">打开完整日程表</a></p>';
+    return $out;
+}
+
 function showDirectHome(): void
 {
     http_response_code(200);
     header('Content-Type: text/html; charset=utf-8');
+    $lanBaseForJs = lanBaseUrl();
     $pageTitle = '工作项目助手';
+    $today = hubTodayDateStr();
+    $scheduleBlob = readTodayScheduleUpload();
+    $scheduleFullHref = resolveHubHref('/daily-schedule', 'mesh-tab');
+    $scheduleWeekday = scheduleWeekdayLabel($today);
     $sections = [
         [
             'label' => '直连',
@@ -371,27 +494,36 @@ function showDirectHome(): void
                 ['懒石模型', 'https://www.lazystones.com/project?category_type=mechanical_equipment', '/page-icons/lazystones.ico', '机械设备_模型下载 – 懒石网', 'public'],
                 ['计算选型系统', 'https://www.jlcfa.com/calc', '/page-icons/jlc-calc.svg', '嘉立创FA计算选型系统（手机电脑都可以使用）', 'public'],
                 ['机械设计手册', 'https://www.jlc-jdgf.com/mcbook', '/page-icons/jlc-mcbook.svg', '嘉立创机械设计手册（手机电脑都可以使用）', 'public'],
+                ['机电工坊图纸', 'https://www.jlc-jdgf.com/machine', '/page-icons/jlc-mcbook.svg', '嘉立创机电工坊开源机械图纸（设备/钣金/CNC 等，手机电脑都可以使用）', 'public'],
                 ['模之屋 PlayBox', 'https://www.aplaybox.com/', '/page-icons/aplaybox.svg', '专业模型创作分享社区_模之屋_PlayBox（aplaybox.com）', 'public'],
                 ['Mod 下载站', 'https://feudalmodmake.ifree.page/', '/page-icons/mod-site.svg', '游戏 mod 自留地（feudalmodmake.ifree.page）', 'public'],
                 ['音频模型站', 'https://feudalmodmake.ifree.page/voice/', '/page-icons/voice-site.svg', 'GPT-SoVITS 角色语音模型下载（feudalmodmake.ifree.page/voice）', 'public'],
                 ['舰娘百科', 'https://zh.kcwiki.cn/wiki/首页', '/page-icons/kcwiki.ico', '舰娘百科（舰队Collection 中文 wiki，zh.kcwiki.cn）', 'public'],
+                ['kanlog 掉落统计', 'https://kanlog.info/', '/page-icons/kanlog.ico', 'kanlog.info 舰C掉落统计', 'public'],
                 ['待做任务', 'https://feudal.ifree.page/todo-task/?v=20261130-todo1', '/page-icons/chr_1030.png', '待做任务（feudal.ifree.page/todo-task，不经过组网）', 'public'],
+                ['内容粘贴', 'https://feudal.ifree.page/content-paste/?v=20261207-paste2', '/page-icons/file-browser.svg', '内容粘贴（文字/图片统一列表，服务器同步多机共享）', 'public'],
+                ['电脑监控', 'https://feudal.ifree.page/pc-monitor/?v=20261208-pcm1', '/page-icons/chr_1035.png', '远程开机与操作记录（feudal.ifree.page/pc-monitor，不经过组网）', 'public'],
+                ['考研公式大全', 'https://feudal.ifree.page/kaoyan-formula/?v=20261207-formula1', '/page-icons/chr_1065.png', '考研数学/机械公式本地大全（feudal.ifree.page/kaoyan-formula，不经过组网）', 'public'],
+                ['AI 能力价格', 'https://feudal.ifree.page/ai-model-price/?v=20261207-price1', '/page-icons/chr_1070.png', '模型智力指数与 API 价格快照（feudal.ifree.page/ai-model-price，不经过组网）', 'public'],
+                ['考研数学一', '/kaoyan/', '/page-icons/chr_1065.png', '考研数学一（固定入口自动跳当前局域网地址）', 'public'],
+                ['Feudal3D', '/app/', '/page-icons/chr_1008.png', 'Feudal3D（固定入口自动跳当前局域网地址）', 'public'],
+                ['Feudal3D 下载', 'https://feudal3d.infy.click/', '/page-icons/chr_1008.png', 'Feudal3D 安卓安装包与发布说明（feudal3d.infy.click，不经过组网）', 'public'],
             ],
         ],
         [
             'label' => '置顶',
             'items' => [
-                ['考研数学一', '/kaoyan/', '/page-icons/chr_1065.png', '考研数学一（固定入口自动跳当前局域网地址）', 'public'],
-                ['Feudal3D', '/app/', '/page-icons/chr_1008.png', 'Feudal3D（固定入口自动跳当前局域网地址）', 'public'],
                 ['FeudalWorld', '/feudalworld-tab', '/page-icons/chr_1011.png', 'FeudalWorld', 'mesh-tab'],
                 ['懒石3D', 'svc:8897:/', '/page-icons/lazystones.ico', '本地懒石3D阅读器（列表+3D视图右键拖拽缩放）：打开 http://127.0.0.1:8897；服务未启动时先启动再打开', 'mesh-svc'],
+                ['机电工坊3D', 'svc:8898:/', '/page-icons/jlc-mcbook.svg', '嘉立创机电工坊开源图纸 3D 阅读器（列表+Forface 3D 预览）：打开 http://127.0.0.1:8898；服务未启动时先启动再打开', 'mesh-svc'],
+                ['换声网课', 'svc:8899:/', '/page-icons/bilibili.ico', '多课源 AI 换声网课播放器（线代、概率论等）：打开 http://127.0.0.1:8899；服务未启动时先启动再打开', 'mesh-svc'],
             ],
         ],
         [
             'label' => '学习',
             'items' => [
                 ['每日两题', '/daily-quiz', '/page-icons/chr_1030.png', '每日两题', 'mesh-tab'],
-                ['考研公式大全', '/kaoyan-formula', '/page-icons/chr_1065.png', '考研数学一/机械设计基础公式本地速查', 'mesh-tab'],
+                ['考研公式大全', 'https://feudal.ifree.page/kaoyan-formula/?v=20261207-formula1', '/page-icons/chr_1065.png', '考研数学一/机械设计基础公式本地速查（直连静态页）', 'public'],
                 ['AI 机械需求', '/mech-challenge', '/page-icons/chr_1067.png', 'AI 出机械建模轨迹需求题', 'mesh-tab'],
                 ['B站听歌', '/music-room', '/page-icons/chr_1068.png', 'B站听歌', 'mesh-tab'],
                 ['AI 选课', '/course-picker', '/page-icons/chr_1067.png', 'AI 选课', 'mesh-tab'],
@@ -405,11 +537,13 @@ function showDirectHome(): void
             'items' => [
                 ['AI 聊天', '/chat-lite', '/page-icons/chr_1002.png', 'AI 聊天', 'mesh-tab'],
                 ['Devin', '/devin-dashboard', '/page-icons/chr_1070.png', 'Devin 会话总览', 'mesh-tab'],
+                ['Cursor', '/cursor-dashboard', '/page-icons/chr_1002.png', 'Cursor Agent 会话总览', 'mesh-tab'],
+                ['OpenCode', '/opencode-dashboard', '/page-icons/opencode.svg', 'OpenCode 会话总览', 'mesh-tab'],
                 ['手绘', '/sketch', '/page-icons/chr_1064.png', '手绘', 'mesh-tab'],
                 ['日程表', '/daily-schedule', '/page-icons/chr_1031.png', '日程表', 'mesh-tab'],
                 ['订阅套餐', '/plan-cards', '/page-icons/chr_1032.png', '订阅套餐', 'mesh-tab'],
                 ['用量查询', '/plan-quota', '/page-icons/chr_1033.png', '用量查询', 'mesh-tab'],
-                ['AI 能力价格', '/ai-model-price', '/page-icons/chr_1070.png', 'AI 能力价格', 'mesh-tab'],
+                ['AI 能力价格', 'https://feudal.ifree.page/ai-model-price/?v=20261207-price1', '/page-icons/chr_1070.png', 'AI 能力价格（直连静态页）', 'public'],
                 ['舰C配队', '/kancolle-fleet', '/page-icons/kancolle-anchor.svg', '舰C配队 · 制空记录', 'mesh-tab'],
                 ['零件出图状态', '/part-drawing', '/page-icons/chr_1015.png', '零件出图状态', 'mesh-tab'],
                 ['自选下料（导出BOM）', '/custom-blanking-bom', '/page-icons/chr_1016.png', '自选下料（导出BOM）', 'mesh-tab'],
@@ -430,7 +564,6 @@ function showDirectHome(): void
                 ['AI 工作流程', '/ai-workflow', '/page-icons/chr_1004.png', 'AI 工作流程', 'mesh-tab'],
                 ['建模工作流', '/modeling-workflow', '/page-icons/chr_1005.png', '建模工作流', 'mesh-tab'],
                 ['Chili3D', '/chili3d', '/page-icons/chr_1006.png', 'Chili3D', 'mesh-tab'],
-                ['Feudal3D', '/app/', '/page-icons/chr_1008.png', 'Feudal3D（固定入口自动跳当前局域网地址）', 'public'],
                 ['简易机器人', '/simple-robot', '/page-icons/chr_1009.png', '简易机器人', 'mesh-tab'],
                 ['雷达避让', '/radar-teach', '/page-icons/chr_1010.png', '雷达避让', 'mesh-tab'],
                 ['六足机器人', '/hexabot', '/page-icons/chr_1007.png', '六足机器人', 'mesh-tab'],
@@ -457,7 +590,7 @@ function showDirectHome(): void
         [
             'label' => '监控',
             'items' => [
-                ['电脑监控', '/pc-monitor', '/page-icons/chr_1035.png', '电脑监控', 'mesh-tab'],
+                ['电脑监控', 'https://feudal.ifree.page/pc-monitor/?v=20261208-pcm1', '/page-icons/chr_1035.png', '远程开机与操作记录（直连静态页）', 'public'],
                 ['服务监控', '/service-monitor', '/page-icons/chr_1036.png', '开机服务与常驻守护监控', 'mesh-tab'],
                 ['电脑状态', '/fleet-machines', '/page-icons/chr_1036.png', '电脑状态', 'mesh-tab'],
                 ['启动日志', '/t-startup-log', '/page-icons/chr_1037.png', '启动日志', 'mesh-tab'],
@@ -500,10 +633,9 @@ function showDirectHome(): void
                 ['AI 记忆库', '/ai-memory', '/page-icons/chr_1028.png', 'AI 记忆库', 'mesh-tab'],
                 ['代码记忆库', '/code-chat-memory', '/page-icons/chr_1029.png', '代码记忆库', 'mesh-tab'],
                 ['图片向量库', '/image-vector', '/page-icons/chr_1048.png', '图片向量库', 'mesh-tab'],
-                ['考研数学一', '/kaoyan/', '/page-icons/chr_1065.png', '考研数学一（固定入口自动跳当前局域网地址）', 'public'],
                 ['考研英语一', '/kaoyan-english', '/page-icons/chr_1066.png', '考研英语一', 'mesh-tab'],
                 ['考研机械设计基础', '/kaoyan-mechanical', '/page-icons/chr_1067.png', '考研机械设计基础', 'mesh-tab'],
-                ['考研公式大全', '/kaoyan-formula', '/page-icons/chr_1065.png', '考研数学一/机械设计基础公式本地速查', 'mesh-tab'],
+                ['考研公式大全', 'https://feudal.ifree.page/kaoyan-formula/?v=20261207-formula1', '/page-icons/chr_1065.png', '考研数学一/机械设计基础公式本地速查（直连静态页）', 'public'],
             ],
         ],
         [
@@ -569,6 +701,19 @@ html,body{margin:0;min-height:100dvh;background:#f0f2f5}
 .menu-home-item{padding:8px 14px;border-radius:8px;border:1px solid #e5e6eb;background:#f7f8fa;font:inherit;color:#1d2129;text-decoration:none;display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
 .menu-home-item:hover{background:#e8f3ff;border-color:#94bfff}
 .menu-home-item-icon{width:20px;height:22px;object-fit:cover;border-radius:5px;flex:0 0 auto}
+.menu-home-section--schedule .menu-home-head{display:flex;flex-wrap:wrap;align-items:baseline;gap:8px}
+.menu-home-schedule-date{margin:0;font-weight:500;color:#86909c;font-size:12px}
+.menu-home-schedule-meta{margin:0 0 6px;color:#165dff;font-size:12px;font-weight:600}
+.menu-home-schedule-summary{margin:0 0 10px;color:#4e5969;font-size:13px}
+.menu-home-schedule-empty{margin:0;color:#86909c;font-size:13px;line-height:1.5}
+.menu-home-schedule-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px}
+.menu-home-schedule-row{display:flex;align-items:flex-start;gap:8px;padding:6px 8px;border-radius:8px;background:#f7f8fa;border:1px solid #eef0f3}
+.menu-home-schedule-row.is-done{opacity:.62}
+.menu-home-schedule-row.is-done .menu-home-schedule-title{text-decoration:line-through}
+.menu-home-schedule-dot{width:8px;height:8px;border-radius:50%;flex:0 0 auto;margin-top:5px}
+.menu-home-schedule-time{flex:0 0 auto;min-width:5.5em;font-variant-numeric:tabular-nums;color:#86909c;font-size:12px}
+.menu-home-schedule-title{flex:1;min-width:0;color:#1d2129}
+.menu-home-schedule-actions{margin:12px 0 0}
 @media (pointer:coarse){
   .menu-home-item{padding:10px 14px;min-height:40px}
   .menu-home-engine{min-height:36px}
@@ -593,6 +738,16 @@ html,body{margin:0;min-height:100dvh;background:#f0f2f5}
     echo '</div></form>';
     echo '<p class="menu-home-hint">用本地网络打开。本机页面和端口服务默认使用服务器同步的当前局域网 IP；同步失败时才回退组网地址。</p>';
     echo '<div class="menu-home-sections">';
+    echo '<section class="menu-home-section menu-home-section--schedule" id="menuHomeTodaySchedule">';
+    echo '<h2 class="menu-home-head"><span>今日日程</span>';
+    echo '<span class="menu-home-schedule-date">' . htmlspecialchars($today, ENT_QUOTES, 'UTF-8');
+    if ($scheduleWeekday !== '') {
+        echo ' · ' . htmlspecialchars($scheduleWeekday, ENT_QUOTES, 'UTF-8');
+    }
+    echo '</span></h2>';
+    echo '<div id="menuHomeTodayScheduleBody">';
+    echo renderTodayScheduleItems($scheduleBlob, $today, $scheduleFullHref);
+    echo '</div></section>';
     foreach ($sections as $sec) {
         echo '<section class="menu-home-section">';
         echo '<h2 class="menu-home-head">' . htmlspecialchars($sec['label'], ENT_QUOTES, 'UTF-8') . '</h2>';
@@ -666,6 +821,7 @@ html,body{margin:0;min-height:100dvh;background:#f0f2f5}
     echo '(function(){';
     echo 'var HOST_KEY="ifree-hub-svc-host-v2";';
     echo 'var CFG_KEY="ifree-hub-svc-config-v2";';
+    echo 'var SERVER_LAN=' . json_encode($lanBaseForJs, JSON_UNESCAPED_SLASHES) . ';';
     echo 'var SUGGEST="http://win-omd7fborb2f";';
     echo 'var btn=document.getElementById("svcHostBtn");';
     echo 'var panel=document.getElementById("svcHostPanel");';
@@ -683,6 +839,9 @@ html,body{margin:0;min-height:100dvh;background:#f0f2f5}
     echo 'function lsDel(k){try{localStorage.removeItem(k);}catch(err){}}';
     echo 'function parseAddress(raw){var s=String(raw||"").trim();if(!s)return null;if(!/^https?:\\/\\//i.test(s))s="http://"+s;try{var u=new URL(s);if(!u.hostname)return null;return u.protocol+"//"+u.hostname+(u.port?":"+u.port:"");}catch(err){return null;}}';
     echo 'function hostOnly(addr){try{var u=new URL(addr);return u.protocol+"//"+u.hostname;}catch(err){return "";}}';
+    echo 'function isPrivateLanHost(h){var s=String(h||"").toLowerCase();if(!/^\\d+\\.\\d+\\.\\d+\\.\\d+$/.test(s))return false;if(/^192\\.168\\./.test(s)||/^10\\./.test(s))return true;var p=s.split(".");if(p[0]==="172"){var n=parseInt(p[1],10);return n>=16&&n<=31;}return false;}';
+    echo 'function replaceLanHost(addr,newHost){try{var u=new URL(addr);if(!isPrivateLanHost(u.hostname))return addr;u.hostname=newHost;return u.protocol+"//"+u.hostname+(u.port?":"+u.port:"");}catch(err){return addr;}}';
+    echo 'function reconcileLanCfg(cfg){var srv=parseAddress(SERVER_LAN);if(!srv||!cfg||!cfg.selected)return cfg;var srvHost=srv.hostname;try{var selHost=new URL(cfg.selected).hostname;}catch(err){return cfg;}if(!isPrivateLanHost(selHost)||!isPrivateLanHost(srvHost)||selHost===srvHost)return cfg;var oldHost=selHost;cfg.addresses=cfg.addresses.map(function(a){return replaceLanHost(a,srvHost);});cfg.selected=replaceLanHost(cfg.selected,srvHost);var seen={};cfg.addresses=cfg.addresses.filter(function(a){if(!a||seen[a])return false;seen[a]=1;return true;});if(cfg.selected&&cfg.addresses.indexOf(cfg.selected)<0)cfg.addresses.unshift(cfg.selected);saveCfg(cfg);showMsg("局域网 IP 已从 "+oldHost+" 同步为 "+srvHost,false);return cfg;}';
     echo 'function emptyCfg(){return {addresses:[],selected:""};}';
     echo 'function normalizeCfg(c){var cfg=emptyCfg();if(!c||typeof c!=="object")return cfg;var seen={};(Array.isArray(c.addresses)?c.addresses:[]).forEach(function(a){var n=parseAddress(a);if(!n||seen[n])return;seen[n]=1;cfg.addresses.push(n);});var sel=parseAddress(c.selected||"");cfg.selected=(sel&&cfg.addresses.indexOf(sel)>=0)?sel:(cfg.addresses[0]||"");return cfg;}';
     echo 'function migrateToAddresses(c){if(c&&Array.isArray(c.addresses))return normalizeCfg(c);if(c&&c.host){var base=parseAddress(c.host);if(!base)return emptyCfg();var u=new URL(base);var bare=u.protocol+"//"+u.hostname;var addresses=[];function add(a){if(a&&addresses.indexOf(a)<0)addresses.push(a);}add(bare);if(u.port)add(base);(Array.isArray(c.ports)?c.ports:[]).forEach(function(p){var n=parseInt(String(p),10);if(!isFinite(n)||n<1||n>65535)return;if(n===80&&u.protocol==="http:")add(bare);else if(n===443&&u.protocol==="https:")add(bare);else add(bare+":"+n);});var selected="";if(c.selected===""||c.selected==null)selected=bare;else if(typeof c.selected==="string"&&!/^\\d+$/.test(String(c.selected).trim())&&parseAddress(c.selected))selected=parseAddress(c.selected);else{var n=parseInt(String(c.selected),10);if(n===80&&u.protocol==="http:")selected=bare;else if(n===443&&u.protocol==="https:")selected=bare;else if(isFinite(n)&&n>=1&&n<=65535)selected=bare+":"+n;else selected=bare;}if(addresses.indexOf(selected)<0)selected=addresses[0]||"";return normalizeCfg({addresses:addresses,selected:selected});}return emptyCfg();}';
@@ -690,7 +849,7 @@ html,body{margin:0;min-height:100dvh;background:#f0f2f5}
     echo 'function readCfg(){var raw=lsGet(CFG_KEY);if(raw){try{var parsed=JSON.parse(raw);var cfg=migrateToAddresses(parsed);if(!Array.isArray(parsed.addresses))saveCfg(cfg);return cfg;}catch(err){}}var old=lsGet(HOST_KEY);if(old){var addr=parseAddress(old);if(addr){var cfg={addresses:[addr],selected:addr};return saveCfg(cfg)||cfg;}}return emptyCfg();}';
     echo 'function origHref(a){var orig=a.getAttribute("data-href-default");if(!orig){orig=a.getAttribute("href")||"";a.setAttribute("data-href-default",orig);}return orig;}';
     echo 'function pathOf(u){return u.pathname+(u.search||"")+(u.hash||"");}';
-    echo 'function apply(){var cfg=readCfg();';
+    echo 'function apply(){var cfg=reconcileLanCfg(readCfg());';
     echo 'document.querySelectorAll(\'a[data-svc="1"]\').forEach(function(a){var orig=origHref(a);if(!cfg.selected){a.href=orig;return;}try{var u=new URL(orig,location.href);var host=hostOnly(cfg.selected);a.href=host+(u.port?":"+u.port:"")+pathOf(u);}catch(err){}});';
     echo 'document.querySelectorAll(\'a[data-tab="1"]\').forEach(function(a){var orig=origHref(a);if(!cfg.selected){a.href=orig;return;}try{var u=new URL(orig,location.href);a.href=cfg.selected+pathOf(u);}catch(err){}});';
     echo 'if(now){if(cfg.selected){now.textContent="当前："+cfg.selected;now.hidden=false;}else{now.textContent="";now.hidden=true;}}';
@@ -703,7 +862,31 @@ html,body{margin:0;min-height:100dvh;background:#f0f2f5}
     echo 'addBtn.addEventListener("click",addAddress);';
     echo 'input.addEventListener("keydown",function(ev){if(ev.key==="Enter"){ev.preventDefault();addAddress();}});';
     echo 'reset.addEventListener("click",function(){lsDel(CFG_KEY);lsDel(HOST_KEY);input.value=SUGGEST;apply();showMsg("已恢复默认地址。",false);});';
-    echo 'apply();';
+    echo 'apply();window.__ifreeHubApplySvcHosts=apply;';
+    echo '})();';
+    echo '(function(){';
+    echo 'var TODAY=' . json_encode($today, JSON_UNESCAPED_SLASHES) . ';';
+    echo 'var FULL_HREF=' . json_encode($scheduleFullHref, JSON_UNESCAPED_SLASHES) . ';';
+    echo 'var body=document.getElementById("menuHomeTodayScheduleBody");';
+    echo 'if(!body)return;';
+    echo 'var CAT={study:"#2563eb",exercise:"#16a34a",life:"#78716c",fun:"#db2777",other:"#64748b"};';
+    echo 'function esc(s){return String(s||"").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/"/g,"&quot;");}';
+    echo 'function render(blob){';
+    echo 'if(!blob||blob.date!==TODAY||!blob.exists||!blob.schedule){body.innerHTML=\'<p class="menu-home-schedule-empty">本机 sync-lan-gist 会把今天的日程同步到此页；也可以在局域网打开完整日程表编辑。</p><p class="menu-home-schedule-actions"><a class="menu-home-item" href="\'+esc(FULL_HREF)+\'" target="_blank" rel="noreferrer" data-tab="1">打开完整日程表</a></p>\';return;}';
+    echo 'var items=Array.isArray(blob.schedule.items)?blob.schedule.items:[];';
+    echo 'var rows=[];items.forEach(function(it,i){if(!it||typeof it.title!=="string"||!it.title.trim())return;rows.push({it:it,title:it.title.trim(),start:typeof it.start==="string"?it.start:"",i:i});});';
+    echo 'rows.sort(function(a,b){var sa=a.start||"99:99",sb=b.start||"99:99";return sa===sb?a.i-b.i:(sa<sb?-1:1);});';
+    echo 'if(!rows.length){body.innerHTML=\'<p class="menu-home-schedule-empty">今天还没有日程条目。在 ZCode 里说「生成今天日程表」，或打开完整页套用模板。</p><p class="menu-home-schedule-actions"><a class="menu-home-item" href="\'+esc(FULL_HREF)+\'" target="_blank" rel="noreferrer" data-tab="1">打开完整日程表</a></p>\';return;}';
+    echo 'var done=0;rows.forEach(function(r){if(r.it.done)done++;});';
+    echo 'var html=\'<p class="menu-home-schedule-meta">今日完成 \'+done+"/"+rows.length+\'</p>\';';
+    echo 'if(blob.schedule.summary)html+=\'<p class="menu-home-schedule-summary">\'+esc(blob.schedule.summary)+\'</p>\';';
+    echo 'html+=\'<ul class="menu-home-schedule-list">\';';
+    echo 'rows.forEach(function(r){var it=r.it,start=r.start,end=typeof it.end==="string"?it.end:"",cat=CAT[it.category]||CAT.other,time=start?(end?start+"–"+end:start):"不限时";';
+    echo 'html+=\'<li class="menu-home-schedule-row\'+(it.done?" is-done":"")+\'"><span class="menu-home-schedule-dot" style="background:\'+cat+\'"></span><span class="menu-home-schedule-time">\'+esc(time)+\'</span><span class="menu-home-schedule-title">\'+esc(r.title)+\'</span></li>\';});';
+    echo 'html+=\'</ul><p class="menu-home-schedule-actions"><a class="menu-home-item" href="\'+esc(FULL_HREF)+\'" target="_blank" rel="noreferrer" data-tab="1">打开完整日程表</a></p>\';';
+    echo 'body.innerHTML=html;if(window.__ifreeHubApplySvcHosts)window.__ifreeHubApplySvcHosts();}';
+    echo 'function refresh(){fetch("/today-schedule.json?t="+Date.now(),{cache:"no-store"}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(d)render(d);}).catch(function(){});}';
+    echo 'setInterval(refresh,60000);';
     echo '})();';
     echo '</script></body></html>';
 

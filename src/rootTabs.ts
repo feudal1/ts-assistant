@@ -4,6 +4,10 @@ export type RootTab =
   | "home"
   | "chatLite"
   | "devinDashboard"
+  | "cursorDashboard"
+  | "opencodeDashboard"
+  | "buildDashboard"
+  | "buildCli"
   | "devinCli"
   | "workflowHall"
   | "aiWorkflow"
@@ -92,6 +96,10 @@ export const ROOT_TAB_IDS: readonly RootTab[] = [
   "home",
   "chatLite",
   "devinDashboard",
+  "cursorDashboard",
+  "opencodeDashboard",
+  "buildDashboard",
+  "buildCli",
   "devinCli",
   "workflowHall",
   "aiWorkflow",
@@ -181,6 +189,10 @@ export const ROOT_TAB_LABELS: Record<RootTab, string> = {
   home: "菜单",
   chatLite: "AI 聊天",
   devinDashboard: "Devin",
+  cursorDashboard: "Cursor",
+  opencodeDashboard: "OpenCode",
+  buildDashboard: "Build",
+  buildCli: "Build CLI",
   devinCli: "Devin CLI",
   workflowHall: "流程大厅",
   aiWorkflow: "AI 工作流程",
@@ -422,6 +434,13 @@ export const ROOT_NAV_ITEMS: readonly RootNavItem[] = [
             icon: "jlc-mcbook.svg",
           },
           {
+            id: "jlc-machine",
+            label: "机电工坊图纸",
+            url: "https://www.jlc-jdgf.com/machine",
+            title: "嘉立创机电工坊开源机械图纸（设备/钣金/CNC 等，手机电脑都可以使用）",
+            icon: "jlc-mcbook.svg",
+          },
+          {
             id: "aplaybox",
             label: "模之屋 PlayBox",
             url: "https://www.aplaybox.com/",
@@ -456,6 +475,62 @@ export const ROOT_NAV_ITEMS: readonly RootNavItem[] = [
             title: "kanlog.info 舰C掉落统计",
             icon: "kanlog.ico",
           },
+          {
+            id: "todo-task-direct",
+            label: "待做任务",
+            url: "https://feudal.ifree.page/todo-task/?v=20261130-todo1",
+            title: "待做任务（feudal.ifree.page/todo-task，不经过组网）",
+            icon: "chr_1030.png",
+          },
+          {
+            id: "content-paste-direct",
+            label: "内容粘贴",
+            url: "https://feudal.ifree.page/content-paste/?v=20261207-paste2",
+            title: "内容粘贴（文字/图片统一列表，服务器同步多机共享，feudal.ifree.page/content-paste）",
+            icon: "file-browser.svg",
+          },
+          {
+            id: "pc-monitor-direct",
+            label: "电脑监控",
+            url: "https://feudal.ifree.page/pc-monitor/?v=20261208-pcm1",
+            title: "远程开机与操作记录（feudal.ifree.page/pc-monitor，不经过组网）",
+            icon: "chr_1035.png",
+          },
+          {
+            id: "kaoyan-formula-direct",
+            label: "考研公式大全",
+            url: "https://feudal.ifree.page/kaoyan-formula/?v=20261207-formula1",
+            title: "考研数学/机械公式本地大全（feudal.ifree.page/kaoyan-formula，不经过组网）",
+            icon: "chr_1065.png",
+          },
+          {
+            id: "ai-model-price-direct",
+            label: "AI 能力价格",
+            url: "https://feudal.ifree.page/ai-model-price/?v=20261207-price1",
+            title: "模型智力指数与 API 价格快照（feudal.ifree.page/ai-model-price，不经过组网）",
+            icon: "chr_1070.png",
+          },
+          {
+            id: "kaoyan-pwa",
+            label: "考研数学一",
+            url: "https://feudal.ifree.page/kaoyan/",
+            title: "考研数学一（固定入口自动跳当前局域网地址）",
+            icon: "chr_1065.png",
+          },
+          {
+            id: "feudal3d-pwa",
+            label: "Feudal3D",
+            url: "https://feudal.ifree.page/app/",
+            title: "Feudal3D（固定入口自动跳当前局域网地址）",
+            icon: "chr_1008.png",
+          },
+          {
+            id: "feudal3d-release",
+            label: "Feudal3D 下载",
+            url: "https://feudal3d.infy.click/",
+            title: "Feudal3D 安卓安装包与发布说明（feudal3d.infy.click，不经过组网）",
+            icon: "chr_1008.png",
+          },
         ],
       },
       {
@@ -468,31 +543,38 @@ export const ROOT_NAV_ITEMS: readonly RootNavItem[] = [
             title: "本地懒石3D阅读器（列表+3D视图右键拖拽缩放）：打开 http://127.0.0.1:8897；服务未启动时先启动再打开",
             icon: "lazystones.ico",
           },
+          {
+            id: "jlc3d-web",
+            label: "机电工坊3D",
+            title: "嘉立创机电工坊开源图纸 3D 阅读器（列表+Forface 3D 预览）：打开 http://127.0.0.1:8898；服务未启动时先启动再打开",
+            icon: "jlc-mcbook.svg",
+          },
+          {
+            id: "mari-linear-web",
+            label: "换声网课",
+            title: "多课源 AI 换声网课播放器（线代、概率论等）：打开 http://127.0.0.1:8899；服务未启动时先启动再打开",
+            icon: "bilibili.ico",
+          },
         ],
       },
       {
         label: "学习",
         tabs: ["dailyQuiz", "kaoyanFormula", "mechChallenge", "musicRoom", "coursePicker", "mechVideoWatch", "aiMonitor", "mathVideos"],
-        links: [
-          {
-            id: "mari-linear-web",
-            label: "玛丽线代",
-            title: "线性代数 42 讲玛丽语音版播放器：打开 http://127.0.0.1:8899；服务未启动时先启动再打开",
-            icon: "bilibili.ico",
-          },
-        ],
       },
       {
         label: "常用",
         tabs: [
           "chatLite",
           "devinDashboard",
+          "cursorDashboard",
+          "opencodeDashboard",
+          "buildDashboard",
+          "buildCli",
           "sketch",
           "todoTask",
           "dailySchedule",
           "planCards",
           "planQuota",
-          "aiModelPrice",
           "kancolleFleet",
           "partDrawing",
           "customBlankingBom",
@@ -502,6 +584,13 @@ export const ROOT_NAV_ITEMS: readonly RootNavItem[] = [
           "fileBrowser",
         ],
         links: [
+          {
+            id: "gakumas-accel",
+            label: "学园偶像大师加速",
+            title:
+              "一键启动 tools/game-accel/GakumasAccel.bat：只把本地代理注入游戏进程，其他应用不代理；第一次点会弹窗选游戏主程序",
+            icon: "gakumas-accel.svg",
+          },
           {
             id: "dsh-web",
             label: "DeepSeek Harness",
@@ -579,7 +668,6 @@ export const ROOT_NAV_ITEMS: readonly RootNavItem[] = [
           "kaoyanMath",
           "kaoyanEnglish",
           "kaoyanMechanical",
-          "kaoyanFormula",
         ],
       },
       {

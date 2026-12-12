@@ -250,6 +250,10 @@ function servePackedBuildOnTunnelPlugin(): Plugin {
           urlPath.startsWith("/hina-story/") ||
           urlPath === "/devin-dashboard-proxy" ||
           urlPath.startsWith("/devin-dashboard-proxy/") ||
+          urlPath === "/cursor-dashboard-proxy" ||
+          urlPath.startsWith("/cursor-dashboard-proxy/") ||
+          urlPath === "/opencode-dashboard-proxy" ||
+          urlPath.startsWith("/opencode-dashboard-proxy/") ||
           urlPath === "/api" ||
           urlPath.startsWith("/api/");
         if (proxyPass) {
@@ -444,6 +448,20 @@ function buildApiProxy() {
       changeOrigin: true,
       timeout: 45_000,
       proxyTimeout: 45_000,
+    },
+    /** Cursor 会话总览：chat-proxy 反代到本机 cursor-dashboard(8818)，不能重写掉前缀。 */
+    "/cursor-dashboard-proxy": {
+      target: "http://127.0.0.1:8787",
+      changeOrigin: true,
+      timeout: 45_000,
+      proxyTimeout: 45_000,
+    },
+    /** OpenCode 会话总览：chat-proxy 反代到本机 opencode-dashboard(8819)，不能重写掉前缀。 */
+    "/opencode-dashboard-proxy": {
+      target: "http://127.0.0.1:8787",
+      changeOrigin: true,
+      timeout: 60_000,
+      proxyTimeout: 60_000,
     },
     "/api/sw-plugin-log": {
       target: "http://127.0.0.1:8789",

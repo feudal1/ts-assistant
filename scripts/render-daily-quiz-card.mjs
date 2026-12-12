@@ -98,25 +98,42 @@ async function main() {
     width: WIDTH,
     height: HEIGHT,
     show: false,
-    enableLargerThanScreen: true, // 离屏渲染也要允许超过屏幕尺寸
+    useContentSize: true,
+    enableLargerThanScreen: true, // 离屏也要尽量请求满 1920×1080
     webPreferences: { offscreen: true },
   });
-  // 离屏窗口实际尺寸可能被屏幕钳到 <1920（1708x913）：要在 loadURL 之后再 setZoomFactor
-  // （load 前设会被新页面重置 → 1920 排版被右/下裁掉一截，foot 直接出画面）
-  const [realW] = win.getContentSize();
+  win.setContentSize(WIDTH, HEIGHT);
+
+  /** 窗口常被系统钳到比 1920×1080 小；用宽高比里更紧的一边算 zoom，避免只裁右下角/只剩左上角一坨。 */
+  function applyViewportZoom() {
+    const [realW, realH] = win.getContentSize();
+    const z = Math.min(1, realW / WIDTH, realH / HEIGHT);
+    win.webContents.setZoomFactor(z);
+    return { realW, realH, z };
+  }
+
   await win.loadURL("data:text/html;charset=utf-8," + encodeURIComponent(pageHtml(spec.cards)));
-  win.webContents.setZoomFactor(Math.min(1, realW / WIDTH));
-  // 字体/KaTeX 就绪
+  let vp = applyViewportZoom();
+  console.log("viewport", `${vp.realW}x${vp.realH}`, "zoom", vp.z.toFixed(4));
+
+  // 字体/KaTeX 就绪（load 后偶发 zoom 被重置，再套一次）
   await win.webContents.executeJavaScript("document.fonts ? document.fonts.ready.then(()=>1) : 1");
   await new Promise((r) => setTimeout(r, 500));
+  vp = applyViewportZoom();
+
   fs.mkdirSync(spec.out, { recursive: true });
   for (let i = 0; i < spec.cards.length; i++) {
     const c = spec.cards[i];
     await win.webContents.executeJavaScript(`window.__renderCard(${i}, ${JSON.stringify(c.body)})`);
     await new Promise((r) => setTimeout(r, 300));
-    const img = await win.webContents.capturePage();
+    applyViewportZoom();
+    let img = await win.webContents.capturePage();
+    const { width: cw, height: ch } = img.getSize();
+    if (cw !== WIDTH || ch !== HEIGHT) {
+      img = img.resize({ width: WIDTH, height: HEIGHT, quality: "best" });
+    }
     fs.writeFileSync(path.join(spec.out, c.file), img.toPNG());
-    console.log("card", c.file);
+    console.log("card", c.file, `${cw}x${ch} -> ${WIDTH}x${HEIGHT}`);
   }
   app.exit(0);
 }

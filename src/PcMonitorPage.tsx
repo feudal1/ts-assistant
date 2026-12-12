@@ -15,7 +15,7 @@ import {
 } from "./pcMonitorApi";
 
 type PowerPhase = "idle" | "armed" | "busy";
-/** public = 公网共享记录（chat-proxy 经隧道）；local = 公网不可达时的本机 localStorage 兜底 */
+/** public = 公网共享记录（InfinityFree api.php）；local = 公网不可达时的本机 localStorage 兜底 */
 type LogsSource = "public" | "local";
 
 const LOG_STORAGE_KEY = "pcMonitor.logs";

@@ -6,7 +6,7 @@ function mariLinearOpenUrl(): string {
   const host = typeof window !== "undefined" && window.location.hostname;
   return `http://${host || "127.0.0.1"}:8899`;
 }
-/** 固定标签页名，每次点开都用同一个玛丽线代标签页 */
+/** 固定标签页名，每次点开都用同一个换声网课标签页 */
 const MARI_LINEAR_WINDOW_NAME = "mari_linear_web";
 
 export type MariLinearWebResult = {
@@ -28,7 +28,7 @@ export async function openMariLinearWeb(): Promise<MariLinearWebResult> {
     });
     data = (await res.json()) as MariLinearWebResult;
     if (!res.ok && data.ok !== false) {
-      data = { ok: false, message: `打开玛丽线代失败：HTTP ${res.status}。` };
+      data = { ok: false, message: `打开换声网课失败：HTTP ${res.status}。` };
     }
   } catch (err) {
     return {
@@ -37,7 +37,7 @@ export async function openMariLinearWeb(): Promise<MariLinearWebResult> {
     };
   }
   if (!data.ok) {
-    return { ok: false, message: data.message || "打开玛丽线代失败" };
+    return { ok: false, message: data.message || "打开换声网课失败" };
   }
   const url = mariLinearOpenUrl();
   const api = getElectronApi();

@@ -3,14 +3,19 @@ import path from "node:path";
 import { resolveStoreDir, readKaoyanHistory, todayKey } from "./kaoyanQuizStore.mjs";
 
 /**
- * 「每日两题」开机互动视频：每天从题库抽 2 道中等题（difficulty = 综合题/medium），
+ * 「每日两题」开机互动视频：每天从题库抽 2 道简单题（AI 出题 difficulty = easy），
  * 页面以分段视频形式出题（intro 片段 → 暂停做题 → 对答案 → 自评对/错 → 分支片段）。
  * 状态文件：<store>/daily/YYYY-MM-DD.json（当天抽到的题+对错结果），
  * 两题都答完写 <store>/daily/YYYY-MM-DD.done（开机脚本靠它决定弹不弹页）。
  * 已出过的题记 <store>/daily/used.json，不重复抽。
  */
 
-const COUNT = 2;
+const COUNT = 1;
+/** 每日一题固定简单：单一知识点、小计算量（用户要求） */
+const DAILY_QUIZ_DIFFICULTY = "easy";
+const DAILY_QUIZ_REQUIREMENT =
+  "每日一题专用：难度必须简单，只考一个基础知识点，步骤不超过三四步，计算量小，不要综合压轴、不要多重技巧叠加。" +
+  "题干禁止写「如图所示」「如下图」「转向如图」等却无配图；机械题必须用文字交代机构连接（外啮合/内啮合/同轴固联等），不要依赖图。";
 // 兜底池：导入题库里只有「基础/课后题」档题带答案；「综合题」档全是未附答案的裸题
 const BANK_FALLBACK_DIFFICULTIES = new Set(["基础", "课后题", "medium", "easy"]);
 
@@ -55,14 +60,15 @@ function pickRandom(pool, n) {
   return arr.slice(0, n);
 }
 
-/** 抽两题：先 AI 现场出 medium（真中等难度、自带答案解析）；
- * 出题失败或不够再抽题库里带答案的题兜底（基础/课后题档）。 */
+/** 抽一题：先 AI 现场出 easy；失败再从题库「基础/课后题/easy」兜底。 */
 async function pickQuestions(dir, date) {
   const picked = [];
   for (let i = 0; picked.length < COUNT && i < COUNT; i++) {
     try {
       const { generateKaoyanQuestion } = await import("./kaoyanQuiz.mjs");
-      const q = await generateKaoyanQuestion("math", null, "medium", "");
+      const q = await generateKaoyanQuestion(
+        "math", null, DAILY_QUIZ_DIFFICULTY, DAILY_QUIZ_REQUIREMENT,
+      );
       if (!q?.stem) break;
       picked.push({
         id: `daily_${date}_${picked.length}`,
@@ -71,7 +77,7 @@ async function pickQuestions(dir, date) {
         analysis: q.analysis || "",
         choices: Array.isArray(q.choices) ? q.choices : null,
         origin: "AI现场出题",
-        difficulty: "中等",
+        difficulty: "简单",
         result: null,
       });
     } catch {
@@ -81,10 +87,14 @@ async function pickQuestions(dir, date) {
   if (picked.length < COUNT) {
     const { questions } = await readKaoyanHistory({ days: 9999, limit: 9999 });
     const used = await usedIds(dir);
-    const pool = questions.filter(
+    const poolAll = questions.filter(
       (q) => q?.id && q.stem && !used.has(q.id) &&
         BANK_FALLBACK_DIFFICULTIES.has(q.difficulty) && hasRealAnswer(q),
     );
+    const poolEasy = poolAll.filter((q) =>
+      ["基础", "课后题", "easy", "简单"].includes(q.difficulty),
+    );
+    const pool = poolEasy.length >= COUNT - picked.length ? poolEasy : poolAll;
     for (const q of pickRandom(pool, COUNT - picked.length)) {
       picked.push({
         id: q.id,
@@ -101,14 +111,15 @@ async function pickQuestions(dir, date) {
   return picked;
 }
 
-/** 抽两道机械题（考研机械设计基础，AI 现场出 medium，自带答案解析）。
- * 出题失败不阻塞当天数学题，返回空数组由调用方记 mechError。 */
+/** 抽一道机械题（简单档，同每日一题策略）。 */
 async function pickMechQuestions(date) {
   const picked = [];
-  for (let i = 0; picked.length < 2 && i < 3; i++) {
+  for (let i = 0; picked.length < COUNT && i < 3; i++) {
     try {
       const { generateKaoyanQuestion } = await import("./kaoyanQuiz.mjs");
-      const q = await generateKaoyanQuestion("mechanical", null, "medium", "");
+      const q = await generateKaoyanQuestion(
+        "mechanical", null, DAILY_QUIZ_DIFFICULTY, DAILY_QUIZ_REQUIREMENT,
+      );
       if (!q?.stem || !hasRealAnswer(q)) continue;
       picked.push({
         id: `daily_mech_${date}_${picked.length}`,
@@ -117,7 +128,7 @@ async function pickMechQuestions(date) {
         analysis: q.analysis || "",
         choices: Array.isArray(q.choices) ? q.choices : null,
         origin: "AI现场出题",
-        difficulty: "中等",
+        difficulty: "简单",
         result: null,
       });
     } catch {
@@ -187,14 +198,39 @@ async function generateDay(dir, date) {
   return day;
 }
 
-/** GET /api/daily-quiz：今天没抽过就后台抽两题落盘，先回 pending；已抽直接返回当天任务。
- * 老格式（没有 mech 字段）的天数会自动后台补抽两道机械题。 */
+/** GET /api/daily-quiz：当天已有题则返回；未点开始则 awaitingStart（不自动出题）。
+ * 老格式（没有 mech 字段）的天数会自动后台补抽机械题。 */
 export async function getDailyQuiz() {
   const dir = await dailyDir();
   const date = todayKey();
   const file = path.join(dir, `${date}.json`);
   const day = await readJson(file, null);
-  if (day && day.date === date && (day.questions?.length || !day.error)) {
+  if (!day || day.date !== date || (!day.questions?.length && !day.error)) {
+    if (genPromise) {
+      return { date, done: false, pending: true, questions: [], mech: [] };
+    }
+    return {
+      date,
+      done: false,
+      awaitingStart: true,
+      questions: [],
+      mech: [],
+    };
+  }
+  if (day.date === date && day.error && !day.questions?.length) {
+    if (genPromise) {
+      return { date, done: false, pending: true, questions: [], mech: [] };
+    }
+    return {
+      date,
+      done: false,
+      awaitingStart: true,
+      error: day.error,
+      questions: [],
+      mech: [],
+    };
+  }
+  if (day && day.date === date && day.questions?.length) {
     if (!Array.isArray(day.mech)) {
       if (!genPromise) {
         genPromise = pickMechQuestions(date)
@@ -216,7 +252,21 @@ export async function getDailyQuiz() {
     }
     return day;
   }
-  // 之前生成失败留了 error 空壳：删掉重新抽
+  return { date, done: false, awaitingStart: true, questions: [], mech: [] };
+}
+
+/** POST /api/daily-quiz/start：用户确认后再出题（先消化，不占用每天开头）。 */
+export async function startDailyQuiz() {
+  const dir = await dailyDir();
+  const date = todayKey();
+  const file = path.join(dir, `${date}.json`);
+  const day = await readJson(file, null);
+  if (day?.date === date && day.questions?.length) {
+    return { ok: true, already: true, ...(await getDailyQuiz()) };
+  }
+  if (day?.date === date && !day.questions?.length) {
+    await fs.promises.unlink(file).catch(() => {});
+  }
   if (!genPromise) {
     genPromise = generateDay(dir, date)
       .catch((err) => {
@@ -226,7 +276,7 @@ export async function getDailyQuiz() {
         genPromise = null;
       });
   }
-  return { date, done: false, pending: true, questions: [] };
+  return { ok: true, date, done: false, pending: true, questions: [] };
 }
 
 /** 口播稿必须真的是日语：中文稿也可能夹一两个日文符号，
@@ -237,7 +287,8 @@ export function isJapaneseNarration(text) {
   return kana >= 30;
 }
 
-export function buildDailyNarrationPrompt(subject, q) {
+export function buildDailyNarrationPrompt(subject, q, opts = {}) {
+  const deep = Boolean(opts.deep);
   const course = subject === "mech"
     ? "中国の大学院入学試験・機械設計基礎（機械原理と機械設計）"
     : "中国の大学院入学試験・数学一";
@@ -252,15 +303,22 @@ export function buildDailyNarrationPrompt(subject, q) {
     "コードブロック、見出し、注釈、JSON 以外の文字は禁止。",
     "ja フィールドは必ず自然な日本語だけで書くこと。問題文や解説が中国語でも、説明文を中国語に写し替えないこと。",
     "講師の口調で、冒頭は「では、この問題を見ていきましょう」のような自然な導入にする。",
-    "構成：まず答えとテーマ → 使う公式や定理の基礎講義（名前、各記号の意味、直感的な意味、定義や簡単な式変形からの導出）→ 条件の読み取りと、何を見たら何を連想するか → 解法の筋道",
-    "→ 重要な計算や考え方を順に説明 → 間違えやすい点 → 一言で締める。",
-    "視聴者は公式を何も知らない前提で書くこと。公式をいきなり引用せず、使う前に必ず「この公式は何か」「なぜ成り立つか」をやさしく説明する。",
+    deep
+      ? "構成：短い導入で答えとテーマだけ示す → 残りはほぼ全部「公式がなぜそういう形になるか」の講義 → 最後の二〜三成だけ本题代入。"
+      : "構成：答えとテーマ → 本题に必要な公式を「なぜその形か」まで短く導く（每日简单题、步骤少）→ 代入计算 → 易错点。",
+    "視聴者は公式を何も知らない前提。公式を使うたびに必ず次の四段を口頭で踏む：①名前と各記号の意味、②直感的なたとえ、③定義や式変形から「なぜその形になるか」の導出、④だから本题ではどう読むか。",
+    "「こう使う」「公式より」で式をいきなり出すのは禁止。導出を飛ばして答えに行くのも禁止。",
+    "二次型なら x 転置 A x がどう展開して交差項が二倍になるか、直交行列が長さを保つ理由、実対称行列が対角化できる理由（固有値が実数になることの直感）、標準形の係数が固有値である理由まで、口算レベルで丁寧に。",
     "例えば、条件付き期待・全分散の公式、二項分布の期待値と分散、一様分布や指数分布の基本量、遊星歯車の変換機構法などを使う場合は、定義に戻った簡単な導出か、少なくとも式の形になる理由を口頭で説明してから使う。",
     "「公式より」「定理から」だけで済ませるのは禁止。基礎公式そのものも既知とみなさず、期待値や分散の定義が必要なら短く復習する。",
-    "ja は 1300〜1800 字程度の連続した話し言葉にし、やや丁寧すぎるくらいでもよいので省略しすぎない。",
+    deep
+      ? "ja は 2200〜3000 字程度の連続した話し言葉。公式・定義の「なぜ」が短い稿は不合格。"
+      : "ja は 1400〜2000 字程度。必要な公式の「なぜ」は必ず触れるが、简单题なので冗長にしない。",
     "ja には箇条書き・markdown・LaTeX を入れず、数式や記号はそのまま書かず、音声で読める日本語にする",
     "（例：z1 は「ゼットいち」、nH は「エヌエイチ」、分数は「〇分の△」）。",
-    "zh は ja の内容に対応する自然な中国語字幕。日本語の文の順番に合わせて配列化し、各要素は 8〜32 字程度の短い字幕文にする。",
+    "zh は ja を同じ句読点境界で区切った文ごとに 1 対 1 で対応する中国語字幕配列にする（配列の要素数は ja の文数と必ず一致）。",
+    "ja を「。」「！」「？」などで何文に分けたかと同じ本数だけ zh の要素を返すこと。1 文を複数行に割らない。",
+    "各要素は 8〜32 字程度の短い字幕文にする。",
     "zh には markdown・JSON 説明・複雑な数式を入れない。字幕なので、数式は「z 一」「n H」「二分の一」のような読める簡潔な中文表記にする。",
     "slides は動画の板書スライド 3〜8 枚。口播の各教学段落（公式講義・読み取り・推導・易错点）ごとに 1 枚作り、",
     "その段落で黑板に書くべき公式・算式・短い要点を lines に 1〜6 行書く。数式は必ず LaTeX（$...$ または \\[...\\]、KaTeX で描画する）で書き、",
@@ -307,7 +365,33 @@ export function normalizeSlides(value, zhLen) {
   return out;
 }
 
+/** 与 daily_quiz_video.mari_tts / GPT-SoVITS 分句一致（句读切分） */
+export function splitJaNarrationSents(text) {
+  const sents = String(text || "")
+    .split(/(?<=[。！？!?；;])/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  return sents.length ? sents : [String(text || "").trim()].filter(Boolean);
+}
+
+function buildZhSubtitlePerSentencePrompt(sents) {
+  const numbered = sents.map((s, i) => `[${i + 1}] ${s}`).join("\n");
+  return {
+    system: "你是考研课中日字幕翻译。只输出 JSON，不解释。",
+    user: [
+      `下面日语讲解已按配音分句编号，共 ${sents.length} 句。`,
+      `请逐句翻译成中文字幕，只返回 {"zh":["..."]}，数组长度必须恰好等于 ${sents.length}。`,
+      "每条 8〜32 字，复杂公式写成可读中文（如「a 负一」「x 转置 A x」），不要 markdown。",
+      "顺序与编号严格一一对应，禁止合并、拆句或跳句。",
+      "",
+      numbered,
+    ].join("\n"),
+  };
+}
+
 function buildZhSubtitlePrompt(ja) {
+  const sents = splitJaNarrationSents(ja);
+  if (sents.length > 1) return buildZhSubtitlePerSentencePrompt(sents);
   return {
     system: "你是中日视频字幕翻译。只输出自然、简洁、忠实的中文，不解释。",
     user: [
@@ -317,6 +401,74 @@ function buildZhSubtitlePrompt(ja) {
       "",
       String(ja || ""),
     ].join("\n"),
+  };
+}
+
+/** 玛丽 TTS 一句一轴：中文字幕条数必须与日语分句数一致，否则口播与字幕语义错位。 */
+export async function realignZhSubtitlesToJaNarration(ja) {
+  const sents = splitJaNarrationSents(ja);
+  const { chatWithFallback, extractJson } = await import("./kaoyanQuiz.mjs");
+  const p = buildZhSubtitlePerSentencePrompt(sents);
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const { content } = await chatWithFallback({
+      system: p.system,
+      user: attempt
+        ? `${p.user}\n\n重要：zh 数组长度必须恰好 ${sents.length}，与编号一一对应。`
+        : p.user,
+      timeoutMs: 180_000,
+      extraBody: { max_tokens: 8000 },
+      skipFree: attempt > 0,
+    });
+    let zh = [];
+    try {
+      zh = normalizeZhSubtitles(extractJson(content)?.zh);
+    } catch {
+      zh = normalizeZhSubtitles(content);
+    }
+    if (zh.length === sents.length && isChineseSubtitle(zh.join("\n"))) return zh;
+  }
+  throw new Error(`中文字幕无法对齐日语 ${sents.length} 句`);
+}
+
+async function writeQuestionNarrationFields(file, day, subject, index, patch) {
+  const latest = await readJson(file, null) || day;
+  const latestList = subject === "mech" ? latest.mech : latest.questions;
+  if (!latestList?.[index]) return;
+  Object.assign(latestList[index], patch);
+  await fs.promises.writeFile(file, JSON.stringify(latest, null, 1), "utf-8");
+}
+
+/** 保留日语口播，按 TTS 分句重写 zh 并补幻灯片行号。 */
+export async function realignDailyQuizZh(index, date = null, subject = "math") {
+  const dir = await dailyDir();
+  const day_key = date || todayKey();
+  const file = path.join(dir, `${day_key}.json`);
+  const day = await readJson(file, null);
+  const list = subject === "mech" ? day?.mech : day?.questions;
+  const q = list?.[index];
+  if (!q?.narration) {
+    return { ok: false, message: `${day_key} 第 ${index} 题没有日语口播缓存` };
+  }
+  const subtitles = await realignZhSubtitlesToJaNarration(q.narration);
+  let slides = normalizeSlides(q.narrationSlides, subtitles.length);
+  if (!slides.length) {
+    slides = await generateNarrationSlides(q, subtitles);
+  }
+  const narrationZh = subtitles.join("\n");
+  await writeQuestionNarrationFields(file, day, subject, index, {
+    narrationZh,
+    narrationLang: "ja",
+    ...(slides.length ? { narrationSlides: slides } : {}),
+  });
+  return {
+    ok: true,
+    narration: q.narration,
+    narrationZh,
+    slides,
+    lang: "ja",
+    realigned: true,
+    zhLines: subtitles.length,
+    jaSents: splitJaNarrationSents(q.narration).length,
   };
 }
 
@@ -362,7 +514,7 @@ async function generateNarrationSlides(q, zhItems) {
  * subject="math"（默认）读 questions[i]，"mech" 读 mech[i]。
  * 结果缓存进对应题的 narration/narrationZh/narrationLang 字段；force=true 无视缓存重写。
  * 旧中文缓存或无中文字幕的缓存不认作有效缓存，下次取稿会自动重写成 ja+zh JSON。 */
-export async function narrateDailyQuiz(index, date = null, subject = "math", force = false) {
+export async function narrateDailyQuiz(index, date = null, subject = "math", force = false, extraUser = "") {
   const dir = await dailyDir();
   const day_key = date || todayKey();
   const file = path.join(dir, `${day_key}.json`);
@@ -370,9 +522,25 @@ export async function narrateDailyQuiz(index, date = null, subject = "math", for
   const list = subject === "mech" ? day?.mech : day?.questions;
   const q = list?.[index];
   if (!q) return { ok: false, message: `${day_key} 没有${subject === "mech" ? "机械" : "数学"}第 ${index} 题` };
-  const cachedZh = normalizeZhSubtitles(q.narrationZh);
+  let cachedZh = normalizeZhSubtitles(q.narrationZh);
+  const jaSentsN = splitJaNarrationSents(q.narration || "").length;
+  if (q.narration && cachedZh.length && jaSentsN && cachedZh.length !== jaSentsN) {
+    try {
+      cachedZh = await realignZhSubtitlesToJaNarration(q.narration);
+      let slidesFix = normalizeSlides(q.narrationSlides, cachedZh.length);
+      if (!slidesFix.length) slidesFix = await generateNarrationSlides(q, cachedZh);
+      await writeQuestionNarrationFields(file, day, subject, index, {
+        narrationZh: cachedZh.join("\n"),
+        ...(slidesFix.length ? { narrationSlides: slidesFix } : {}),
+      });
+    } catch (err) {
+      console.warn("[daily-quiz] 字幕与日语分句数不一致且对齐失败:",
+        err instanceof Error ? err.message : String(err));
+    }
+  }
   if (q.narration && q.narration.length >= 1200 && cachedZh.length && !force &&
-      (q.narrationLang === "ja" || isJapaneseNarration(q.narration))) {
+      (q.narrationLang === "ja" || isJapaneseNarration(q.narration)) &&
+      cachedZh.length === jaSentsN) {
     let slides = normalizeSlides(q.narrationSlides, cachedZh.length);
     if (!slides.length) {
       // 老缓存没幻灯片：只补板书（不重写稿），拿到就回写 day
@@ -396,15 +564,24 @@ export async function narrateDailyQuiz(index, date = null, subject = "math", for
     };
   }
   const { chatWithFallback, extractJson } = await import("./kaoyanQuiz.mjs");
-  const prompt = buildDailyNarrationPrompt(subject, q);
+  const prompt = buildDailyNarrationPrompt(subject, q, { deep: Boolean(extraUser) });
+  if (extraUser) prompt.user += `\n\n${String(extraUser).trim()}`;
   let narration = "";
   let subtitles = [];
   let slides = [];
-  for (let attempt = 0; attempt < 2; attempt++) {
+  const jaMin = extraUser ? 1800 : 1200;
+  for (let attempt = 0; attempt < 4; attempt++) {
     const user = attempt === 0
       ? prompt.user
-      : `${prompt.user}\n\n重要：前回の出力は ja/zh/slides、文字数、言語のいずれかの要件を満たしていません。必ず JSON オブジェクトのみを返し、ja は 1300〜1800 字の自然な日本語、zh は対応する中国語字幕配列、slides は板書スライド配列（各 {t,at,lines}、at は zh の 1 以上の行番号で昇順）にしてください。`;
-    const { content } = await chatWithFallback({ system: prompt.system, user, timeoutMs: 180_000, extraBody: { max_tokens: 6000 } });
+      : `${prompt.user}\n\n重要：前回の出力は要件未達です。JSON のみ返す。ja は 2200〜3000 字の自然な日本語（導出を省略しない）。zh は ja と同じ句読点で区切った文と 1 対 1 の配列。slides は 8〜10 枚。`;
+    // 免费模型易截断；带 extraUser 的深讲稿或重试走付费主链
+    const { content } = await chatWithFallback({
+      system: prompt.system,
+      user,
+      timeoutMs: 300_000,
+      extraBody: { max_tokens: 12000 },
+      skipFree: attempt > 0 || Boolean(extraUser),
+    });
     try {
       const parsed = extractJson(content);
       narration = String(parsed?.ja || parsed?.narration || "").trim().replace(/\s+/g, " ");
@@ -435,14 +612,29 @@ export async function narrateDailyQuiz(index, date = null, subject = "math", for
     }
     const zhText = subtitles.join("\n");
     if (isJapaneseNarration(narration) && isChineseSubtitle(zhText) &&
-        narration.length >= 1200 && slides.length) break;
-    if (attempt === 1) {
-      if (isJapaneseNarration(narration) && isChineseSubtitle(zhText) && narration.length >= 1200) break;
-      return { ok: false, message: "口播稿没有写成 1300〜1800 字的日语+中文字幕 JSON，已拒绝改用兜底配音" };
+        narration.length >= jaMin && slides.length) break;
+    if (attempt >= 3) {
+      if (isJapaneseNarration(narration) && isChineseSubtitle(zhText) && narration.length >= jaMin) {
+        if (!slides.length) slides = await generateNarrationSlides(q, subtitles);
+        break;
+      }
+      return { ok: false, message: `口播稿未达 ${jaMin} 字級の日语+中文字幕 JSON，已拒绝改用兜底配音` };
     }
   }
-  if (!narration || !subtitles.length || narration.length < 1200) {
-    return { ok: false, message: "口播稿或中文字幕生成为空/过短" };
+  if (!narration || !subtitles.length || narration.length < jaMin) {
+    return { ok: false, message: `口播稿或中文字幕生成为空/过短（目标 ≥${jaMin} 字）` };
+  }
+  if (splitJaNarrationSents(narration).length !== subtitles.length) {
+    try {
+      subtitles = await realignZhSubtitlesToJaNarration(narration);
+      slides = normalizeSlides(slides, subtitles.length);
+      if (!slides.length) slides = await generateNarrationSlides(q, subtitles);
+    } catch (err) {
+      return {
+        ok: false,
+        message: `中文字幕条数与日语分句不一致：${err instanceof Error ? err.message : String(err)}`,
+      };
+    }
   }
   const narrationZh = subtitles.join("\n");
   // 重读再写：生成稿期间可能有机械题补抽等并发写，整个 day 覆盖会丢数据

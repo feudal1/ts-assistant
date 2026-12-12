@@ -4,7 +4,7 @@ import { fetchChatApi, getChatProxyOrigin } from "./chatProxyUrl";
 export type MathVideoItem = {
   /** "<repo>/<仓库内相对路径>"，回放时作为 /api/teaching-videos/file?id= 参数 */
   id: string;
-  /** 仓库名：phil_video_build（数学讲题）/ mech_video_build（机械原理） */
+  /** 仓库名：phil_video_build / mech_video_build / daily_quiz（每日两题本地成片）等 */
   repo: string;
   /** 课目录名；仓库根散放的 mp4 为空串 */
   lesson: string;

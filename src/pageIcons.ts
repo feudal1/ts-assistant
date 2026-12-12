@@ -86,6 +86,10 @@ export const PAGE_ICON_FILE_BY_TAB: Record<RootTab, string> = {
   mechVideoWatch: "chr_1067.png", // 里见光钻（复用：机械原理学习）
   aiMonitor: "chr_1069.png", // 樱花千代王
   devinDashboard: "chr_1070.png",
+  cursorDashboard: "chr_1070.png",
+  opencodeDashboard: "opencode.svg",
+  buildDashboard: "chr_1002.png",
+  buildCli: "chr_1002.png",
   devinCli: "chr_1070.png",
   hexabot: "chr_1007.png", // 补登：此前遗漏导致 Record<RootTab> 类型报错
   mathVideos: "chr_1030.png", // 米浴（复用：教学视频 TTS 音色）

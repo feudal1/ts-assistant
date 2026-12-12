@@ -1,0 +1,287 @@
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, "PingFang SC", "Microsoft YaHei", sans-serif;
+  background: #f2f4f8;
+  color: #1a1a1a;
+}
+
+.pc-monitor-page {
+  width: 100%;
+  max-width: 640px;
+  margin: 0 auto;
+  padding: 16px 14px 32px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.pcm-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.pcm-bar h1 {
+  margin: 0;
+  font-size: 1.25rem;
+}
+
+.pcm-home-link {
+  font-size: 0.85rem;
+  color: #1a66ff;
+  text-decoration: none;
+}
+
+.toolbar-muted {
+  font-size: 13px;
+  color: #86909c;
+  margin: 0;
+  line-height: 1.5;
+}
+
+.pcm-card {
+  background: #fff;
+  border-radius: 8px;
+  padding: 14px 16px;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
+}
+
+.pcm-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 10px;
+}
+
+.pcm-card h3 {
+  margin: 0;
+  font-size: 14px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.pcm-mini-btn {
+  border: 1px solid #d0d7e0;
+  background: #fff;
+  color: #86909c;
+  font-size: 12px;
+  padding: 3px 12px;
+  border-radius: 999px;
+  cursor: pointer;
+}
+
+.pcm-mini-btn:hover {
+  color: #1a66ff;
+  border-color: #1a66ff;
+}
+
+.pcm-status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 600;
+  padding: 5px 14px;
+  border-radius: 999px;
+  border: 1px solid #e3e8ef;
+  background: #f7f9fb;
+}
+
+.pcm-status-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: #f5a623;
+  box-shadow: 0 0 6px rgba(245, 166, 35, 0.7);
+}
+
+.pcm-note {
+  font-size: 12px;
+  color: #86909c;
+  margin: 10px 0 0;
+  line-height: 1.7;
+}
+
+.pcm-error {
+  color: #e5534b;
+}
+
+.pcm-info-table {
+  width: 100%;
+  border-collapse: collapse;
+  margin-top: 10px;
+  font-size: 13px;
+}
+
+.pcm-info-table th,
+.pcm-info-table td {
+  padding: 7px 4px;
+  border-top: 1px dashed #e3e8ef;
+  text-align: left;
+  font-weight: 400;
+}
+
+.pcm-info-table th {
+  color: #86909c;
+  width: 92px;
+  white-space: nowrap;
+}
+
+.pcm-info-table td {
+  word-break: break-all;
+}
+
+.pcm-power-zone {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 8px 0 2px;
+}
+
+.pcm-power-btn {
+  width: 120px;
+  height: 120px;
+  border-radius: 50%;
+  border: 2px solid #b9ccf2;
+  background: radial-gradient(circle at 35% 30%, #f2f6ff, #dfe9fb 70%);
+  color: #2456b8;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  font-family: inherit;
+  box-shadow: 0 6px 18px rgba(36, 86, 184, 0.18);
+  transition: transform 0.12s ease, box-shadow 0.3s ease, border-color 0.2s;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.pcm-power-btn svg {
+  width: 36px;
+  height: 36px;
+}
+
+.pcm-power-btn:active {
+  transform: scale(0.96);
+}
+
+.pcm-power-label {
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: 2px;
+}
+
+.pcm-power-btn--armed {
+  border-color: #f5a623;
+  color: #c07800;
+  animation: pcm-power-pulse 1.1s infinite;
+}
+
+@keyframes pcm-power-pulse {
+  0% {
+    box-shadow: 0 0 0 0 rgba(245, 166, 35, 0.45);
+  }
+  70% {
+    box-shadow: 0 0 0 16px rgba(245, 166, 35, 0);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgba(245, 166, 35, 0);
+  }
+}
+
+.pcm-power-btn--busy {
+  pointer-events: none;
+  opacity: 0.7;
+}
+
+.pcm-hint {
+  font-size: 12px;
+  color: #86909c;
+  margin: 12px 0 0;
+  min-height: 18px;
+  text-align: center;
+}
+
+.pcm-hint--ok {
+  color: #23b26d;
+}
+
+.pcm-hint--err {
+  color: #e5534b;
+}
+
+.pcm-log {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  font-size: 12px;
+  max-height: 200px;
+  overflow: auto;
+}
+
+.pcm-log li {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 2px;
+  border-top: 1px dashed #e3e8ef;
+}
+
+.pcm-log li:first-child {
+  border-top: none;
+}
+
+.pcm-log-msg {
+  color: #1a1a1a;
+}
+
+.pcm-log-pc {
+  margin-left: 6px;
+  color: #86909c;
+  font-size: 11px;
+}
+
+.pcm-log-time {
+  color: #23b26d;
+  white-space: nowrap;
+}
+
+.pcm-log-time--fail {
+  color: #e5534b;
+}
+
+.pcm-badge {
+  display: inline-block;
+  font-size: 11px;
+  font-weight: 400;
+  color: #c07800;
+  border: 1px solid rgba(245, 166, 35, 0.5);
+  border-radius: 999px;
+  padding: 1px 10px;
+}
+
+.pcm-badge--public {
+  color: #1f8a4c;
+  border-color: rgba(35, 178, 109, 0.5);
+}
+
+.pcm-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.pcm-name-input {
+  width: 110px;
+  font-size: 12px;
+  padding: 4px 8px;
+  border: 1px solid #d0d7e0;
+  border-radius: 6px;
+}

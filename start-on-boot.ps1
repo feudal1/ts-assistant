@@ -59,11 +59,8 @@ function Start-DailyQuiz {
     "daily-quiz skipped: $today already on bilibili" | Out-File -FilePath $status -Append -Encoding utf8
     return
   }
-  # 后台跑每日两题B站管线：出题 -> 渲染卡 -> 6P 上传 -> 提交剧情树
-  # （需 chat-proxy 起好出题；B站分P限速重试可能要十几分钟）
-  Start-Process -FilePath 'conhost' -ArgumentList '--headless','py','-3.12','-X','utf8','E:\tools\biliup\daily_quiz_video.py' `
-    -WorkingDirectory 'E:\tools\biliup' | Out-Null
-  "daily-quiz bili pipeline launched at " + (Get-Date -Format 'HH:mm:ss') | Out-File -FilePath $status -Append -Encoding utf8
+  # 出题/视频改由每日题页「开始今日一题」后再触发；开机不自动跑（方便先消化）
+  "daily-quiz bili pipeline skipped (manual start on page)" | Out-File -FilePath $status -Append -Encoding utf8
 }
 
 function Start-SideServices {
@@ -71,11 +68,47 @@ function Start-SideServices {
   Start-DailyQuiz
 }
 
+# 预启动 OpenCode 会话总览（opencode-dashboard，8819）。
+# 页面 /opencode-dashboard 自己也会按需拉起，这里提前拉好，开机后点进去即可用。
+function Start-OpenCodeDashboard {
+  if (Test-Port 8819) {
+    "opencode-dashboard already running" | Out-File -FilePath $status -Append -Encoding utf8
+    return
+  }
+  $ensure = Join-Path $PSScriptRoot 'scripts\ensure-opencode-dashboard.mjs'
+  if (-not (Test-Path $ensure)) {
+    "opencode-dashboard skipped: $ensure not found" | Out-File -FilePath $status -Append -Encoding utf8
+    return
+  }
+  $node = (Get-Command node.exe -ErrorAction SilentlyContinue | Select-Object -First 1).Source
+  if (-not $node) { $node = 'D:\nodejs\node.exe' }
+  if (-not (Test-Path $node)) {
+    "opencode-dashboard skipped: node.exe not found" | Out-File -FilePath $status -Append -Encoding utf8
+    return
+  }
+  try {
+    Start-Process -FilePath $node -ArgumentList @($ensure) -WorkingDirectory $PSScriptRoot -WindowStyle Hidden | Out-Null
+    $up = $false
+    for ($j = 0; $j -lt 120; $j++) {
+      Start-Sleep -Milliseconds 500
+      if (Test-Port 8819) { $up = $true; break }
+    }
+    if ($up) {
+      "opencode-dashboard ready at " + (Get-Date -Format 'HH:mm:ss') | Out-File -FilePath $status -Append -Encoding utf8
+    } else {
+      "opencode-dashboard timeout after 60s" | Out-File -FilePath $status -Append -Encoding utf8
+    }
+  } catch {
+    "opencode-dashboard ensure failed: " + $_.Exception.Message | Out-File -FilePath $status -Append -Encoding utf8
+  }
+}
+
 "triggered at " + $now | Out-File -FilePath $status -Append -Encoding utf8
 
 if (Test-Port 5173) {
   "already running at " + $now | Out-File -FilePath $status -Append -Encoding utf8
   Start-SideServices
+  Start-OpenCodeDashboard
   exit 0
 }
 
@@ -106,3 +139,4 @@ if ($ready) {
   "TIMEOUT after 180s, npm output in boot-log.txt" | Out-File -FilePath $status -Append -Encoding utf8
 }
 Start-SideServices
+Start-OpenCodeDashboard

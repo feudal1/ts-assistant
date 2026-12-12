@@ -2,12 +2,16 @@
  * 电脑监控：远程开机 / 设备信息 / 公网操作记录接口。
  * 指令链路：本页面 → 设备云 → 局域网开机盒子 → WOL 魔术包 → 电脑，
  * 云端接口 CORS 全开且无需登录，浏览器可直接调用（电脑关机时同样可用）。
- * 操作记录存在本机 chat-proxy(8787)：经公网隧道后各台电脑共享读写，
+ * 操作记录存在 InfinityFree feudal.ifree.page/pc-monitor/api.php，公网直连共享读写
+ * （本机 chat-proxy 仍保留旧接口，桌面版已改走 ifree）。
  * 每条记录带调用电脑的名称（Electron 取系统计算机名；网页端用可编辑名称兜底）。
  */
 
 import { getChatProxyOrigin } from "./chatProxyUrl";
 import { getElectronApi } from "./electronApi";
+
+/** 与 infinityfree_pc_monitor/api.php 同源，不经过组网/隧道 */
+export const PC_MONITOR_LOGS_API = "https://feudal.ifree.page/pc-monitor/api.php";
 
 const API_BASE = "https://h5.saygift.cc";
 const SERIAL_NUMBER = "0q5p9dIu24127BwjHwlB";
@@ -102,7 +106,7 @@ export function formatPcMonitorMac(mac: string | undefined): string {
   return mac.replace(/(..)(?=.)/g, "$1-");
 }
 
-// ---------- 公网操作记录（chat-proxy 经隧道对全公网开放） ----------
+// ---------- 公网操作记录（InfinityFree 直连 API） ----------
 
 const COMPUTER_NAME_STORAGE_KEY = "pcMonitor.computerName";
 let hostnamePromise: Promise<string> | null = null;
@@ -160,11 +164,27 @@ function parsePcMonitorLogs(json: unknown): PcMonitorLogEntry[] {
   return Array.isArray(logs) ? (logs as PcMonitorLogEntry[]) : [];
 }
 
-/** 拉取公网共享的操作记录（新→旧） */
-export async function fetchPcMonitorLogs(): Promise<PcMonitorLogEntry[]> {
-  const res = await fetch(`${getChatProxyOrigin()}/api/pc-monitor/logs`);
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+function proxyLogsUrl(): string {
+  return `${getChatProxyOrigin()}/api/pc-monitor/logs`;
+}
+
+async function readLogsResponse(res: Response): Promise<PcMonitorLogEntry[]> {
+  const ct = res.headers.get("content-type") ?? "";
+  if (!ct.includes("application/json")) throw new Error("非 JSON 响应");
   return parsePcMonitorLogs(await res.json());
+}
+
+/** 拉取公网共享的操作记录（新→旧）；ifree 优先，跨域被挑战时回落本机 chat-proxy */
+export async function fetchPcMonitorLogs(): Promise<PcMonitorLogEntry[]> {
+  try {
+    const res = await fetch(PC_MONITOR_LOGS_API, { cache: "no-store" });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return await readLogsResponse(res);
+  } catch {
+    const res = await fetch(proxyLogsUrl());
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return await readLogsResponse(res);
+  }
 }
 
 /** 追加一条公网共享的操作记录，返回写入后的最新列表 */
@@ -173,21 +193,36 @@ export async function appendPcMonitorLog(entry: {
   msg: string;
   computer: string;
 }): Promise<PcMonitorLogEntry[]> {
-  const res = await fetch(`${getChatProxyOrigin()}/api/pc-monitor/logs`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(entry),
-  });
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
-  return parsePcMonitorLogs(await res.json());
+  const body = JSON.stringify(entry);
+  try {
+    const res = await fetch(PC_MONITOR_LOGS_API, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body,
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return await readLogsResponse(res);
+  } catch {
+    const res = await fetch(proxyLogsUrl(), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body,
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return await readLogsResponse(res);
+  }
 }
 
 /** 清空公网共享的操作记录 */
 export async function clearPcMonitorLogs(): Promise<void> {
-  const res = await fetch(`${getChatProxyOrigin()}/api/pc-monitor/logs`, {
-    method: "DELETE",
-  });
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  try {
+    const res = await fetch(PC_MONITOR_LOGS_API, { method: "DELETE" });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return;
+  } catch {
+    const res = await fetch(proxyLogsUrl(), { method: "DELETE" });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  }
 }
 
 /** ISO / locale 两种时间来源统一成本地展示文本 */

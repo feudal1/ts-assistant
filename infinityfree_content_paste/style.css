@@ -1,0 +1,179 @@
+:root {
+  font-family: "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif;
+  font-size: 13px;
+  line-height: 1.45;
+  color: #1a1a1a;
+  background: #f0f2f5;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  min-height: 100%;
+  background: #f0f2f5;
+}
+
+.paste-page {
+  max-width: 1200px;
+  margin: 0 auto;
+  padding: 16px 16px 40px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.paste-page-bar {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.paste-page-bar h1 {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 700;
+  color: #1d2129;
+}
+
+.paste-home-link {
+  font-size: 13px;
+  color: #165dff;
+  text-decoration: none;
+}
+
+.paste-home-link:hover {
+  text-decoration: underline;
+}
+
+.toolbar-muted {
+  margin: 0;
+  color: #86909c;
+  font-size: 12px;
+}
+
+button {
+  padding: 6px 12px;
+  border-radius: 6px;
+  border: 1px solid #c9cdd4;
+  background: #fff;
+  cursor: pointer;
+  font: inherit;
+}
+
+button:hover:not(:disabled) {
+  background: #f7f8fa;
+}
+
+button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+button.primary {
+  background: #1664ff;
+  color: #fff;
+  border-color: #1664ff;
+}
+
+button.primary:hover:not(:disabled) {
+  background: #1253d6;
+}
+
+.paste-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.paste-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.paste-label {
+  font-size: 13px;
+  font-weight: 600;
+  color: #4e5969;
+}
+
+.paste-image-box {
+  width: 100%;
+  min-height: 72px;
+  resize: vertical;
+  font-family: inherit;
+  font-size: 13px;
+  padding: 10px 12px;
+  border: 1px solid #e5e6eb;
+  border-radius: 8px;
+  background: #fafbfc;
+}
+
+.paste-subhead {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.paste-empty {
+  padding: 8px 0;
+}
+
+.paste-board {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: 12px;
+  align-items: start;
+}
+
+.paste-card {
+  border: 1px solid #e5e6eb;
+  border-radius: 8px;
+  padding: 8px;
+  background: #fafbfc;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.paste-card--text .paste-text-body {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 280px;
+  overflow: auto;
+}
+
+.paste-preview {
+  width: 100%;
+  max-height: 220px;
+  object-fit: contain;
+  border: 1px solid #e5e6eb;
+  border-radius: 6px;
+  background: #f7f8fa;
+}
+
+.paste-card-name {
+  word-break: break-all;
+}
+
+.paste-card-meta {
+  font-size: 11px;
+}
+
+.paste-card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}

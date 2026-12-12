@@ -28,6 +28,7 @@ function formatDate(ms: number): string {
 function repoLabel(repo: string): string {
   if (repo === "mech_video_build") return "机械原理讲解";
   if (repo === "phil_video_build") return "数学精讲";
+  if (repo === "daily_quiz") return "每日两题（本地）";
   if (repo === "online") return "在线视频";
   return repo;
 }
@@ -76,7 +77,12 @@ export default function MathVideosPage() {
     setLoading(true);
     try {
       const data = await fetchMathVideoList();
-      setItems(data.items);
+      const dailyMerged = /^(m1|mm1)\.mp4$/i;
+      setItems(
+        data.items.filter(
+          (it) => it.repo !== "daily_quiz" || dailyMerged.test(it.file),
+        ),
+      );
       setHint("");
     } catch (e) {
       setHint(`读取 /api/teaching-videos 失败：${e instanceof Error ? e.message : String(e)}`);
@@ -100,7 +106,9 @@ export default function MathVideosPage() {
     );
   }, [items, search]);
 
-  /** 按仓库分组展示（数学 / 机械原理），组内按时间倒序 */
+  const REPO_ORDER = ["daily_quiz", "phil_video_build", "mech_video_build", "mech_course_3d", "online"];
+
+  /** 按仓库分组展示，组内按时间倒序 */
   const groups = useMemo(() => {
     const map = new Map<string, MathVideoItem[]>();
     for (const it of filtered) {
@@ -108,7 +116,14 @@ export default function MathVideosPage() {
       if (list) list.push(it);
       else map.set(it.repo, [it]);
     }
-    return [...map.entries()];
+    for (const list of map.values()) {
+      list.sort((a, b) => b.mtimeMs - a.mtimeMs);
+    }
+    return [...map.entries()].sort((a, b) => {
+      const ia = REPO_ORDER.indexOf(a[0]);
+      const ib = REPO_ORDER.indexOf(b[0]);
+      return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib);
+    });
   }, [filtered]);
 
   const selected = useMemo(

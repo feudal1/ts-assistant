@@ -1,0 +1,195 @@
+:root {
+  font-family: "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif;
+  font-size: 13px;
+  line-height: 1.45;
+  color: #1a1a1a;
+  background: #f6f8fa;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  min-height: 100%;
+}
+
+.formula-page {
+  max-width: 1060px;
+  margin: 0 auto;
+  padding: 16px 16px 48px;
+}
+
+.formula-bar {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.formula-bar h1 {
+  margin: 0;
+  font-size: 22px;
+}
+
+.formula-home-link {
+  color: #165dff;
+  text-decoration: none;
+  font-size: 13px;
+}
+
+.formula-home-link:hover {
+  text-decoration: underline;
+}
+
+.muted {
+  color: #68758a;
+  font-size: 12px;
+  margin: 6px 0;
+}
+
+.formula-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 10px 0;
+}
+
+button,
+.pill {
+  font: inherit;
+  font-size: 12px;
+  padding: 7px 12px;
+  border-radius: 999px;
+  border: 1px solid #c9cdd4;
+  background: #fff;
+  cursor: pointer;
+}
+
+button.primary {
+  background: #1664ff;
+  color: #fff;
+  border-color: #1664ff;
+}
+
+button.book-active {
+  color: #fff;
+}
+
+.formula-search-wrap {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: rgba(246, 248, 250, 0.96);
+  padding: 8px 0;
+  backdrop-filter: blur(4px);
+}
+
+#searchInput {
+  width: 100%;
+  font: inherit;
+  font-size: 14px;
+  padding: 11px 14px;
+  border-radius: 12px;
+  border: 1px solid #d0d7e2;
+}
+
+.formula-jump {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 8px 0 14px;
+}
+
+.formula-jump a {
+  font-size: 12px;
+  text-decoration: none;
+  border: 1px solid #d0d7e2;
+  border-radius: 999px;
+  padding: 4px 9px;
+  background: #fff;
+}
+
+.formula-section {
+  margin-bottom: 14px;
+  background: #fff;
+  border: 1px solid #e0e6ed;
+  border-radius: 14px;
+  overflow: hidden;
+}
+
+.formula-section-head {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 14px;
+  border: none;
+  background: #fff;
+  font: inherit;
+  cursor: pointer;
+  text-align: left;
+}
+
+.formula-section-head strong {
+  flex: 1;
+}
+
+.formula-items {
+  padding: 0 14px 12px;
+}
+
+.formula-item {
+  border-top: 1px solid #edf0f4;
+  padding: 11px 0;
+}
+
+.formula-item-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.formula-item-head strong {
+  font-size: 14px;
+}
+
+.formula-item-head .sp {
+  flex: 1;
+}
+
+.formula-math {
+  overflow-x: auto;
+  padding: 4px 0;
+}
+
+.formula-empty {
+  text-align: center;
+  padding: 34px 18px;
+  background: #fff;
+  border-radius: 12px;
+  color: #7b8798;
+}
+
+.formula-footer {
+  margin-top: 20px;
+}
+
+@media print {
+  .formula-toolbar,
+  .formula-search-wrap,
+  .formula-jump,
+  .formula-home-link,
+  .formula-item-head button {
+    display: none !important;
+  }
+  .formula-section {
+    break-inside: avoid;
+  }
+  .formula-items {
+    display: block !important;
+  }
+}

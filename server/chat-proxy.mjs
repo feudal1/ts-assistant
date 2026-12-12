@@ -22,6 +22,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { casWrite } from "./revStore.mjs";
 import { handleBiliHd } from "./biliHdMux.mjs";
 import { handleHlsPrefetch } from "./hlsPrefetch.mjs";
+import { handleBmddmVod } from "./bmddmVod.mjs";
 let handleFeudal3dApi = async () => false;
 try {
   ({ handleFeudal3dApi } = await import("../../feudal3d/server/feudalApi.mjs"));
@@ -38,10 +39,15 @@ import { handleTeacher } from "./feudalworldTeacher.mjs";
 import { ensureDshWeb } from "./dshWeb.mjs";
 import { ensureStockWeb } from "./stockWeb.mjs";
 import { ensureLazy3dWeb } from "./lazy3dWeb.mjs";
+import { ensureJlc3dWeb } from "./jlc3dWeb.mjs";
 import { ensureMariLinearWeb } from "./mariLinearWeb.mjs";
 import { ensureDevinDashboard, proxyDevinDashboard } from "./devinDashboardWeb.mjs";
+import { ensureCursorDashboard, proxyCursorDashboard } from "./cursorDashboardWeb.mjs";
+import { ensureOpenCodeDashboard, proxyOpenCodeDashboard } from "./opencodeDashboardWeb.mjs";
 import { handleKancolleFleet } from "./kancolleFleet.mjs";
+import { getCursorQuotaForTaskbar } from "./cursorQuota.mjs";
 import { ensureDufsWeb } from "./dufsWeb.mjs";
+import { gakumasAccelStatus, startGakumasAccel } from "./gakumasAccel.mjs";
 import { handleChatLite, handleChatLiteCapture, handleChatLiteHistory } from "./chatLiteHarness.mjs";
 import dotenv from "dotenv";
 import { XMLParser } from "fast-xml-parser";
@@ -6040,7 +6046,9 @@ const server = createServer(async (req, res) => {
   if (await handleSimpleRobot(req, res)) return;
   if (await handleGameBuddy(req, res)) return;
   if (await handleDevinAgent(req, res)) return;
+  if (await handleBuildAgent(req, res)) return;
   if (await handleBiliMsg(req, res)) return;
+  if (await handleEmail163(req, res)) return;
   if (await handleIfreeTodo(req, res)) return;
   if (await handleRadarTeach(req, res)) return;
   if (req.method === "OPTIONS") {
@@ -6766,6 +6774,27 @@ const server = createServer(async (req, res) => {
     return;
   }
 
+  // 菜单「学园偶像大师加速」：拉起主仓库 tools/game-accel/GakumasAccel.bat，
+  // 代理只注入游戏那一个进程（bat 里自己探测本地代理端口），其他应用不代理。
+  const gakumasPath = String(req.url || "").split(/[?#]/)[0];
+  if (gakumasPath === "/api/gakumas-accel/start" && req.method === "POST") {
+    try {
+      const result = startGakumasAccel();
+      json(res, result.ok ? 200 : 500, result);
+    } catch (err) {
+      json(res, 500, { ok: false, message: err instanceof Error ? err.message : String(err) });
+    }
+    return;
+  }
+  if (gakumasPath === "/api/gakumas-accel/status" && req.method === "GET") {
+    try {
+      json(res, 200, gakumasAccelStatus());
+    } catch (err) {
+      json(res, 500, { ok: false, message: err instanceof Error ? err.message : String(err) });
+    }
+    return;
+  }
+
   // 菜单「股票模拟」：5174 未响应时后台拉起 stock-sim-qqbot/web 的 vite，就绪后由页面打开。
   const stockWebPath = String(req.url || "").split(/[?#]/)[0];
   if (stockWebPath === "/api/stock-web" && (req.method === "POST" || req.method === "GET")) {
@@ -6798,7 +6827,23 @@ const server = createServer(async (req, res) => {
     return;
   }
 
-  // 菜单「玛丽线代」：8899 未响应时后台拉起 media/linear_algebra_mari/server.mjs，就绪后由页面打开。
+  // 菜单「机电工坊3D」：8898 未响应时后台拉起 python-tools/jlc3d/serve.py，就绪后由页面打开。
+  const jlc3dWebPath = String(req.url || "").split(/[?#]/)[0];
+  if (jlc3dWebPath === "/api/jlc3d-web" && (req.method === "POST" || req.method === "GET")) {
+    try {
+      const result = await ensureJlc3dWeb();
+      json(res, result.ok ? 200 : 500, result);
+    } catch (err) {
+      json(res, 500, {
+        ok: false,
+        url: "http://127.0.0.1:8898",
+        message: err instanceof Error ? err.message : String(err),
+      });
+    }
+    return;
+  }
+
+  // 菜单「换声网课」：8899 未响应时后台拉起 media/linear_algebra_mari/server.mjs，就绪后由页面打开。
   const mariLinearWebPath = String(req.url || "").split(/[?#]/)[0];
   if (mariLinearWebPath === "/api/mari-linear-web" && (req.method === "POST" || req.method === "GET")) {
     try {
@@ -6846,6 +6891,123 @@ const server = createServer(async (req, res) => {
       json(res, 500, {
         ok: false,
         url: "http://127.0.0.1:8817",
+        message: err instanceof Error ? err.message : String(err),
+      });
+    }
+    return;
+  }
+
+  const cursorDashboardPath = String(req.url || "").split(/[?#]/)[0];
+  if (cursorDashboardPath === "/cursor-dashboard-proxy") {
+    res.writeHead(302, { Location: "/cursor-dashboard-proxy/" });
+    res.end();
+    return;
+  }
+  if (cursorDashboardPath.startsWith("/cursor-dashboard-proxy/")) {
+    try {
+      const result = await ensureCursorDashboard();
+      if (!result.ok) {
+        json(res, 500, result);
+        return;
+      }
+      proxyCursorDashboard(req, res);
+    } catch (err) {
+      json(res, 500, {
+        ok: false,
+        url: "http://127.0.0.1:8818",
+        message: err instanceof Error ? err.message : String(err),
+      });
+    }
+    return;
+  }
+  if (cursorDashboardPath === "/api/cursor-dashboard" && (req.method === "POST" || req.method === "GET")) {
+    try {
+      const result = await ensureCursorDashboard();
+      json(res, result.ok ? 200 : 500, result);
+    } catch (err) {
+      json(res, 500, {
+        ok: false,
+        url: "http://127.0.0.1:8818",
+        message: err instanceof Error ? err.message : String(err),
+      });
+    }
+    return;
+  }
+
+  const opencodeDashboardPath = String(req.url || "").split(/[?#]/)[0];
+  if (opencodeDashboardPath === "/opencode-dashboard-proxy") {
+    res.writeHead(302, { Location: "/opencode-dashboard-proxy/" });
+    res.end();
+    return;
+  }
+  if (opencodeDashboardPath.startsWith("/opencode-dashboard-proxy/")) {
+    try {
+      const result = await ensureOpenCodeDashboard();
+      if (!result.ok) {
+        json(res, 500, result);
+        return;
+      }
+      proxyOpenCodeDashboard(req, res);
+    } catch (err) {
+      json(res, 500, {
+        ok: false,
+        url: "http://127.0.0.1:8819",
+        message: err instanceof Error ? err.message : String(err),
+      });
+    }
+    return;
+  }
+  if (opencodeDashboardPath === "/api/opencode-dashboard" && (req.method === "POST" || req.method === "GET")) {
+    try {
+      const result = await ensureOpenCodeDashboard();
+      json(res, result.ok ? 200 : 500, result);
+    } catch (err) {
+      json(res, 500, {
+        ok: false,
+        url: "http://127.0.0.1:8819",
+        message: err instanceof Error ? err.message : String(err),
+      });
+    }
+    return;
+  }
+
+  // 菜单「Build」：与 Cursor 共用 cursor-dashboard（Grok Build / Cursor Agent 同源会话）
+  const buildDashboardPath = String(req.url || "").split(/[?#]/)[0];
+  if (buildDashboardPath === "/build-dashboard-proxy") {
+    res.writeHead(302, { Location: "/build-dashboard-proxy/" });
+    res.end();
+    return;
+  }
+  if (buildDashboardPath.startsWith("/build-dashboard-proxy/")) {
+    try {
+      const result = await ensureCursorDashboard();
+      if (!result.ok) {
+        json(res, 500, result);
+        return;
+      }
+      const orig = req.url || "";
+      req.url = orig.replace("/build-dashboard-proxy", "/cursor-dashboard-proxy");
+      proxyCursorDashboard(req, res);
+    } catch (err) {
+      json(res, 500, {
+        ok: false,
+        url: "http://127.0.0.1:8818",
+        message: err instanceof Error ? err.message : String(err),
+      });
+    }
+    return;
+  }
+  if (buildDashboardPath === "/api/build-dashboard" && (req.method === "POST" || req.method === "GET")) {
+    try {
+      const result = await ensureCursorDashboard();
+      const payload = result.ok
+        ? { ...result, message: ((result.message || "").replace("Cursor", "Build") || "Build 会话总览已就绪") }
+        : result;
+      json(res, result.ok ? 200 : 500, payload);
+    } catch (err) {
+      json(res, 500, {
+        ok: false,
+        url: "http://127.0.0.1:8818",
         message: err instanceof Error ? err.message : String(err),
       });
     }
@@ -7328,6 +7490,15 @@ const server = createServer(async (req, res) => {
     return;
   }
 
+  if (req.method === "GET" && req.url === "/api/cursor-quota") {
+    try {
+      json(res, 200, await getCursorQuotaForTaskbar());
+    } catch (err) {
+      text(res, 500, err instanceof Error ? err.message : String(err));
+    }
+    return;
+  }
+
   if (req.method === "POST" && req.url === "/api/taskbar-notify") {
     try {
       const body = await readJsonBody(req);
@@ -7747,6 +7918,41 @@ const server = createServer(async (req, res) => {
           await collect(root, path.join(root.dir, ent.name), ent.name);
         }
       }
+      /** 每日两题本地成片：只列合并片 m1/m2/mm1/mm2（题面+讲解同文件），不暴露 q/a/mq/ma */
+      const phil = mathVideoRepoRoots().find((r) => r.name === "phil_video_build");
+      const dailyRoot = phil ? path.join(phil.dir, "_quiz", "daily") : "";
+      const DAILY_MERGED_ONLY = [
+        { file: "m1.mp4", title: (mmdd) => `[${mmdd}] 数学` },
+        { file: "mm1.mp4", title: (mmdd) => `[${mmdd}] 机械` },
+      ];
+      if (dailyRoot && existsSync(dailyRoot)) {
+        let dates = [];
+        try {
+          dates = await fs.readdir(dailyRoot, { withFileTypes: true });
+        } catch { /* 无目录 */ }
+        for (const ent of dates) {
+          if (!ent.isDirectory() || !/^\d{4}-\d{2}-\d{2}$/.test(ent.name)) continue;
+          const dayDir = path.join(dailyRoot, ent.name);
+          const mmdd = ent.name.slice(5);
+          for (const spec of DAILY_MERGED_ONLY) {
+            const full = path.join(dayDir, spec.file);
+            try {
+              const st = await fs.stat(full);
+              if (!st.isFile()) continue;
+              const rel = path.relative(phil.dir, full).replace(/\\/g, "/");
+              items.push({
+                id: `phil_video_build/${rel}`,
+                repo: "daily_quiz",
+                lesson: ent.name,
+                file: spec.file,
+                title: spec.title(mmdd),
+                size: st.size,
+                mtimeMs: st.mtimeMs,
+              });
+            } catch { /* 该日无此题成片 */ }
+          }
+        }
+      }
       items.push(...(await loadMathVideosOnline()));
       items.sort((a, b) => b.mtimeMs - a.mtimeMs);
       json(res, 200, { ok: true, items });
@@ -7873,6 +8079,8 @@ const server = createServer(async (req, res) => {
   }
 
   // TVPlay B站高清：登录 cookie 解析 dash 1080p，ffmpeg 实时混流成 fmp4 喂老电视 MediaPlayer
+  if (await handleBmddmVod(req, res, pathname, json)) return;
+
   if (await handleBiliHd(req, res, pathname)) return;
 
   // TVPlay HLS 预取加速：采集站 CDN 单连接限速，并行预取分片进内存再按序喂电视
@@ -7942,6 +8150,15 @@ const server = createServer(async (req, res) => {
     }
     return;
   }
+  if (req.method === "POST" && pathname === "/api/daily-quiz/start") {
+    try {
+      const { startDailyQuiz } = await import("./dailyQuiz.mjs");
+      json(res, 200, await startDailyQuiz());
+    } catch (err) {
+      json(res, 500, { ok: false, message: err instanceof Error ? err.message : String(err) });
+    }
+    return;
+  }
   if (req.method === "POST" && pathname === "/api/daily-quiz/result") {
     try {
       const body = await readJsonBody(req);
@@ -7956,7 +8173,14 @@ const server = createServer(async (req, res) => {
     try {
       const body = await readJsonBody(req);
       const { narrateDailyQuiz } = await import("./dailyQuiz.mjs");
-      json(res, 200, await narrateDailyQuiz(body?.index, body?.date, body?.subject, body?.force));
+      if (body?.realignZh) {
+        const { realignDailyQuizZh } = await import("./dailyQuiz.mjs");
+        json(res, 200, await realignDailyQuizZh(body?.index, body?.date, body?.subject));
+        return;
+      }
+      json(res, 200, await narrateDailyQuiz(
+        body?.index, body?.date, body?.subject, body?.force, body?.extraUser,
+      ));
     } catch (err) {
       json(res, 500, { ok: false, message: err instanceof Error ? err.message : String(err) });
     }
@@ -10231,8 +10455,8 @@ server.listen(PORT, HOST, () => {
     `chat proxy: http://127.0.0.1:${PORT}/api/chat  listen=${HOST}:${PORT}  ReAct: on  image-vector: /api/image-vector${lanHint}`,
   );
   startHinaStoryListener();
-  // 游戏进程看守：受支持的游戏在跑就拉起 game-buddy，游戏退出自动退出（闲时
-  // 手动控制仍走任务栏 start/stop）
+  // 陪玩主进程常驻（--boot，主动节奏默认关）；游戏看守仅补缺 / 关看守拉起的实例
+  void ensureGameBuddyMainProcess();
   startGameBuddyWatcher();
   // Ctrl+Alt+G 离线热键桩：陪玩没跑时按下热键自动拉起并弹对话窗
   startGameBuddyHotkeyStub();
@@ -10241,6 +10465,7 @@ server.listen(PORT, HOST, () => {
   // B站私信/回复/艾特监听：有新消息 → 8796 bili_msg → 陪玩字幕+朗读提醒，
   // 同时投任务栏铃铛队列（onTaskbarNotice → /api/taskbar-notify）
   startBiliMsgWatcher({ onTaskbarNotice: appendTaskbarNotice });
+  startEmail163Watcher({ onTaskbarNotice: appendTaskbarNotice });
   // ifree 待办页：每天 FTP 读一次 feudal.ifree.page/todo，有内容投任务栏铃铛
   startIfreeTodoWatcher({
     onTaskbarNotice: appendTaskbarNotice,
@@ -10345,9 +10570,11 @@ import { handleMusicRoom } from "./musicRoom.mjs";
 import { handleCoursePicker } from "./coursePicker.mjs";
 import { handleMechVideoWatch } from "./mechVideoWatch.mjs";
 import { handleSimpleRobot } from "./simpleRobot.mjs";
-import { handleGameBuddy, startGameBuddyWatcher, startGameBuddyHotkeyStub, startGameBuddyDevinWatch } from "./gameBuddy.mjs";
+import { handleGameBuddy, ensureGameBuddyMainProcess, startGameBuddyWatcher, startGameBuddyHotkeyStub, startGameBuddyDevinWatch } from "./gameBuddy.mjs";
 import { handleDevinAgent } from "./devinAgent.mjs";
+import { handleBuildAgent } from "./buildAgent.mjs";
 import { handleBiliMsg, startBiliMsgWatcher } from "./biliMsg.mjs";
+import { handleEmail163, startEmail163Watcher } from "./email163Msg.mjs";
 import { handleIfreeTodo, startIfreeTodoWatcher } from "./ifreeTodo.mjs";
 import { startIfreeTodoTaskWatcher } from "./ifreeTodoTask.mjs";
 import { handleRadarTeach } from "./radarTeachControl.mjs";

@@ -29,6 +29,12 @@
     "sync:lan": "node scripts/sync-lan-gist.mjs",
     "sync:lan:watch": "node scripts/sync-lan-gist.mjs --watch",
     "deploy:ifree-index": "node scripts/deploy-ifree-index.mjs",
+    "deploy:ifree-content-paste": "node scripts/deploy-ifree-content-paste.mjs",
+    "deploy:ifree-pc-monitor": "node scripts/deploy-ifree-pc-monitor.mjs",
+    "export:ifree-static": "tsx scripts/export-ifree-static-data.mts",
+    "deploy:ifree-kaoyan-formula": "node scripts/deploy-ifree-kaoyan-formula.mjs",
+    "deploy:ifree-ai-model-price": "node scripts/deploy-ifree-ai-model-price.mjs",
+    "deploy:ifree-feudal3d-release": "node scripts/deploy-ifree-feudal3d-release.mjs",
     "exe:feudalworld": "node scripts/build-web.mjs && node scripts/build-feudalworld-exe.mjs"
   },
   "dependencies": {
@@ -51,7 +57,9 @@
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
     "react-markdown": "^10.1.0",
+    "rehype-katex": "^7.0.1",
     "remark-gfm": "^4.0.1",
+    "remark-math": "^6.0.0",
     "sql.js": "^1.14.1",
     "three": "^0.185.1",
     "three-stdlib": "^2.36.1"

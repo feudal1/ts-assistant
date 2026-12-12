@@ -1,8 +1,11 @@
-import { requestRootTab } from "./rootTabs";
 import type { KaoyanFormulaBook } from "./kaoyanFormulaData";
 
 export const KAOYAN_FORMULA_BOOK_KEY = "kaoyan-formula-book";
 export const KAOYAN_FORMULA_OPEN_EVENT = "kaoyan-formula:open";
+
+/** InfinityFree 直连公式页（与菜单「直连」一致） */
+export const KAOYAN_FORMULA_DIRECT_URL =
+  "https://feudal.ifree.page/kaoyan-formula/?v=20261207-formula1";
 
 export function readKaoyanFormulaBook(): KaoyanFormulaBook {
   try {
@@ -23,9 +26,9 @@ export function rememberKaoyanFormulaBook(book: KaoyanFormulaBook): void {
   }
 }
 
-/** 从刷题页跳到公式大全，并指定默认打开数学/机械分册 */
+/** 从刷题页打开公式大全直连页，并指定数学/机械分册 */
 export function openKaoyanFormulaBook(book: KaoyanFormulaBook): void {
   rememberKaoyanFormulaBook(book);
-  window.dispatchEvent(new CustomEvent(KAOYAN_FORMULA_OPEN_EVENT, { detail: book }));
-  requestRootTab("kaoyanFormula");
+  const url = `${KAOYAN_FORMULA_DIRECT_URL}&book=${encodeURIComponent(book)}`;
+  window.open(url, "_blank", "noopener");
 }

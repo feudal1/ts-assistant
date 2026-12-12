@@ -1,0 +1,108 @@
+:root {
+  font-family: "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif;
+  font-size: 13px;
+  line-height: 1.45;
+  color: #1a1a1a;
+  background: #f0f2f5;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  background: #f0f2f5;
+}
+
+.price-page {
+  max-width: 1100px;
+  margin: 0 auto;
+  padding: 16px 16px 40px;
+}
+
+.price-bar {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
+}
+
+.price-bar h1 {
+  margin: 0;
+  font-size: 20px;
+}
+
+.price-home-link {
+  color: #165dff;
+  text-decoration: none;
+}
+
+.muted {
+  color: #86909c;
+  font-size: 12px;
+  margin: 4px 0;
+}
+
+.price-chart-wrap {
+  background: #fff;
+  border: 1px solid #e5e6eb;
+  border-radius: 10px;
+  padding: 8px;
+  margin: 12px 0;
+  overflow-x: auto;
+}
+
+#chart {
+  width: 100%;
+  max-width: 980px;
+  height: auto;
+}
+
+.price-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 14px;
+  margin-bottom: 12px;
+}
+
+.price-legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+}
+
+.price-legend i {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  display: inline-block;
+}
+
+.price-table {
+  width: 100%;
+  border-collapse: collapse;
+  background: #fff;
+  border: 1px solid #e5e6eb;
+  border-radius: 8px;
+  overflow: hidden;
+  font-size: 12px;
+}
+
+.price-table th,
+.price-table td {
+  border-bottom: 1px solid #f0f1f5;
+  padding: 6px 10px;
+  text-align: left;
+}
+
+.price-table .num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.price-table th {
+  color: #86909c;
+  font-weight: 600;
+}

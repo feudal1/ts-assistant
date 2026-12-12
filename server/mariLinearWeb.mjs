@@ -14,12 +14,9 @@ const MARI_LINEAR_PORT = 8899;
 const READY_TIMEOUT_MS = 30_000;
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
-/** 玛丽线代播放器在 E:\media\linear_algebra_mari（server.mjs，媒体目录不进仓库）。 */
+/** 换声网课播放器 server.mjs 在 H:\media\linear_algebra_mari（成片在 H:\media\…）。 */
 function mariLinearDir() {
-  return (
-    process.env.MARI_LINEAR_DIR ||
-    path.resolve(REPO_ROOT, "..", "..", "media", "linear_algebra_mari")
-  );
+  return process.env.MARI_LINEAR_DIR || "H:\\media\\linear_algebra_mari";
 }
 
 function mariLinearLogPath() {
@@ -28,7 +25,9 @@ function mariLinearLogPath() {
   return path.join(dir, "mari-linear-web.log");
 }
 
-/** 8899 不仅要通，还得真是玛丽线代播放器页（防别的服务占位）。 */
+const VOICE_COURSE_PLAYER_TITLE = "换声网课播放器";
+
+/** 8899 不仅要通，还得真是换声网课播放器页（防别的服务占位）。 */
 async function httpReady() {
   try {
     const res = await fetch(MARI_LINEAR_URL, {
@@ -37,7 +36,10 @@ async function httpReady() {
     });
     if (!(res.status > 0 && res.status < 500)) return false;
     const text = await res.text();
-    return text.includes("玛丽线代播放器");
+    return (
+      text.includes(VOICE_COURSE_PLAYER_TITLE) ||
+      text.includes("玛丽线代播放器")
+    );
   } catch {
     return false;
   }
@@ -60,7 +62,10 @@ function startMariLinear(dir, logPath) {
         detached: true,
         windowsHide: true,
         stdio: ["ignore", outFd, outFd],
-        env: process.env,
+        env: {
+          ...process.env,
+          MARI_MEDIA_ROOT: process.env.MARI_MEDIA_ROOT || "H:\\media",
+        },
       },
     );
     child.on("error", (err) => {
@@ -82,7 +87,7 @@ function startMariLinear(dir, logPath) {
   } catch (err) {
     return {
       ok: false,
-      message: `玛丽线代播放器启动失败：${err instanceof Error ? err.message : String(err)}`,
+      message: `${VOICE_COURSE_PLAYER_TITLE}启动失败：${err instanceof Error ? err.message : String(err)}`,
       logPath,
     };
   } finally {
@@ -109,7 +114,7 @@ let pending = null;
 async function ensureMariLinearWebOnce() {
   const dir = mariLinearDir();
   if (await httpReady()) {
-    return { ok: true, started: false, url: MARI_LINEAR_URL, message: "玛丽线代播放器已在运行。" };
+    return { ok: true, started: false, url: MARI_LINEAR_URL, message: `${VOICE_COURSE_PLAYER_TITLE}已在运行。` };
   }
   if (!existsSync(path.join(dir, "server.mjs"))) {
     return {
@@ -130,10 +135,10 @@ async function ensureMariLinearWebOnce() {
       ok: false,
       started: true,
       url: MARI_LINEAR_URL,
-      message: `玛丽线代播放器已启动，但 ${READY_TIMEOUT_MS / 1000} 秒内 ${MARI_LINEAR_URL} 未就绪。日志：${logPath}`,
+      message: `${VOICE_COURSE_PLAYER_TITLE}已启动，但 ${READY_TIMEOUT_MS / 1000} 秒内 ${MARI_LINEAR_URL} 未就绪。日志：${logPath}`,
     };
   }
-  return { ok: true, started: true, url: MARI_LINEAR_URL, message: "已启动玛丽线代播放器。" };
+  return { ok: true, started: true, url: MARI_LINEAR_URL, message: `已启动${VOICE_COURSE_PLAYER_TITLE}。` };
 }
 
 export function ensureMariLinearWeb() {

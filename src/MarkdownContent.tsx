@@ -2,8 +2,12 @@ import { Children, isValidElement, type ReactNode } from "react";
 import type { AnchorHTMLAttributes, HTMLAttributes } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
+import remarkMath from "remark-math";
+import rehypeKatex from "rehype-katex";
+import "katex/dist/katex.min.css";
 import { openUrlInDefaultBrowser } from "./electronApi";
 import MermaidBlock from "./MermaidBlock";
+import { repairMathDelims } from "./mathRepair";
 
 type MarkdownContentProps = {
   markdown: string;
@@ -62,12 +66,46 @@ function MarkdownPre({
   return <pre {...props}>{children}</pre>;
 }
 
+/** remark-math 要求块级 $$ 前后有空行并独占行 */
+function stabilizeDollarDisplayMath(markdown: string): string {
+  const chunks = markdown.split(/(```[\s\S]*?```)/g);
+  return chunks
+    .map((chunk) => {
+      if (chunk.startsWith("```")) return chunk;
+      return chunk.replace(/\$\$([\s\S]*?)\$\$/g, (_m, body) => `\n\n$$\n${String(body).trim()}\n$$\n\n`);
+    })
+    .join("");
+}
+
+/** 把 \(...\)、\[...\] 转为 remark-math 认的 $ / $$（跳过围栏代码块） */
+function normalizeLatexDelimiters(markdown: string): string {
+  const fixed = repairMathDelims(markdown);
+  const chunks = fixed.split(/(```[\s\S]*?```)/g);
+  return chunks
+    .map((chunk) => {
+      if (chunk.startsWith("```")) return chunk;
+      return chunk
+        .replace(/\\\[([\s\S]*?)\\\]/g, (_, body) => `\n\n$$\n${String(body).trim()}\n$$\n\n`)
+        .replace(/\\\(([\s\S]*?)\\\)/g, (_, body) => `$${String(body).trim()}$`);
+    })
+    .join("");
+}
+
+function prepareMathMarkdown(markdown: string): string {
+  return stabilizeDollarDisplayMath(normalizeLatexDelimiters(markdown));
+}
+
 export default function MarkdownContent({ markdown, className }: MarkdownContentProps) {
   const rootClass = className ? `markdown-body ${className}` : "markdown-body";
+  const source = prepareMathMarkdown(markdown);
   return (
     <div className={rootClass}>
-      <ReactMarkdown remarkPlugins={[remarkGfm]} components={{ a: MarkdownLink, pre: MarkdownPre }}>
-        {markdown}
+      <ReactMarkdown
+        remarkPlugins={[remarkGfm, remarkMath]}
+        rehypePlugins={[rehypeKatex]}
+        components={{ a: MarkdownLink, pre: MarkdownPre }}
+      >
+        {source}
       </ReactMarkdown>
     </div>
   );

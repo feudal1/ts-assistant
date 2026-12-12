@@ -4,6 +4,7 @@ import {
   fetchDailyQuiz,
   fetchDailyBiliLink,
   postDailyQuizResult,
+  startDailyQuiz,
   quizSegmentUrl,
   type DailyQuizDay,
   type DailyQuizQuestion,
@@ -18,6 +19,7 @@ import {
 
 type Phase =
   | { kind: "loading" }
+  | { kind: "idle" } // 今日尚未出题，先消化
   | { kind: "generating" } // 服务端后台出题中，轮询等落盘
   | { kind: "error"; message: string }
   | { kind: "start" } // 点击开始（浏览器要手势才放声音）
@@ -77,10 +79,23 @@ export default function DailyQuizPage() {
   const applyDay = useCallback((d: DailyQuizDay) => {
     setDay(d);
     if (d.pending) setPhase({ kind: "generating" });
+    else if (d.awaitingStart) setPhase({ kind: "idle" });
     else if (d.error || !d.questions.length)
       setPhase({ kind: "error", message: d.error || "今天没抽到题" });
     else setPhase(d.done ? { kind: "finish" } : { kind: "start" });
   }, []);
+
+  const onStartToday = useCallback(() => {
+    setPhase({ kind: "generating" });
+    startDailyQuiz()
+      .then(() => fetchDailyQuiz().then(applyDay))
+      .catch((e) =>
+        setPhase({
+          kind: "error",
+          message: e instanceof Error ? e.message : String(e),
+        }),
+      );
+  }, [applyDay]);
 
   useEffect(() => {
     fetchDailyQuiz()
@@ -223,10 +238,24 @@ export default function DailyQuizPage() {
           <div style={OVERLAY}>
             <span style={{ fontSize: 15 }}>读取今日题目…</span>
           </div>
+        ) : phase.kind === "idle" ? (
+          <div style={OVERLAY}>
+            <div style={{ fontSize: 22, fontWeight: 700 }}>今日题还没出</div>
+            <div style={{ fontSize: 14, color: "#b0b8cc", maxWidth: 420, lineHeight: 1.7 }}>
+              先复习消化昨天的内容；准备好了再点开始，玛丽才会出今天的一题。
+            </div>
+            <button
+              type="button"
+              onClick={onStartToday}
+              style={{ ...BTN, marginTop: 12, background: "#e3b97e", color: "#20180c", fontSize: 17 }}
+            >
+              开始今日一题
+            </button>
+          </div>
         ) : phase.kind === "generating" ? (
           <div style={OVERLAY}>
             <div style={{ fontSize: 20, fontWeight: 700 }}>玛丽正在出题…</div>
-            <div style={{ fontSize: 13, color: "#b0b8cc" }}>AI 现场出两道中等题，可能要等一两分钟</div>
+            <div style={{ fontSize: 13, color: "#b0b8cc" }}>AI 现场出一道简单题，可能要等一两分钟</div>
           </div>
         ) : phase.kind === "error" ? (
           <div style={OVERLAY}>
@@ -237,8 +266,8 @@ export default function DailyQuizPage() {
           </div>
         ) : phase.kind === "start" ? (
           <div style={OVERLAY}>
-            <div style={{ fontSize: 24, fontWeight: 700 }}>今日两题</div>
-            <div style={{ fontSize: 13, color: "#b0b8cc" }}>中等难度 · 做完看视频反馈</div>
+            <div style={{ fontSize: 24, fontWeight: 700 }}>今日一题</div>
+            <div style={{ fontSize: 13, color: "#b0b8cc" }}>简单题 · 做完可看讲解视频</div>
             <button
               type="button"
               onClick={() => startQuestion(Math.max(0, firstOpen))}

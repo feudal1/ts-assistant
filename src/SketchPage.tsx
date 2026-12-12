@@ -7,6 +7,7 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from "react";
 import SketchReferencePanel, { REF_PANEL_MIN_WIDTH, type SketchRef } from "./SketchReferencePanel";
+import { getChatProxyOrigin } from "./chatProxyUrl";
 import {
   activeLayer,
   cloneDoc,
@@ -1062,9 +1063,34 @@ export default function SketchPage() {
       await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
       systemClipAtRef.current = Date.now();
       setStatus("已复制图片到剪贴板");
+      return;
     } catch {
-      setStatus("当前环境不能写入剪贴板图片");
+      // 浏览器不支持写剪贴板图片（非安全上下文 / Firefox），改走电脑接口
     }
+    try {
+      const res = await fetch(`${getChatProxyOrigin()}/api/clipboard-image`, {
+        method: "POST",
+        headers: { "Content-Type": "image/png" },
+        body: blob,
+      });
+      const data = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
+      if (res.ok && data.ok) {
+        systemClipAtRef.current = Date.now();
+        setStatus("已通过电脑接口复制图片到剪贴板");
+        return;
+      }
+      setStatus(`复制图片失败：${data.error || `接口返回 ${res.status}`}`);
+      return;
+    } catch {
+      // 电脑接口也不可达（比如手机离线用）→ 下载兜底
+    }
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `sketch-${Date.now()}.png`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 10_000);
+    setStatus("剪贴板不可用，已改为下载 PNG 文件");
   }, []);
 
   const copySelection = useCallback(() => {

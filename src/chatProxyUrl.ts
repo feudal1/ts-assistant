@@ -360,7 +360,7 @@ export function getGameBuddyActivityApiUrl(): string {
   return `${getChatProxyOrigin()}/api/game-buddy/activity`;
 }
 
-/** 任务栏「陪玩程序」键：POST 拉起整个 game-buddy 进程（chat-proxy → ../game-buddy/start-on-boot.ps1） */
+/** 兜底拉起 game-buddy 主进程（chat-proxy → start-on-boot.ps1 --boot）；任务栏「AI陪玩」不负责调这个 */
 export function getGameBuddyStartApiUrl(): string {
   return `${getChatProxyOrigin()}/api/game-buddy/start`;
 }
@@ -387,6 +387,11 @@ export function getGameBuddyChatHistoryApiUrl(params?: { source?: string; limit?
 /** 任务栏提示队列：GET 列出 / POST {text} 入队 / DELETE ?id= 消掉一条（外部事件如打印完成也往这里投） */
 export function getTaskbarNotifyApiUrl(id?: string): string {
   return `${getChatProxyOrigin()}/api/taskbar-notify${id ? `?id=${encodeURIComponent(id)}` : ""}`;
+}
+
+/** 任务栏 Cursor 套餐用量（与 IDE Usage summary「total usage」% 对齐） */
+export function getCursorQuotaApiUrl(): string {
+  return `${getChatProxyOrigin()}/api/cursor-quota`;
 }
 
 export function getBomTunnelStatusApiUrl(): string {

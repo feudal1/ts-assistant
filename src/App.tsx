@@ -4,6 +4,10 @@ import { useFleetHeartbeat } from "./fleetMachinesApi";
 
 const AiChatLitePage = lazy(() => import("./AiChatLitePage"));
 const DevinDashboardPage = lazy(() => import("./DevinDashboardPage"));
+const CursorDashboardPage = lazy(() => import("./CursorDashboardPage"));
+const OpenCodeDashboardPage = lazy(() => import("./OpenCodeDashboardPage"));
+const BuildDashboardPage = lazy(() => import("./BuildDashboardPage"));
+const BuildCliPage = lazy(() => import("./BuildCliPage"));
 const DevinCliPage = lazy(() => import("./DevinCliPage"));
 const YesterdayReviewPage = lazy(() => import("./YesterdayReviewPage"));
 const ArxivReaderPage = lazy(() => import("./ArxivReaderPage"));
@@ -438,6 +442,9 @@ export default function App() {
   const isGithubTab = tab === "github";
   const isFileBrowserTab = tab === "fileBrowser";
   const isDevinDashboardTab = tab === "devinDashboard";
+  const isCursorDashboardTab = tab === "cursorDashboard";
+  const isOpenCodeDashboardTab = tab === "opencodeDashboard";
+  const isBuildDashboardTab = tab === "buildDashboard";
 
   useEffect(() => {
     ensureSwCommandAiBatchSchedulerStarted();
@@ -537,7 +544,7 @@ export default function App() {
                   ? "root-main root-main--github-tab"
                   : isFileBrowserTab
                     ? "root-main root-main--file-browser-tab"
-                    : isDevinDashboardTab
+                    : isDevinDashboardTab || isCursorDashboardTab || isOpenCodeDashboardTab || isBuildDashboardTab
                       ? "root-main root-main--devin-dashboard-tab"
                       : "root-main";
 
@@ -548,6 +555,14 @@ export default function App() {
       <AiChatLitePage />
     ) : tab === "devinDashboard" ? (
       <DevinDashboardPage />
+    ) : tab === "cursorDashboard" ? (
+      <CursorDashboardPage />
+    ) : tab === "opencodeDashboard" ? (
+      <OpenCodeDashboardPage />
+    ) : tab === "buildDashboard" ? (
+      <BuildDashboardPage />
+    ) : tab === "buildCli" ? (
+      <BuildCliPage />
     ) : tab === "devinCli" ? (
       <DevinCliPage />
     ) : tab === "workflowHall" ? (

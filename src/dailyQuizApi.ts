@@ -22,6 +22,8 @@ export type DailyQuizDay = {
   done: boolean;
   /** true=服务端正在后台出题，前端隔几秒重拉 */
   pending?: boolean;
+  /** true=今天还没点「开始」，不自动出题 */
+  awaitingStart?: boolean;
   /** 出题彻底失败时的提示（questions 为空） */
   error?: string;
   questions: DailyQuizQuestion[];
@@ -30,6 +32,18 @@ export type DailyQuizDay = {
 
 export async function fetchDailyQuiz(): Promise<DailyQuizDay> {
   const res = await fetchChatApi("/api/daily-quiz", { cache: "no-store" });
+  const data = (await res.json()) as DailyQuizDay;
+  if (!res.ok || !data.ok) throw new Error(data.message || `HTTP ${res.status}`);
+  return data;
+}
+
+/** 消化好了再出今日题（会进入 pending，前端继续轮询 fetchDailyQuiz）。 */
+export async function startDailyQuiz(): Promise<DailyQuizDay> {
+  const res = await fetchChatApi("/api/daily-quiz/start", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: "{}",
+  });
   const data = (await res.json()) as DailyQuizDay;
   if (!res.ok || !data.ok) throw new Error(data.message || `HTTP ${res.status}`);
   return data;

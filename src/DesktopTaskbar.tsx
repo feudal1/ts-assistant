@@ -9,6 +9,7 @@ import {
   getGameBuddyIdleLookApiUrl,
   getGameBuddyStopApiUrl,
   getTaskbarNotifyApiUrl,
+  getCursorQuotaApiUrl,
 } from "./chatProxyUrl";
 import type {
   TaskbarBattery,
@@ -750,6 +751,39 @@ type BuddyStatus = {
 
 const IDLE_CAM_POLL_MS = 15000;
 
+type TaskbarCursorQuota = {
+  ok: boolean;
+  /** 已用 %（与账单 total usage 一致） */
+  percent: number;
+  remainingPercent: number;
+  tip: string;
+  error?: string;
+};
+
+/** 任务栏 Cursor 额度条：5s 轮询 chat-proxy（与内存条节奏一致） */
+function useTaskbarCursorQuota() {
+  const [quota, setQuota] = useState<TaskbarCursorQuota | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    const load = async () => {
+      try {
+        const res = await fetch(getCursorQuotaApiUrl(), { cache: "no-store" });
+        const row = (await res.json()) as TaskbarCursorQuota;
+        if (!cancelled) setQuota(row);
+      } catch {
+        if (!cancelled) setQuota(null);
+      }
+    };
+    void load();
+    const timer = window.setInterval(() => void load(), 5_000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, []);
+  return quota;
+}
+
 function formatCountdown(ms: number): string {
   const s = Math.max(0, Math.floor(ms / 1000));
   return `${Math.floor(s / 60)}:${pad2(s % 60)}`;
@@ -767,7 +801,7 @@ function formatGapLong(sec: number): string {
 
 /**
  * 陪玩三行菜单项的共享状态：15s 轮询 idle-cam + 操作回读。
- * - 「AI陪玩」开/关：关 = AI 不主动说话（游戏里巡视 + 闲时看一眼都停），热键照常
+ * - 「AI陪玩」开/关：只切主动节奏（游戏里巡视 + 闲时看一眼）；不负责拉起/退出主进程，热键照常
  * - 「活跃度」：当前多少分钟主动看一眼/说一句（游戏里巡视和闲时看一眼共用一条节奏：游戏里按这轮
  *   间隔里你有没有说话调频、闲时按摄像头在不在你，有则 ÷2、无则 ×2、第一次变化回 20 分钟并自动切「中」挡）
  * - 「AI下次唤醒」倒计时：下次到点（游戏中 = 截屏 + 摄像头；离线 = 转头摄像头）
@@ -810,10 +844,11 @@ function useBuddyStatus() {
     if (toggling || !status?.online) return;
     setToggling(true);
     try {
+      const turnOn = status.ai_buddy === false;
       await fetch(getGameBuddyAiBuddyApiUrl(), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ on: status.ai_buddy === false }),
+        body: JSON.stringify({ on: turnOn }),
       });
     } catch {
       /* 下一轮轮询会把离线状态带回来 */
@@ -882,16 +917,18 @@ function BuddyMenuSection() {
           type="button"
           title={
             !status.online
-              ? "陪玩字幕 game-buddy 没在跑"
+              ? "陪玩主进程没在跑（应开机自启）；本键只开/关主动节奏，不负责拉起进程"
               : buddyOn
-                ? "AI陪玩开着：游戏里陪你聊，离线时闲时看一眼。点一下关掉（热键照常）"
-                : "AI陪玩关着：不主动说话。点一下开启"
+                ? "AI陪玩开着：游戏里主动聊、离线时闲时看一眼。点一下关掉（热键照常）"
+                : "AI陪玩关着：不主动说话。点一下开启主动节奏"
           }
-          disabled={!status.online || toggling}
+          disabled={toggling || !status.online}
           onClick={() => void toggleBuddy()}
         >
           <span>AI陪玩</span>
-          <span className="desktop-menu-item-value">{!status.online ? "离线" : buddyOn ? "开" : "关"}</span>
+          <span className="desktop-menu-item-value">
+            {toggling ? "…" : !status.online ? "离线" : buddyOn ? "开" : "关"}
+          </span>
         </button>
         <button
           type="button"
@@ -1225,6 +1262,7 @@ function TaskbarChrome() {
   const [nativeStrip, setNativeStrip] = useState(false);
   const [battery, setBattery] = useState<TaskbarBattery | null>(null);
   const [memory, setMemory] = useState<TaskbarMemory | null>(null);
+  const cursorQuota = useTaskbarCursorQuota();
   const { volume, changeVolume, toggleMute } = useTaskbarVolume();
   const windowsRef = useRef<HTMLDivElement | null>(null);
   const windowOrderRef = useRef<string[]>([]);
@@ -1652,28 +1690,6 @@ function TaskbarChrome() {
         ) : null}
       </div>
       <NotifyButton />
-      <button
-        type="button"
-        className="desktop-taskbar-btn desktop-taskbar-key"
-        title="日程表"
-        onClick={() => {
-          const api = getElectronApi();
-          if (api?.toggleSchedulePopup) {
-            void api.toggleSchedulePopup().catch(() => {
-              void api.openAppPage?.("dailySchedule");
-            });
-          } else {
-            void api?.openAppPage?.("dailySchedule");
-          }
-        }}
-      >
-        <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden focusable="false">
-          <rect x="3.5" y="5" width="17" height="15.5" rx="2" fill="none" stroke="currentColor" strokeWidth="1.7" />
-          <path d="M3.5 9.5h17M8 3v4M16 3v4" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
-          <path d="M7.5 13h3v3h-3z" fill="currentColor" />
-          <path d="M13.5 13h3M13.5 16h3" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
-        </svg>
-      </button>
       {notice ? (
         <p className="desktop-taskbar-notice" title={notice}>
           {notice}
@@ -1760,6 +1776,34 @@ function TaskbarChrome() {
             />
           </svg>
           <span>{memory.percent}%</span>
+        </span>
+      ) : null}
+      {cursorQuota?.ok ? (
+        <span
+          className={`desktop-taskbar-mem desktop-taskbar-cursor${cursorQuota.percent >= 85 ? " desktop-taskbar-mem-high" : ""}`}
+          title={cursorQuota.tip}
+          onClick={() => openUrlInDefaultBrowser("https://cursor.com/dashboard?tab=usage")}
+          onKeyDown={(event) => {
+            if (event.key === "Enter" || event.key === " ") {
+              event.preventDefault();
+              openUrlInDefaultBrowser("https://cursor.com/dashboard?tab=usage");
+            }
+          }}
+          role="button"
+          tabIndex={0}
+        >
+          <svg viewBox="0 0 22 12" width="22" height="12" aria-hidden focusable="false">
+            <rect x="0.6" y="0.6" width="20.8" height="10.8" rx="1.4" fill="none" stroke="currentColor" strokeWidth="1.2" />
+            <rect
+              x="2"
+              y="2"
+              width={Math.max(1.2, (16.8 * cursorQuota.percent) / 100)}
+              height="8"
+              rx="0.6"
+              fill="currentColor"
+            />
+          </svg>
+          <span>{cursorQuota.remainingPercent}%</span>
         </span>
       ) : null}
       {battery ? (

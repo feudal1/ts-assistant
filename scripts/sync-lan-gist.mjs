@@ -14,10 +14,12 @@
  * Tokens may also come from bom-tunnel.config.json and .local/ifree-todo.json.
  */
 import os from "node:os";
+import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { readDailySchedule } from "../server/dailyScheduleStore.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const DEFAULT_GIST = "23062ac03eb13fccda5fdf845ec27258";
@@ -176,6 +178,47 @@ function uploadIfreeLatest(ifree, data) {
   );
 }
 
+function hubTodayDateStr() {
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Shanghai",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(new Date());
+}
+
+function uploadIfreeTodaySchedule(ifree, data) {
+  if (!ifree.user || !ifree.pass) throw new Error("missing IFREE_FTP_USER / IFREE_FTP_PASS");
+  const dir = join(root, ".local");
+  mkdirSync(dir, { recursive: true });
+  const tmp = join(dir, "today-schedule-upload.json");
+  writeFileSync(tmp, JSON.stringify(data), "utf8");
+  execFileSync(
+    "curl",
+    ftpArgs(ifree, ["-T", tmp, `ftp://${ifree.host}/feudal.ifree.page/htdocs/today-schedule.json`]),
+    { stdio: ["ignore", "ignore", "pipe"] },
+  );
+}
+
+async function syncTodaySchedule(ifree) {
+  if (!ifree.user || !ifree.pass) return false;
+  const date = hubTodayDateStr();
+  const result = await readDailySchedule(date);
+  const payload = {
+    date,
+    uploadedAt: Math.floor(Date.now() / 1000),
+    exists: Boolean(result.ok && result.exists),
+    schedule: result.ok && result.exists ? result.schedule : null,
+  };
+  const hash = createHash("sha256").update(JSON.stringify(payload)).digest("hex");
+  const statePath = join(root, ".local", "ifree-today-schedule-state.json");
+  const prev = loadJsonFile(statePath);
+  if (prev.hash === hash && prev.date === date) return false;
+  uploadIfreeTodaySchedule(ifree, payload);
+  writeFileSync(statePath, JSON.stringify({ hash, date, uploadedAt: payload.uploadedAt }), "utf8");
+  return true;
+}
+
 function sameLanEntry(data, lanUrl, device) {
   return data.lanUrl === lanUrl && data.lanDevice === device;
 }
@@ -215,6 +258,12 @@ async function syncOnce() {
   if (!sameLanEntry(remote, lanUrl, device) || (merged.updatedAt && remote.updatedAt !== merged.updatedAt)) {
     uploadIfreeLatest(ifree, merged);
     writes.push("ifree");
+  }
+
+  try {
+    if (await syncTodaySchedule(ifree)) writes.push("schedule");
+  } catch (err) {
+    console.error(`[sync-lan-gist] schedule: ${err?.message || err}`);
   }
 
   if (!writes.length) {

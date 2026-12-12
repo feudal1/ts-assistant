@@ -471,7 +471,7 @@ export async function loadQuizTextCandidates(modelSel) {
  * 云端文本链（2026-11-10 改）：钉选模型 → 免费文本段（gongyi 公益 + OpenRouter :free）
  * → 主链降级列表 → Wawazz → 招财猫；上次成功的免费模型下次排第一（赢家提首）。
  * 任何请求失败都算"不行"，不只限额度错误。全部失败时把各段错误汇总抛出。 */
-export async function chatWithFallback({ system, user, images = [], modelSel = null, extraBody = {}, timeoutMs = 0 }) {
+export async function chatWithFallback({ system, user, images = [], modelSel = null, extraBody = {}, timeoutMs = 0, skipFree = false }) {
   if (modelSel?.provider === "ollama" || modelSel?.provider === "lmstudio") {
     const localLabel = modelSel.provider === "lmstudio" ? "LM Studio" : "Ollama";
     try {
@@ -504,13 +504,17 @@ export async function chatWithFallback({ system, user, images = [], modelSel = n
     }
   }
   if (images.length > 0) return visionWithFallback({ system, user, images });
-  const { cands, notes } = await loadQuizTextCandidates(modelSel);
+  let { cands, notes } = await loadQuizTextCandidates(modelSel);
+  if (skipFree) cands = cands.filter((c) => !c.free);
   // 赢家提首：上次成功的免费模型这次排第一（同游戏助手 plainLastGood）
-  if (quizLastGoodFree) {
+  if (!skipFree && quizLastGoodFree) {
     const idx = cands.findIndex((c) => c.free && quizCandKey(c) === quizLastGoodFree);
     if (idx > 0) cands.unshift(cands.splice(idx, 1)[0]);
   }
   const errors = [...notes];
+  if (skipFree && !cands.length) {
+    throw new Error("跳过免费模型后没有可用的付费/备用出题服务");
+  }
   for (const cand of cands) {
     try {
       const content = await chatOnce({

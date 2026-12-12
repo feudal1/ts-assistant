@@ -10,16 +10,18 @@
 //   POST /api/game-buddy/activity  → body {level} → 8796 {"cmd":"activity","level":...}，活跃度挡位
 //                                     （high/medium/low = 把节奏夹进挡位区间；摄像头第一次看到/没看到人
 //                                      时 game-buddy 自动切到中挡，2026-11-03 全距 auto 挡已移除）
-//   POST /api/game-buddy/start     → 陪玩程序没在跑（8796 连不上）就拉起 ../game-buddy/start-on-boot.ps1
-//                                     （和开机任务同一入口，顺带起 gsv-lite）；在跑直接 200 online:true
-//   POST /api/game-buddy/stop      → 8796 {"cmd":"quit"}，进程级停止（与 ai_buddy 开关/息屏暂停不冲突）
+//   POST /api/game-buddy/start     → 8796 连不上时拉起 start-on-boot.ps1（--boot，主动节奏默认关）
+//   POST /api/game-buddy/stop      → 8796 {"cmd":"quit"} 停主进程（任务栏「AI陪玩」只切 ai_buddy，不停进程）
 //   GET  /api/game-buddy/chat-history → 透传 game-buddy 8797 /api/chat-history?source=&limit=
 //                                      （对话正本 chat_history.jsonl；GTA陪玩页带 source=gta5-story 只看
 //                                       GTA 线，2026-11-04 前的旧行没标 source，过滤后不出现）
+//   GET  /api/game-buddy/mobile/events?since= → SSE 透传 8797（陪玩手机 APK 实时字幕/历史）
+//   GET  /api/game-buddy/mobile/poll?since=&wait= → 长轮询兜底
+//   GET  /api/game-buddy/mobile/audio/<id> → WAV 透传（手机播津风语音）
 // 正本在 game-buddy/app/main.py（_idle_cam_status / _push_server）；这里只做转发，不存状态。
 import net from "node:net";
 import { execFile, spawn } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -97,6 +99,53 @@ async function forwardAipedState(body, port = GB_AIPED_PORT) {
   } finally {
     clearTimeout(timer);
   }
+}
+
+function pipeUpstreamGet(req, res, upstreamPath, contentTypeHint) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 120_000);
+  fetch(`http://127.0.0.1:${GB_PAGE_PORT}${upstreamPath}`, { signal: ctrl.signal })
+    .then(async (r) => {
+      clearTimeout(timer);
+      if (!r.ok) {
+        sendJson(res, r.status === 404 ? 404 : 502, { ok: false, message: `game-buddy HTTP ${r.status}` });
+        return;
+      }
+      const ct = r.headers.get("content-type") || contentTypeHint || "application/octet-stream";
+      res.writeHead(200, {
+        "Content-Type": ct,
+        "Access-Control-Allow-Origin": "*",
+        "Cache-Control": "no-store",
+      });
+      if (!r.body) {
+        res.end();
+        return;
+      }
+      const reader = r.body.getReader();
+      const pump = async () => {
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          res.write(Buffer.from(value));
+        }
+        res.end();
+      };
+      pump().catch(() => {
+        try {
+          res.end();
+        } catch {
+          /* client gone */
+        }
+      });
+    })
+    .catch((error) => {
+      clearTimeout(timer);
+      sendJson(res, 503, {
+        ok: false,
+        online: false,
+        message: error instanceof Error ? error.message : String(error),
+      });
+    });
 }
 
 async function fetchChatHistory(params) {
@@ -394,7 +443,19 @@ const GB_DEVINWATCH = join(GB_REPO, "app", "devinwatch.py");
 let devinWatchChild = null;
 let devinWatchTimer = null;
 
+function gameBuddyDevinWatchEnabled() {
+  try {
+    const cfgPath = join(GB_REPO, "app", "config.json");
+    if (!existsSync(cfgPath)) return true;
+    const cfg = JSON.parse(readFileSync(cfgPath, "utf8"));
+    return Boolean((cfg.devin_watch || {}).enabled ?? true);
+  } catch {
+    return true;
+  }
+}
+
 function spawnDevinWatch() {
+  if (!gameBuddyDevinWatchEnabled()) return false;
   if (!existsSync(GB_DEVINWATCH)) return false;
   const child = spawn("pythonw", [GB_DEVINWATCH], {
     cwd: join(GB_REPO, "app"),
@@ -413,6 +474,7 @@ function spawnDevinWatch() {
 
 /** chat-proxy 启动时调用一次：常驻 Devin/爬楼训练看守，每分钟确认还活着。 */
 export function startGameBuddyDevinWatch() {
+  if (!gameBuddyDevinWatchEnabled()) return;
   if (devinWatchTimer) return;
   spawnDevinWatch();
   devinWatchTimer = setInterval(() => {
@@ -466,6 +528,14 @@ export function noteGameBuddyUserStop() {
   }
 }
 
+/** chat-proxy 启动时拉起陪玩主进程（8796）；不带 ai_buddy，与开机任务同一入口 --boot。 */
+export async function ensureGameBuddyMainProcess() {
+  if (await pushPortAlive()) return;
+  if (startGameBuddyProcess()) {
+    console.log("[game-buddy] 已拉起陪玩主进程（主动节奏默认关，任务栏「AI陪玩」可开）");
+  }
+}
+
 /** chat-proxy 启动时调用一次；进程生命周期跟随 8787。 */
 export function startGameBuddyWatcher() {
   if (watchTimer) return;
@@ -491,7 +561,7 @@ export async function handleGameBuddy(req, res, options = {}) {
     return true;
   }
   if (url.pathname === "/api/game-buddy/start" && req.method === "POST") {
-    // 任务栏「陪玩程序」启动键：和开机任务同一入口（start-on-boot.ps1，顺带起 gsv-lite 8791）
+    // QQ/聊天桥等兜底拉起：和开机任务同一入口（start-on-boot.ps1 --boot，顺带起 gsv-lite 8791）
     if (await pushPortAlive()) {
       sendJson(res, 200, { ok: true, online: true, message: "game-buddy 已在跑" });
       return true;
@@ -529,6 +599,56 @@ export async function handleGameBuddy(req, res, options = {}) {
   }
   if (url.pathname === "/api/game-buddy/chat-history" && req.method === "GET") {
     sendJson(res, 200, await fetchChatHistory(url.searchParams));
+    return true;
+  }
+  if (url.pathname === "/api/game-buddy/mobile/events" && req.method === "GET") {
+    const qs = url.search || "";
+    pipeUpstreamGet(req, res, `/api/mobile/events${qs}`, "text/event-stream; charset=utf-8");
+    return true;
+  }
+  if (url.pathname === "/api/game-buddy/mobile/poll" && req.method === "GET") {
+    const qs = url.search || "";
+    pipeUpstreamGet(req, res, `/api/mobile/poll${qs}`, "application/json; charset=utf-8");
+    return true;
+  }
+  if (url.pathname === "/api/game-buddy/mobile/tts" && req.method === "POST") {
+    let body;
+    try {
+      body = await readJsonBody(req);
+    } catch (error) {
+      sendJson(res, 400, { ok: false, message: error instanceof Error ? error.message : String(error) });
+      return true;
+    }
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 120_000);
+    try {
+      const upstream = await fetch(`http://127.0.0.1:${GB_PAGE_PORT}/api/mobile/tts`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json; charset=utf-8" },
+        body: JSON.stringify(body ?? {}),
+        signal: ctrl.signal,
+      });
+      const text = await upstream.text();
+      res.writeHead(upstream.status, {
+        "Content-Type": "application/json; charset=utf-8",
+        "Access-Control-Allow-Origin": "*",
+        "Cache-Control": "no-store",
+      });
+      res.end(text);
+    } catch (error) {
+      sendJson(res, 503, { ok: false, message: error instanceof Error ? error.message : String(error) });
+    } finally {
+      clearTimeout(timer);
+    }
+    return true;
+  }
+  if (url.pathname.startsWith("/api/game-buddy/mobile/audio/") && req.method === "GET") {
+    const id = url.pathname.slice("/api/game-buddy/mobile/audio/".length);
+    if (!/^[0-9a-f]{8,32}$/i.test(id)) {
+      sendJson(res, 400, { ok: false, message: "无效音频 id" });
+      return true;
+    }
+    pipeUpstreamGet(req, res, `/api/mobile/audio/${id}`, "audio/wav");
     return true;
   }
   if (url.pathname === "/api/game-buddy/idle-look" && req.method === "POST") {
