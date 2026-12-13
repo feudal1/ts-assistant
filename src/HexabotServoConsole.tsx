@@ -723,7 +723,7 @@ export default function HexabotServoConsole() {
         <div style={{ flex: 1, display: "flex", flexDirection: "column", minWidth: 360, minHeight: 0 }}>
           <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "7px 12px", borderBottom: "1px solid #2a3a34", fontSize: 11, color: "#7d9188", flexWrap: "wrap" }}>
             <strong style={{ color: "#cfe0d8", fontSize: 12 }}>12 路舵机</strong>
-            <span>滑块 = 舵机行程；数字 = 相对 0 位角度</span>
+            <span>滑块 = 0..{ANGLE_MAX}° 行程；黄线 = 0 位；数字 = 相对 0 位角度</span>
             {zeroPoses[layoutId] && <span style={{ color: "#7ee2a0" }}>已设 0 位</span>}
             {scanIds.length > 0 && <span style={{ color: "#7ee2a0" }}>响应 {scanIds.join(",")}</span>}
             <button type="button" onClick={() => setShowAdvanced((value) => !value)} style={{ ...tinyBtn(), marginLeft: "auto" }}>{showAdvanced ? "收起设置" : "ID/方向"}</button>
@@ -737,9 +737,16 @@ export default function HexabotServoConsole() {
                 <div key={`${channel.legIndex}-${channel.jointIndex}`} style={{ display: "flex", alignItems: "center", gap: 7, padding: "4px 2px", borderBottom: "1px solid rgba(42,58,52,.5)" }}>
                   <span style={{ width: 64, fontSize: 12, color: "#cfe0d8", flexShrink: 0 }}>{channel.name}</span>
                   <span title={`ID ${channel.id}`} style={{ width: 30, fontSize: 10, color: "#5f7a70", flexShrink: 0 }}>#{channel.id}</span>
-                  <input type="range" min={channel.minAngle} max={channel.maxAngle} step={1} value={Math.round(channel.angle)}
-                    onChange={(event) => setAngle(index, Number(event.target.value))}
-                    style={{ flex: 1, accentColor: mode === "real" && connected ? "#e05f4f" : "#59b98c", minWidth: 80 }} />
+                  <div style={{ flex: 1, position: "relative", minWidth: 80, display: "flex", alignItems: "center" }}>
+                    <input type="range" min={channel.minAngle} max={channel.maxAngle} step={1} value={Math.round(channel.angle)}
+                      onChange={(event) => setAngle(index, Number(event.target.value))}
+                      style={{ width: "100%", accentColor: mode === "real" && connected ? "#e05f4f" : "#59b98c" }} />
+                    <div title={`0 位 = ${Math.round(channel.center)}°`}
+                      style={{
+                        position: "absolute", left: `${(channel.center / ANGLE_MAX) * 100}%`, top: 1, bottom: 1,
+                        width: 1, background: "#ffd27a", pointerEvents: "none", opacity: 0.9,
+                      }} />
+                  </div>
                   <span title={`舵机绝对角度 ${Math.round(channel.angle)}°`} data-testid={`servo-offset-${index}`}
                     style={{ width: 38, textAlign: "right", fontSize: 12, color: "#e8f1ec", flexShrink: 0 }}>
                     {(() => {
