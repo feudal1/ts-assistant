@@ -424,6 +424,18 @@ export default function HexabotServoConsole() {
     appendLog(updated ? `把 ${updated} 路实测角度同步到滑块` : "还没有读回数据，先点「读取」", updated ? "ok" : "warn");
   }, [appendLog, reads]);
 
+  const applyReadToCenter = useCallback(() => {
+    let updated = 0;
+    setChannels((previous) => previous.map((channel) => {
+      const tick = reads[channel.id];
+      if (tick === undefined) return channel;
+      updated += 1;
+      const center = clamp(angleFromTick(tick), 0, ANGLE_MAX);
+      return withChannel(layoutId, channel, { center, angle: center });
+    }));
+    appendLog(updated ? `把 ${updated} 路实测角度设为机械中位（虚拟模型归零，不下发）` : "还没有读回数据，先点「读取」", updated ? "ok" : "warn");
+  }, [appendLog, layoutId, reads]);
+
   const scan = useCallback(async () => {
     if (mode !== "real") {
       setStatus("扫描 ID 需要树莓派实机连接。");
@@ -643,6 +655,11 @@ export default function HexabotServoConsole() {
                     <>
                       <input type="number" min={1} max={253} value={channel.id}
                         onChange={(event) => updateChannel(index, { id: clamp(Number(event.target.value) || 1, 1, 253) }, false)}
+                        title="总线舵机 ID"
+                        style={{ width: 44, background: "#0d1310", color: "#cfe0d8", border: "1px solid #35504a", borderRadius: 3, padding: "1px 3px", fontSize: 10 }} />
+                      <input type="number" min={0} max={ANGLE_MAX} value={Math.round(channel.center)}
+                        onChange={(event) => updateChannel(index, { center: clamp(Number(event.target.value) || 0, 0, ANGLE_MAX) }, false)}
+                        title="这一路的中位角（机械零位）"
                         style={{ width: 44, background: "#0d1310", color: "#cfe0d8", border: "1px solid #35504a", borderRadius: 3, padding: "1px 3px", fontSize: 10 }} />
                       <button type="button" onClick={() => updateChannel(index, { dir: channel.dir === 1 ? -1 : 1 }, false)}
                         title="虚拟模型转向翻转（不会反转真实舵机）"
@@ -656,6 +673,7 @@ export default function HexabotServoConsole() {
           <div style={{ display: "flex", gap: 6, flexWrap: "wrap", padding: "7px 10px", borderTop: "1px solid #2a3a34" }}>
             <button type="button" onClick={() => void readOnce()} style={actionBtn("#223029")}>读取角度</button>
             <button type="button" onClick={applyReadToTargets} style={actionBtn("#223029")}>实测→滑块</button>
+            <button type="button" onClick={applyReadToCenter} title="把当前读回角度设成该路机械中位；只改虚拟零位，不动实机" style={actionBtn("#223029")}>实测→中位</button>
             <button type="button" onClick={() => void scan()} style={actionBtn("#223029")}>扫描 ID</button>
             <button type="button" onClick={() => void unload()} style={{ ...actionBtn("#5a2320"), fontWeight: 700 }}>急停 / 卸载</button>
             <span style={{ fontSize: 11, color: changed ? "#ffd27a" : "#5f7a70", alignSelf: "center" }}>
