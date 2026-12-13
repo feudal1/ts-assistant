@@ -8,7 +8,7 @@ import { readScopedLocal, writeScopedLocal } from "./instanceScope";
 import HexabotServoConsole from "./HexabotServoConsole";
 
 const STORAGE_KEY = "hexabot-panel";
-const DEFAULT_PI_HOST = "192.168.1.12";
+const DEFAULT_PI_HOST = "192.168.1.15";
 const TURN_RATE = 0.5;
 
 type Drive = { fwd: number; strafe: number; turn: number };

@@ -23,7 +23,7 @@ import {
 } from "./hexabotServo";
 
 const STORAGE_KEY = "hexabot-servo-v1";
-const DEFAULT_PI_HOST = "192.168.1.8";
+const DEFAULT_PI_HOST = "192.168.1.15";
 const DEFAULT_PI_PORT = 8770;
 const POLL_MS = 3000;
 const SEND_DELAY_MS = 90;
