@@ -157,8 +157,8 @@ export type ServoPose = { name: string; hint: string; angles: (channel: ServoCha
 
 export const SERVO_POSES: ServoPose[] = [
   {
-    name: "全中位",
-    hint: "所有舵机回到中位角，最安全的检查姿势",
+    name: "全部清零",
+    hint: "12 路回到 500 刻度（120°中位），最安全的基准姿势",
     angles: (channel) => channel.center,
   },
   {
