@@ -480,6 +480,24 @@ export default function HexabotServoConsole() {
     }
   }, [appendLog, callApi, channels, connected, mode]);
 
+  const unloadOne = useCallback(async (id: number) => {
+    if (mode !== "real") {
+      appendLog("松力需要先切到实机控制", "warn");
+      setStatus("松力：切到实机控制后再点。");
+      return;
+    }
+    try {
+      pending.current.delete(id);
+      await callApi("/unload", { method: "POST", body: JSON.stringify({ ids: [id] }) });
+      appendLog(`#${id} 已松力（可以手掰）`, "warn");
+      setStatus(`#${id} 已卸载：舵机松力，可用手掰；再拖这一路滑块会重新上力。`);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      appendLog(`#${id} 松力失败：${message}`, "err");
+      setStatus(`#${id} 松力失败：${message}`);
+    }
+  }, [appendLog, callApi, mode]);
+
   const discover = useCallback(async () => {
     setDiscovering(true);
     setStatus(`扫描局域网里的舵机代理（端口 ${port}）…`);
@@ -673,6 +691,9 @@ export default function HexabotServoConsole() {
                   <span style={{ width: 46, textAlign: "right", fontSize: 10, color: read === undefined ? "#42544c" : "#7ee2a0", flexShrink: 0 }}>
                     {read === undefined ? "读—" : `读${read}`}
                   </span>
+                  <button type="button" onClick={() => void unloadOne(channel.id)}
+                    title="卸载这一路舵机（松力，可用手掰）"
+                    style={{ ...tinyBtn(), padding: "1px 5px", fontSize: 10, color: "#ffb27a" }}>松</button>
                   {showAdvanced && (
                     <>
                       <input type="number" min={1} max={253} value={channel.id}
