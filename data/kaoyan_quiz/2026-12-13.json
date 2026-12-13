@@ -1,0 +1,41 @@
+{
+  "date": "2026-12-13",
+  "questions": [
+    {
+      "id": "kq_mxluh1ca_0uj3",
+      "date": "2026-12-13",
+      "generatedAt": "2026-12-13T12:53:20.266Z",
+      "seq": 1,
+      "subject": "math",
+      "difficulty": "easy",
+      "model": "gongyi:deepseek-v4.1-flash",
+      "stem": "设 \\(A\\) 为三阶矩阵，且 \\(|A|=2\\)，则行列式 \\(|2A^T A^{-1}|\\) 的值为（ ）",
+      "choices": [
+        {
+          "key": "A",
+          "text": "\\(4\\)"
+        },
+        {
+          "key": "B",
+          "text": "\\(8\\)"
+        },
+        {
+          "key": "C",
+          "text": "\\(16\\)"
+        },
+        {
+          "key": "D",
+          "text": "\\(32\\)"
+        }
+      ],
+      "answer": "B",
+      "analysis": "由行列式性质，\\(|2A^T A^{-1}|=2^3|A^T||A^{-1}|=8\\cdot 2\\cdot \\frac{1}{2}=8\\)，故选 B。",
+      "copyText": "设 \\(A\\) 为三阶矩阵，且 \\(|A|=2\\)，则行列式 \\(|2A^T A^{-1}|\\) 的值为（ ） A. \\(4\\) B. \\(8\\) C. \\(16\\) D. \\(32\\)",
+      "dup": {
+        "attempts": 1,
+        "similarity": 0.5909090909090909,
+        "deduped": false
+      }
+    }
+  ]
+}
