@@ -72,6 +72,42 @@
         "similarity": 0.41379310344827586,
         "deduped": false
       }
+    },
+    {
+      "id": "kq_mxlvv1df_d2dr",
+      "date": "2026-12-13",
+      "generatedAt": "2026-12-13T13:32:13.107Z",
+      "seq": 3,
+      "subject": "math",
+      "difficulty": "easy",
+      "model": "gongyi:deepseek-v4.1-flash",
+      "stem": "函数 \\(f(x)=x^3-3x\\) 的极小值点为（ ）。",
+      "choices": [
+        {
+          "key": "A",
+          "text": "\\(-1\\)"
+        },
+        {
+          "key": "B",
+          "text": "\\(0\\)"
+        },
+        {
+          "key": "C",
+          "text": "\\(1\\)"
+        },
+        {
+          "key": "D",
+          "text": "\\(2\\)"
+        }
+      ],
+      "answer": "C",
+      "analysis": "由 \\(f'(x)=3x^2-3=3(x-1)(x+1)\\)，可知 \\(x=1\\) 处导数由负变正，故 \\(x=1\\) 为极小值点。",
+      "copyText": "函数 \\(f(x)=x^3-3x\\) 的极小值点为（ ）。A. \\(-1\\) B. \\(0\\) C. \\(1\\) D. \\(2\\)",
+      "dup": {
+        "attempts": 1,
+        "similarity": 0.625,
+        "deduped": false
+      }
     }
   ]
 }
