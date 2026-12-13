@@ -144,6 +144,42 @@
         "similarity": 0.42857142857142855,
         "deduped": false
       }
+    },
+    {
+      "id": "kq_mxlwrfw2_36vf",
+      "date": "2026-12-13",
+      "generatedAt": "2026-12-13T13:57:24.914Z",
+      "seq": 5,
+      "subject": "math",
+      "difficulty": "easy",
+      "model": "gongyi:deepseek-v4.1-flash",
+      "stem": "设函数 \\(F(x)=\\int_0^{x^2}\\sin t\\,dt\\)，则 \\(F'(x)=\\)（ ）。",
+      "choices": [
+        {
+          "key": "A",
+          "text": "\\(2x\\sin(x^2)\\)"
+        },
+        {
+          "key": "B",
+          "text": "\\(2x\\sin x\\)"
+        },
+        {
+          "key": "C",
+          "text": "\\(\\sin(x^2)\\)"
+        },
+        {
+          "key": "D",
+          "text": "\\(2x\\cos(x^2)\\)"
+        }
+      ],
+      "answer": "A",
+      "analysis": "由变上限积分求导公式及复合函数求导，得 \\(F'(x)=\\sin(x^2)\\cdot 2x=2x\\sin(x^2)\\)。",
+      "copyText": "设函数 \\(F(x)=\\int_0^{x^2}\\sin t\\,dt\\)，则 \\(F'(x)=\\)（ ）。 A. \\(2x\\sin(x^2)\\) B. \\(2x\\sin x\\) C. \\(\\sin(x^2)\\) D. \\(2x\\cos(x^2)\\)",
+      "dup": {
+        "attempts": 1,
+        "similarity": 0.29411764705882354,
+        "deduped": false
+      }
     }
   ]
 }
