@@ -136,11 +136,19 @@ type LogEntry = { at: string; text: string; tone: "ok" | "warn" | "err" };
 
 export default function HexabotServoConsole() {
   const stored = useMemo(() => parseStoredState(readScopedLocal(STORAGE_KEY)), []);
+  const legacyHost = useMemo(() => {
+    try {
+      const panel = JSON.parse(readScopedLocal("hexabot-panel") || "{}") as { piHost?: string };
+      return typeof panel.piHost === "string" ? panel.piHost : "";
+    } catch {
+      return "";
+    }
+  }, []);
   const initialLayout: HexabotLayoutId = stored.layoutId === "hex" ? "hex" : "quad";
   const [layoutId, setLayoutId] = useState<HexabotLayoutId>(initialLayout);
   const [channels, setChannels] = useState<ServoChannel[]>(() => restoreChannels(stored, initialLayout));
   const [mode, setMode] = useState<"virtual" | "real">(stored.mode === "real" ? "real" : "virtual");
-  const [host, setHost] = useState(stored.host || DEFAULT_PI_HOST);
+  const [host, setHost] = useState(stored.host || legacyHost || DEFAULT_PI_HOST);
   const [port, setPort] = useState(Number(stored.port) || DEFAULT_PI_PORT);
   const [center, setCenter] = useState(typeof stored.center === "number" ? clamp(stored.center, 0, ANGLE_MAX) : 120);
   const [connected, setConnected] = useState(false);
