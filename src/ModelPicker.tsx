@@ -22,7 +22,7 @@ export default function ModelPicker({
   style,
   selectStyle,
 }: {
-  page: "quiz" | "hina" | "story";
+  page: "quiz" | "check" | "hina" | "story";
   /** 父组件已拉到的快照（设置页共用一次探测时传）；不传则自己拉 */
   snapshot?: ModelSettingsSnapshot | null;
   onSnapshot?: (snap: ModelSettingsSnapshot) => void;
@@ -70,7 +70,7 @@ export default function ModelPicker({
       : snap.defaults.hinaProvider
     : "云端"; // story 与日奈共用 ai.json 默认链，供应商标注同 hina
   const options = snap
-    ? buildModelOptions(snap, defaultLabel, chainProvider, page === "quiz")
+    ? buildModelOptions(snap, defaultLabel, chainProvider, page === "quiz", page === "check")
     : // 拉不到设置（APK 里电脑不在同一个网/关机等）：不卡「加载中」，给默认项 + 错误提示
       [{ value: "default", label: error ? defaultLabel : "加载中…" }];
   // 之前选的模型已从本地服务删除/改名时，补一项避免下拉显示成空白

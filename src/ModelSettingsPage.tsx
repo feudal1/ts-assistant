@@ -246,7 +246,24 @@ export default function ModelSettingsPage() {
           默认走云端可用性降级链（glm-5.2 → gpt-oss-120b → gpt-5.6-luna → deepseek-v4-flash），
           云端全失败（含钉死的模型）会自动按 Wawazz → 招财猫逐家回退（下方两张卡配置）；
           也可以钉死链上某个模型（仍是首选，挂了同样回退），或选本地 Ollama 模型（失败不切云端）。
-          手写批改带截图时如选了 Ollama，模型看不了图会自动落回云端视觉模型。
+          草稿纸「AI 检查作业」的批改模型单独在下一张卡设置，不跟随这里。
+        </div>
+      </section>
+
+      <section className="about-card">
+        <h3>批改模型（草稿纸 AI 检查作业）</h3>
+        <div className="about-form-row">
+          <ModelPicker
+            page="check"
+            snapshot={snap}
+            onSnapshot={setSnap}
+            defaultLabel="默认（OpenCode Go · deepseek-v4.1-flash）"
+          />
+        </div>
+        <div className="about-muted" style={{ marginTop: 8 }}>
+          默认用 OpenCode Go 套餐里的 DeepSeek V4.1 Flash（1017 版）：能用 Go 额度、带图能看手写截图，
+          Key 直接读本机 OpenCode 登录留下的 <code>~/.local/share/opencode/auth.json</code>（只读，不复制）。
+          没登录过 OpenCode 或 Go 额度用完时会自动落回出题链，不挡批改；也可切成本地 Ollama / LM Studio。
         </div>
       </section>
 

@@ -43,6 +43,9 @@ export function quizChainModels() {
 
 const DEFAULTS = {
   quiz: { provider: "default", model: "" },
+  /** 草稿纸 AI 批改：默认走 OpenCode Go 的 DeepSeek V4.1 Flash（Go 套餐额度内，带图能看手写截图；
+   *  没配 OpenCode Go key 时自动回落到出题链，不挡批改） */
+  check: { provider: "opencode-go", model: "deepseek-v4.1-flash" },
   hina: { provider: "default", model: "" },
   story: { provider: "default", model: "" },
   ollama: { baseUrl: DEFAULT_OLLAMA_BASE },
@@ -109,9 +112,13 @@ async function resolveStoreDir() {
 }
 
 const LOCAL_PROVIDERS = ["ollama", "lmstudio"];
+/** 直连的远端模型供应商（不走默认降级链；opencode-go = OpenCode Go 套餐，
+ *  OpenAI 兼容端点，Key 从本机 OpenCode 登录的 auth.json 读） */
+const REMOTE_PROVIDERS = ["opencode-go"];
+const PICKABLE_PROVIDERS = [...LOCAL_PROVIDERS, ...REMOTE_PROVIDERS];
 
 function normalizeSelection(raw) {
-  const provider = LOCAL_PROVIDERS.includes(raw?.provider) ? raw.provider : "default";
+  const provider = PICKABLE_PROVIDERS.includes(raw?.provider) ? raw.provider : "default";
   const model = String(raw?.model || "").trim().slice(0, 200);
   if (provider !== "default" && !model) return { ...DEFAULTS.quiz };
   return { provider, model };
@@ -145,6 +152,7 @@ export async function loadSettings() {
   try { raw = JSON.parse(await fs.promises.readFile(path.join(dir, STORE_FILE), "utf8")); } catch { raw = {}; }
   return {
     quiz: normalizeSelection(raw?.quiz),
+    check: normalizeSelection(raw?.check ?? DEFAULTS.check),
     hina: normalizeSelection(raw?.hina),
     story: normalizeSelection(raw?.story),
     ollama: { baseUrl: normalizeOllamaBase(raw?.ollama?.baseUrl) },
@@ -184,6 +192,7 @@ export async function saveSettings(partial) {
   const next = { ...cur };
   if (partial && typeof partial === "object") {
     if (partial.quiz && typeof partial.quiz === "object") next.quiz = normalizeSelection(partial.quiz);
+    if (partial.check && typeof partial.check === "object") next.check = normalizeSelection(partial.check);
     if (partial.hina && typeof partial.hina === "object") next.hina = normalizeSelection(partial.hina);
     if (partial.story && typeof partial.story === "object") next.story = normalizeSelection(partial.story);
     if (partial.ollama && typeof partial.ollama === "object") next.ollama = { baseUrl: normalizeOllamaBase(partial.ollama.baseUrl) };

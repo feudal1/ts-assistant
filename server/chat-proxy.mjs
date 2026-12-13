@@ -7676,6 +7676,7 @@ const server = createServer(async (req, res) => {
         const body = await readJsonBody(req);
         await saveSettings({
           quiz: body?.quiz,
+          check: body?.check,
           hina: body?.hina,
           story: body?.story,
           ollama: body?.ollama,

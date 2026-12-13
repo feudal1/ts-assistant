@@ -4,13 +4,15 @@ import { fetchChatApi, getChatProxyOrigin, nativeProbeTimeout } from "./chatProx
  * 模型设置（出题/日奈的模型选择 + 本地 Ollama）。
  * 选择存服务器（my_data/model_settings），「模型设置」页和页面上的下拉都改同一份。
  */
-export type ModelSelection = { provider: "default" | "ollama" | "lmstudio"; model: string };
+export type ModelSelection = { provider: "default" | "ollama" | "lmstudio" | "opencode-go"; model: string };
 
 export type ModelSettingsSnapshot = {
   ok?: boolean;
   message?: string;
   settings: {
     quiz: ModelSelection;
+    /** 草稿纸 AI 批改（默认 opencode-go:deepseek-v4.1-flash） */
+    check: ModelSelection;
     hina: ModelSelection;
     story: ModelSelection;
     ollama: { baseUrl: string };
@@ -31,6 +33,7 @@ export type ModelSettingsSnapshot = {
 
 export type ModelSettingsPatch = {
   quiz?: ModelSelection;
+  check?: ModelSelection;
   hina?: ModelSelection;
   story?: ModelSelection;
   ollama?: { baseUrl: string };
@@ -91,7 +94,7 @@ export async function saveModelSettings(patch: ModelSettingsPatch): Promise<Mode
   return data;
 }
 
-/** <select> 用编码：default / default:glm-5.2 / ollama:qwen3:4b / lmstudio:xxx */
+/** <select> 用编码：default / default:glm-5.2 / ollama:qwen3:4b / lmstudio:xxx / opencode-go:deepseek-v4.1-flash */
 export function selectionToValue(sel: ModelSelection | null | undefined): string {
   if (!sel || !sel.model) return "default";
   return `${sel.provider}:${sel.model}`;
@@ -101,7 +104,7 @@ export function valueToSelection(value: string): ModelSelection {
   const idx = value.indexOf(":");
   if (idx <= 0) return { provider: "default", model: "" };
   const head = value.slice(0, idx);
-  const provider = head === "ollama" || head === "lmstudio" ? head : "default";
+  const provider = head === "ollama" || head === "lmstudio" || head === "opencode-go" ? head : "default";
   return { provider, model: value.slice(idx + 1) };
 }
 
@@ -114,12 +117,14 @@ const QUIZ_PROVIDER_LABELS: Record<string, string> = {
 };
 
 /** 下拉选项：默认 + 默认链上可钉的具体模型（带供应商标注）+ 备用服务模型 + 本地 Ollama 模型。
- * chainProvider：默认链模型前缀（出题传 defaults.chainProvider，日奈传 defaults.hinaProvider）。 */
+ * chainProvider：默认链模型前缀（出题传 defaults.chainProvider，日奈传 defaults.hinaProvider）。
+ * forCheck：草稿纸批改用——只给 OpenCode Go 和本地模型，不列出题链。 */
 export function buildModelOptions(
   snap: ModelSettingsSnapshot,
   defaultLabel: string,
   chainProvider: string,
   withQuizProviders = false,
+  forCheck = false,
 ): ModelOption[] {
   const opts: ModelOption[] = [{ value: "default", label: defaultLabel }];
   const seen = new Set<string>();
@@ -129,8 +134,10 @@ export function buildModelOptions(
     seen.add(value);
     opts.push({ value, label });
   };
-  for (const m of snap.defaults.quizChain) {
-    pushDefault(m, `${chainProvider} · ${m}`);
+  if (!forCheck) {
+    for (const m of snap.defaults.quizChain) {
+      pushDefault(m, `${chainProvider} · ${m}`);
+    }
   }
   if (withQuizProviders) {
     // 备用服务的模型也能钉：钉了先在主链试（主链没有就失败），挂了照样回退到备用服务
@@ -139,6 +146,9 @@ export function buildModelOptions(
       const m = String(snap.settings.quizProviders?.[name]?.model || "").trim();
       if (m) pushDefault(m, `${QUIZ_PROVIDER_LABELS[name]} · ${m}`);
     }
+  }
+  if (forCheck) {
+    opts.push({ value: "opencode-go:deepseek-v4.1-flash", label: "OpenCode Go · deepseek-v4.1-flash" });
   }
   for (const m of snap.ollama.models) {
     opts.push({ value: `ollama:${m}`, label: `本地Ollama · ${m}` });

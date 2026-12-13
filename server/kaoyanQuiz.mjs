@@ -208,7 +208,7 @@ async function chatOnceAnthropic({ url, apiKey, model, system, user, images = []
 /** 部分模型（如 gpt-5.6-luna）网关强制 SSE 流式返回，这里统一收口成完整文本。
  * timeoutMs 只给免费段候选用：免费上游偶发挂死，限时好让降级链往下走；
  * 主链/付费备用不传 = 维持 undici 默认，不改旧行为。 */
-export async function chatOnce({ baseUrl, chatUrl = "", apiKey, model, system, user, images = [], extraBody = {}, timeoutMs = 0, signal = null }) {
+export async function chatOnce({ baseUrl, chatUrl = "", apiKey, model, system, user, images = [], extraBody = {}, timeoutMs = 0, signal = null, headers = {} }) {
   const url = chatUrl || `${baseUrl}/v1/chat/completions`;
   if (isAnthropicEndpoint(url)) {
     return chatOnceAnthropic({ url, apiKey, model, system, user, images, extraBody, timeoutMs, signal });
@@ -223,6 +223,7 @@ export async function chatOnce({ baseUrl, chatUrl = "", apiKey, model, system, u
     headers: {
       Authorization: `Bearer ${apiKey}`,
       "Content-Type": "application/json",
+      ...headers,
     },
     body: JSON.stringify({
       model,
@@ -463,6 +464,35 @@ export async function loadQuizTextCandidates(modelSel) {
   return { cands, notes };
 }
 
+/* ---------- OpenCode Go（草稿纸 AI 批改默认模型） ---------- */
+
+/** OpenCode Go 的 OpenAI 兼容端点（env OPENCODE_GO_BASE_URL 可换） */
+const OPENCODE_GO_BASE = String(
+  process.env.OPENCODE_GO_BASE_URL || "https://opencode.ai/inference/go/openai/v1",
+).replace(/\/+$/, "");
+
+/** OpenCode Go 的 Key：env 优先，其次本机 OpenCode 登录留下的
+ *  ~/.local/share/opencode/auth.json（opencode-go.key），不另存明文。 */
+function readOpencodeGoKey() {
+  const env = String(process.env.OPENCODE_GO_API_KEY || "").trim();
+  if (env) return env;
+  try {
+    const cfg = JSON.parse(
+      readFileSync(path.join(os.homedir(), ".local", "share", "opencode", "auth.json"), "utf8"),
+    );
+    return String(cfg?.["opencode-go"]?.key || "").trim();
+  } catch {
+    return "";
+  }
+}
+
+/** OpenCode Go 网关要求客户端带稳定会话标识和自家 User-Agent；
+ *  缺 x-opencode-session 会直接 400（2026-12-13 实测）。 */
+const OPENCODE_GO_HEADERS = {
+  "x-opencode-session": "ts-assistant-kaoyan-check",
+  "User-Agent": "ts-assistant/1.0 (kaoyan-check)",
+};
+
 /** 按可用性逐个模型降级调用，返回 { content, model }（musicRoom 等模块复用）。
  * modelSel：{provider:"default"|"ollama", model}，不传 = 全默认链（不读存储的模型设置，
  * musicRoom 等共用方不受出题页切换影响；出题入口自行解析存储的选择后传入）。
@@ -472,6 +502,36 @@ export async function loadQuizTextCandidates(modelSel) {
  * → 主链降级列表 → Wawazz → 招财猫；上次成功的免费模型下次排第一（赢家提首）。
  * 任何请求失败都算"不行"，不只限额度错误。全部失败时把各段错误汇总抛出。 */
 export async function chatWithFallback({ system, user, images = [], modelSel = null, extraBody = {}, timeoutMs = 0, skipFree = false }) {
+  const preErrors = [];
+  if (modelSel?.provider === "opencode-go") {
+    const apiKey = readOpencodeGoKey();
+    const model = modelSel.model || "deepseek-v4.1-flash";
+    if (!apiKey) {
+      preErrors.push(`opencode-go:${model}：没找到 OpenCode Go Key（登录 OpenCode 或用 OPENCODE_GO_API_KEY），已回落原链`);
+    } else {
+      try {
+        const content = await chatOnce({
+          baseUrl: OPENCODE_GO_BASE,
+          chatUrl: `${OPENCODE_GO_BASE}/chat/completions`,
+          apiKey,
+          model,
+          system,
+          user,
+          images,
+          headers: OPENCODE_GO_HEADERS,
+          // deepseek 是思考型模型：token 全烧在 reasoning 上会返回空正文；
+          // 批改还要写完整讲解，给到 8000 并用低推理档。
+          extraBody: { reasoning_effort: "low", max_tokens: 8000, ...extraBody },
+          timeoutMs: timeoutMs || 180_000,
+        });
+        return { content, model: `opencode-go:${model}` };
+      } catch (e) {
+        preErrors.push(
+          `opencode-go:${model}：${e instanceof Error ? e.message : String(e)}`,
+        );
+      }
+    }
+  }
   if (modelSel?.provider === "ollama" || modelSel?.provider === "lmstudio") {
     const localLabel = modelSel.provider === "lmstudio" ? "LM Studio" : "Ollama";
     try {
@@ -511,7 +571,7 @@ export async function chatWithFallback({ system, user, images = [], modelSel = n
     const idx = cands.findIndex((c) => c.free && quizCandKey(c) === quizLastGoodFree);
     if (idx > 0) cands.unshift(cands.splice(idx, 1)[0]);
   }
-  const errors = [...notes];
+  const errors = [...preErrors, ...notes];
   if (skipFree && !cands.length) {
     throw new Error("跳过免费模型后没有可用的付费/备用出题服务");
   }
@@ -779,8 +839,8 @@ export async function checkKaoyanWork({ subject, stem, answer, analysis, draft, 
     system,
     user,
     images,
-    // 未显式指定时用「模型设置」里出题页存的选择
-    modelSel: modelSel ?? (await resolveSelection("quiz")),
+    // 未显式指定时用「模型设置」里批改页存的选择（默认 OpenCode Go deepseek-v4.1-flash）
+    modelSel: modelSel ?? (await resolveSelection("check")),
   });
   return { subject: kind, model, review: repairMathDelims(String(content).trim()) };
 }
