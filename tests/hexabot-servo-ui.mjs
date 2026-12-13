@@ -56,10 +56,12 @@ try {
 
   await page.getByRole("button", { name: "实机控制" }).click();
   await page.getByText("已连接", { exact: false }).first().waitFor({ timeout: 15000 });
+  await sleep(500);
 
   // 拖动第一路到 130°，等 90ms 合并下发
   await sliders.first().evaluate((element) => {
-    element.value = "130";
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set;
+    setter.call(element, "130");
     element.dispatchEvent(new Event("input", { bubbles: true }));
     element.dispatchEvent(new Event("change", { bubbles: true }));
   });
@@ -79,7 +81,8 @@ try {
   // 虚拟模式仍然能拖
   await page.getByRole("button", { name: "虚拟控制" }).click();
   await sliders.nth(1).evaluate((element) => {
-    element.value = "110";
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set;
+    setter.call(element, "110");
     element.dispatchEvent(new Event("input", { bubbles: true }));
     element.dispatchEvent(new Event("change", { bubbles: true }));
   });
@@ -91,7 +94,8 @@ try {
   const hexSliders = await page.locator('input[type="range"]').count();
   if (hexSliders !== 12) throw new Error(`六足布局也应有 12 个滑块，实际 ${hexSliders}`);
   await page.locator('input[type="range"]').nth(2).evaluate((element) => {
-    element.value = "128";
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set;
+    setter.call(element, "128");
     element.dispatchEvent(new Event("input", { bubbles: true }));
     element.dispatchEvent(new Event("change", { bubbles: true }));
   });

@@ -202,7 +202,7 @@
 - 服务端 `server/hexabot.mjs`（chat-proxy 挂 `/api/hexabot/*`）：`GET config`、`PUT config`、`GET status?ids=`、`POST move|scan|unload|discover`；最近树莓派地址存 `.local/hexabot-pi.json`，页面每次请求也带 `host/port` 参数。自动发现扫当前 /24 的 8770 端口。
 - 树莓派侧 `firmware/hexabot/pi_servo_agent.py`：零依赖 stdlib HTTP（默认 0.0.0.0:8770），按 `/sys/class/hidraw/*/device/uevent` 找 HID `0483:5750`，走幻尔 0x55 0x55 协议；只做 move/read/unload，不跑自动步态。`HEXABOT_MOCK=1` 可在无硬件时演练（位置存内存）。
 - 部署：`python scripts/deploy-hexabot-pi.py --host <树莓派IP>`（默认用户 `feudal`、密码 `123456`，可用 `HEXABOT_PI_USER/PASSWORD/KEY` 覆盖）。脚本上传、写 hidraw udev 规则、装并启动 systemd `hexabot-servo.service`（开机自启，跑在 root 以便读 hidraw），最后在树莓派本机 `curl /info` 自检。页面填树莓派 IP + 端口 8770 后点「连接」。
-- 角度与刻度：界面 0..240° ↔ 控制板 0..1000（中位 120° = 500）；每路 ID 和虚拟方向在「ID/方向」里改，`急停 / 卸载` 发 `CMD_SERVO_STOP` 松力。实机第一次试动先单路 1~2°，确认方向和限位后再整组；「虚拟步态」只在虚拟模式跑。
+- 角度与刻度：界面 0..240° ↔ 控制板 0..1000（中位 120° = 500）；每路 ID 和虚拟方向在「ID/方向」里改，`急停 / 卸载` 发 `CMD_SERVO_STOP` 松力。**连接成功时会把滑块自动同步到实测角度**，避免第一下拖动从 120° 直接跳到实机位置；CAD 关节限位只约束虚拟模型，不限制滑块行程。实机第一次试动先单路 1~2°，确认方向和限位后再整组；「虚拟步态」只在虚拟模式跑。实机点姿态预设会弹确认框。
 - 自验：`node tests/hexabot-servo-ui.mjs`（自己拉起 mock 代理 8795，不碰硬件；需 5173 / 8787 在跑）。仓库外 `E:\code\pi-servo` 是早期探测脚本草稿（gitignore），新代码不要再往里加。
 
 ## 老滚5随从（skyrimAi）

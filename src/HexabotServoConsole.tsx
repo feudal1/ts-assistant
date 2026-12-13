@@ -189,6 +189,23 @@ export default function HexabotServoConsole() {
     }));
   }, [layoutId, mode, host, port, center, channels]);
 
+  // 没保存过地址时，用 chat-proxy 记住的最近部署地址（deploy 脚本 / 上次连接会写）。
+  useEffect(() => {
+    if (stored.host) return;
+    let alive = true;
+    fetch("/api/hexabot/config")
+      .then((response) => response.json())
+      .then((data: { host?: string; port?: number }) => {
+        if (!alive || !data.host) return;
+        setHost(data.host);
+        setPort(Number(data.port) || DEFAULT_PI_PORT);
+      })
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+  }, [stored.host]);
+
   const connQuery = useCallback(() => `host=${encodeURIComponent(host.trim())}&port=${port}`, [host, port]);
 
   const callApi = useCallback(async <T,>(path: string, init?: RequestInit): Promise<T> => {
@@ -232,7 +249,16 @@ export default function HexabotServoConsole() {
       setVoltage(typeof data.voltage === "number" ? data.voltage : null);
       setBoardLabel(`${data.board || "控制板"}${data.mock ? "（模拟）" : ""}`);
       applyReadPositions(data.servos || {});
-      setStatus(`已连接 ${host.trim()}:${port} · 电压 ${data.voltage == null ? "未知" : `${data.voltage.toFixed(2)}V`}${data.mock ? " · 模拟模式" : ""}`);
+      // 连接时把滑块同步到实际位置：虚拟模型跟着实机姿势走，且连接本身不下发任何动作。
+      const servos = data.servos || {};
+      if (Object.keys(servos).length) {
+        setChannels((previous) => previous.map((channel) => {
+          const tick = servos[String(channel.id)];
+          if (tick === undefined) return channel;
+          return { ...channel, angle: clamp(angleFromTick(tick), channel.minAngle, channel.maxAngle) };
+        }));
+      }
+      setStatus(`已连接 ${host.trim()}:${port} · 电压 ${data.voltage == null ? "未知" : `${data.voltage.toFixed(2)}V`} · 滑块已同步实测角度${data.mock ? " · 模拟模式" : ""}`);
       if (!silent) appendLog(`连接成功：${data.board || "舵机控制板"}${data.mock ? "（mock）" : ""}`, "ok");
     } catch (error) {
       setConnected(false);
@@ -353,6 +379,7 @@ export default function HexabotServoConsole() {
   }, [appendLog, connect, host, port]);
 
   const applyPose = useCallback((pose: ServoPose) => {
+    if (mode === "real" && connected && !window.confirm(`实机模式下把 12 路舵机摆到「${pose.name}」可能大幅移动，确认继续？`)) return;
     const next = poseAngles(pose, channels);
     setChannels(next);
     if (mode === "real" && connected) {
@@ -585,6 +612,7 @@ export default function HexabotServoConsole() {
             </Canvas>
             <div style={{ position: "absolute", left: 12, bottom: 10, fontSize: 11, color: "#5f7a70", background: "rgba(13,19,16,.75)", padding: "4px 8px", borderRadius: 4, pointerEvents: "none" }}>
               鼠标拖动旋转 · 滚轮缩放 · {layout.detail}
+              <br />虚拟模型按 CAD 零位；实机中位/方向未标定时姿势可能和实物不同。
             </div>
             {gaitOn && <div style={{ position: "absolute", right: 12, bottom: 10, fontSize: 11, color: "#ffd27a", background: "rgba(13,19,16,.8)", padding: "4px 8px", borderRadius: 4 }}>虚拟步态演示中（不下发实机）</div>}
           </div>

@@ -17,6 +17,7 @@
 """
 
 import argparse
+import json
 import os
 import sys
 import time
@@ -143,6 +144,15 @@ def main():
         print("本机自检：%s" % out.strip())
     finally:
         client.close()
+
+    # 记住最近部署地址：页面没保存过地址时自动填它
+    config_path = os.path.join(HERE, "..", ".local", "hexabot-pi.json")
+    try:
+        os.makedirs(os.path.dirname(config_path), exist_ok=True)
+        with open(config_path, "w", encoding="utf-8") as handle:
+            json.dump({"host": args.host, "port": args.port}, handle, ensure_ascii=False, indent=2)
+    except OSError as error:
+        print("写入本机地址记录失败（不影响使用）：%s" % error)
 
     print("")
     print("完成：页面 http://localhost:5173/hexabot → 舵机控制 → 实机控制")

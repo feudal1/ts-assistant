@@ -79,13 +79,9 @@ export function clamp(value: number, low: number, high: number): number {
   return Math.max(low, Math.min(high, value));
 }
 
-export function angleRange(layout: ServoLayout, jointIndex: number, center: number, dir: 1 | -1): [number, number] {
-  const [minRad, maxRad] = layout.limitsRad[jointIndex];
-  const minDeg = (minRad * 180) / Math.PI;
-  const maxDeg = (maxRad * 180) / Math.PI;
-  const low = dir > 0 ? center + minDeg : center - maxDeg;
-  const high = dir > 0 ? center + maxDeg : center - minDeg;
-  return [clamp(Math.min(low, high), 0, ANGLE_MAX), clamp(Math.max(low, high), 0, ANGLE_MAX)];
+export function angleRange(_layout: ServoLayout, _jointIndex: number, _center: number, _dir: 1 | -1): [number, number] {
+  // 滑块代表总线舵机自己的 0..240° 行程；CAD 关节限位只在 jointAngles() 里约束虚拟模型。
+  return [0, ANGLE_MAX];
 }
 
 export function makeChannels(layoutId: HexabotLayoutId, previous?: ServoChannel[]): ServoChannel[] {
