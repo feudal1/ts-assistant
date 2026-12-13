@@ -36,6 +36,42 @@
         "similarity": 0.5909090909090909,
         "deduped": false
       }
+    },
+    {
+      "id": "kq_mxlvtlr1_aksu",
+      "date": "2026-12-13",
+      "generatedAt": "2026-12-13T13:31:06.205Z",
+      "seq": 2,
+      "subject": "math",
+      "difficulty": "easy",
+      "model": "gongyi:deepseek-v4.1-flash",
+      "stem": "计算极限 \\[ \\lim_{x\\to 0}\\frac{\\ln(1+2x)}{\\sin 3x} \\] 的值是（ ）",
+      "choices": [
+        {
+          "key": "A",
+          "text": "\\(\\frac{2}{3}\\)"
+        },
+        {
+          "key": "B",
+          "text": "\\(\\frac{3}{2}\\)"
+        },
+        {
+          "key": "C",
+          "text": "\\(1\\)"
+        },
+        {
+          "key": "D",
+          "text": "\\(0\\)"
+        }
+      ],
+      "answer": "\\(\\frac{2}{3}\\)",
+      "analysis": "当 \\(x\\to0\\) 时，\\(\\ln(1+2x)\\sim2x\\)，\\(\\sin3x\\sim3x\\)，故原极限为 \\(\\frac{2}{3}\\)。",
+      "copyText": "计算极限 \\[ \\lim_{x\\to 0}\\frac{\\ln(1+2x)}{\\sin 3x} \\] 的值是（ ） A. \\(\\frac{2}{3}\\) B. \\(\\frac{3}{2}\\) C. \\(1\\) D. \\(0\\)",
+      "dup": {
+        "attempts": 1,
+        "similarity": 0.41379310344827586,
+        "deduped": false
+      }
     }
   ]
 }
