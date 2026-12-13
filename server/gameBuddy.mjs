@@ -12,6 +12,7 @@
 //                                      时 game-buddy 自动切到中挡，2026-11-03 全距 auto 挡已移除）
 //   POST /api/game-buddy/start     → 8796 连不上时拉起 start-on-boot.ps1（--boot，主动节奏默认关）
 //   POST /api/game-buddy/stop      → 8796 {"cmd":"quit"} 停主进程（任务栏「AI陪玩」只切 ai_buddy，不停进程）
+//   POST /api/game-buddy/restart   → 先 quit 等 8796 真关掉，再走 start-on-boot.ps1 拉起（改完陪玩代码一键生效）
 //   GET  /api/game-buddy/chat-history → 透传 game-buddy 8797 /api/chat-history?source=&limit=
 //                                      （对话正本 chat_history.jsonl；GTA陪玩页带 source=gta5-story 只看
 //                                       GTA 线，2026-11-04 前的旧行没标 source，过滤后不出现）
@@ -574,6 +575,45 @@ export async function handleGameBuddy(req, res, options = {}) {
     try {
       startGameBuddyProcess();
       sendJson(res, 200, { ok: true, online: false, message: "已拉起 game-buddy（几秒后徽章亮起）" });
+    } catch (error) {
+      sendJson(res, 500, { ok: false, message: error instanceof Error ? error.message : String(error) });
+    }
+    return true;
+  }
+  if (url.pathname === "/api/game-buddy/restart" && req.method === "POST") {
+    // 任务栏「重启陪玩」键：quit 等端口真关掉，再用开机同一入口拉起（改了陪玩代码后一键生效）。
+    // 不调 noteGameBuddyUserStop：重启不算「用户让本局别再拉起」。
+    const wasOnline = await pushPortAlive();
+    if (wasOnline) {
+      try {
+        await pushGameBuddyCommand({ cmd: "quit" });
+      } catch (error) {
+        sendJson(res, 503, {
+          ok: false,
+          message: `让 game-buddy 退出失败（${error instanceof Error ? error.message : String(error)}）`,
+        });
+        return true;
+      }
+      const deadline = Date.now() + 20000;
+      while (Date.now() < deadline) {
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        if (!(await pushPortAlive(400))) break;
+      }
+      if (await pushPortAlive(400)) {
+        sendJson(res, 500, { ok: false, message: "旧进程 20 秒内没退出，没敢再拉一个（可能卡在存盘/退出）" });
+        return true;
+      }
+    }
+    try {
+      if (!startGameBuddyProcess()) {
+        sendJson(res, 500, { ok: false, message: "找不到 game-buddy/start-on-boot.ps1" });
+        return true;
+      }
+      sendJson(res, 200, {
+        ok: true,
+        restarted: wasOnline,
+        message: wasOnline ? "已重启陪玩（几秒后徽章亮起）" : "陪玩没在跑，已拉起",
+      });
     } catch (error) {
       sendJson(res, 500, { ok: false, message: error instanceof Error ? error.message : String(error) });
     }

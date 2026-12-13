@@ -370,6 +370,11 @@ export function getGameBuddyStopApiUrl(): string {
   return `${getChatProxyOrigin()}/api/game-buddy/stop`;
 }
 
+/** 任务栏「重启陪玩」键：POST 退出旧进程再用 start-on-boot.ps1 拉起（改了陪玩代码后一键生效） */
+export function getGameBuddyRestartApiUrl(): string {
+  return `${getChatProxyOrigin()}/api/game-buddy/restart`;
+}
+
 /** 任务栏「陪玩程序」键：POST 弹 game-buddy 对话窗（chat-proxy → 8796 {"cmd":"chat_input"}） */
 export function getGameBuddyChatInputApiUrl(): string {
   return `${getChatProxyOrigin()}/api/game-buddy/chat-input`;

@@ -7,6 +7,7 @@ import {
   getGameBuddyChatInputApiUrl,
   getGameBuddyIdleCamApiUrl,
   getGameBuddyIdleLookApiUrl,
+  getGameBuddyRestartApiUrl,
   getGameBuddyStopApiUrl,
   getTaskbarNotifyApiUrl,
   getCursorQuotaApiUrl,
@@ -1122,6 +1123,83 @@ function BuddyPowerButton() {
   );
 }
 
+/** 任务栏「重启陪玩」键：改了 game-buddy 代码后一键重启（quit → start-on-boot.ps1）。
+ *  点一下变灰转圈，等到 8797 重新在线再恢复；没在跑时点它等于拉起。 */
+function BuddyRestartButton() {
+  const [busy, setBusy] = useState(false);
+  const [online, setOnline] = useState<boolean | null>(null);
+
+  const load = useCallback(async (): Promise<boolean> => {
+    try {
+      const res = await fetch(getGameBuddyIdleCamApiUrl(), { cache: "no-store" });
+      const data = (await res.json()) as { online?: boolean };
+      const up = Boolean(data?.online);
+      setOnline(up);
+      return up;
+    } catch {
+      setOnline(false);
+      return false;
+    }
+  }, []);
+
+  useEffect(() => {
+    void load();
+    const timer = window.setInterval(() => void load(), IDLE_CAM_POLL_MS);
+    return () => window.clearInterval(timer);
+  }, [load]);
+
+  const restart = useCallback(async () => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      await fetch(getGameBuddyRestartApiUrl(), { method: "POST" });
+    } catch {
+      /* 8787 没起就拉倒 */
+    }
+    // 等它重新上线（最长 45 秒；冷启动要跑 gsv-lite，慢一点）
+    const t0 = Date.now();
+    while (Date.now() - t0 < 45000) {
+      await new Promise((resolve) => window.setTimeout(resolve, 1500));
+      if (await load()) break;
+    }
+    setBusy(false);
+  }, [busy, load]);
+
+  return (
+    <button
+      type="button"
+      className={`desktop-taskbar-btn desktop-taskbar-key${online ? " desktop-taskbar-bt-on" : ""}`}
+      title={
+        busy
+          ? "陪玩重启中…（等徽章重新亮起）"
+          : online
+            ? "重启陪玩程序（改了陪玩代码后用这个；等几秒自动回来）"
+            : "陪玩程序没在跑：点一下拉起"
+      }
+      disabled={busy}
+      onClick={() => void restart()}
+    >
+      <svg
+        viewBox="0 0 24 24"
+        width="18"
+        height="18"
+        aria-hidden
+        focusable="false"
+        style={busy ? { animation: "gb-restart-spin 1s linear infinite" } : undefined}
+      >
+        <path
+          d="M20 12a8 8 0 1 1-2.6-5.9M20 4.5V10h-5.2"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.7"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+      </svg>
+    </button>
+  );
+}
+
 interface TaskbarNoticeItem {
   id: string;
   ts: number;
@@ -1697,6 +1775,7 @@ function TaskbarChrome() {
       ) : null}
       <BtHeadsetButton />
       <BuddyPowerButton />
+      <BuddyRestartButton />
       <button
         type="button"
         className="desktop-taskbar-btn desktop-taskbar-key"
