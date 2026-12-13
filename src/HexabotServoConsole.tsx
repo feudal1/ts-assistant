@@ -7,6 +7,7 @@ import { readScopedLocal, writeScopedLocal } from "./instanceScope";
 import {
   ANGLE_MAX,
   HEXABOT_LAYOUTS,
+  JOINT_LABEL,
   SERVO_POSES,
   angleFromTick,
   clamp,
@@ -130,7 +131,7 @@ function ServoModel({ layoutId, angles, onStatus }: {
 }
 
 const cameraFor = (layoutId: HexabotLayoutId): [number, number, number] =>
-  layoutId === "hex" ? [10, 7.5, 10] : [8, 6.2, 8];
+  layoutId === "hex" ? [0, 10.5, -14] : [0, 6.4, -9];
 
 type LogEntry = { at: string; text: string; tone: "ok" | "warn" | "err" };
 
@@ -164,6 +165,8 @@ export default function HexabotServoConsole() {
   const [log, setLog] = useState<LogEntry[]>([]);
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [sending, setSending] = useState(false);
+  const hostTouched = useRef(false);
+  const portTouched = useRef(false);
 
   const layout = HEXABOT_LAYOUTS[layoutId];
   const angles = useMemo(() => jointAngles(layoutId, channels), [layoutId, channels]);
@@ -185,7 +188,7 @@ export default function HexabotServoConsole() {
       host,
       port,
       center,
-      channels: channels.map((channel) => ({ id: channel.id, angle: channel.angle, dir: channel.dir, center: channel.center })),
+      channels: channels.map((channel) => ({ id: channel.id, angle: channel.angle, dir: channel.dir, center: channel.center, legIndex: channel.legIndex })),
     }));
   }, [layoutId, mode, host, port, center, channels]);
 
@@ -196,7 +199,7 @@ export default function HexabotServoConsole() {
     fetch("/api/hexabot/config")
       .then((response) => response.json())
       .then((data: { host?: string; port?: number }) => {
-        if (!alive || !data.host) return;
+        if (!alive || !data.host || hostTouched.current || portTouched.current) return;
         setHost(data.host);
         setPort(Number(data.port) || DEFAULT_PI_PORT);
       })
@@ -521,6 +524,21 @@ export default function HexabotServoConsole() {
     }));
   }, [layoutId]);
 
+  const mirrorLegs = useCallback(() => {
+    const swap = layoutId === "hex" ? [3, 4, 5, 0, 1, 2] : [1, 0, 3, 2];
+    setChannels((previous) => previous.map((channel) => {
+      const legIndex = swap[channel.legIndex] ?? channel.legIndex;
+      const legName = HEXABOT_LAYOUTS[layoutId].legs[legIndex];
+      return withChannel(layoutId, {
+        ...channel,
+        legIndex,
+        legName,
+        name: `${legName}${JOINT_LABEL[channel.joint]}`,
+      }, {});
+    }));
+    appendLog("腿序左右互换（只改标签和虚拟模型；再点一次换回）", "warn");
+  }, [appendLog, layoutId]);
+
   // 虚拟步态演示：只改虚拟角度，绝不下发实机。
   useEffect(() => {
     if (!gaitOn) return;
@@ -562,9 +580,9 @@ export default function HexabotServoConsole() {
         </div>
         <label style={{ fontSize: 12, color: "#7d9188" }}>
           树莓派
-          <input value={host} onChange={(event) => { setHost(event.target.value.trim()); setConnected(false); }} spellCheck={false}
+          <input value={host} onChange={(event) => { hostTouched.current = true; setHost(event.target.value.trim()); setConnected(false); }} spellCheck={false}
             style={{ marginLeft: 6, width: 118, background: "#0d1310", color: "#cfe0d8", border: "1px solid #35504a", borderRadius: 4, padding: "3px 6px" }} />
-          <input value={port} onChange={(event) => { setPort(Number(event.target.value) || 0); setConnected(false); }} type="number" min={1} max={65535}
+          <input value={port} onChange={(event) => { portTouched.current = true; setPort(Number(event.target.value) || 0); setConnected(false); }} type="number" min={1} max={65535}
             style={{ marginLeft: 4, width: 62, background: "#0d1310", color: "#cfe0d8", border: "1px solid #35504a", borderRadius: 4, padding: "3px 6px" }} />
         </label>
         <button type="button" onClick={() => (connected ? disconnect() : void connect())} disabled={connecting}
@@ -623,8 +641,11 @@ export default function HexabotServoConsole() {
               <ServoModel key={layoutId} layoutId={layoutId} angles={angles} onStatus={setStatus} />
             </Canvas>
             <div style={{ position: "absolute", left: 12, bottom: 10, fontSize: 11, color: "#5f7a70", background: "rgba(13,19,16,.75)", padding: "4px 8px", borderRadius: 4, pointerEvents: "none" }}>
-              鼠标拖动旋转 · 滚轮缩放 · {layout.detail}
+              后视图（屏幕左 = 机器人左侧）· 鼠标拖动旋转 · {layout.detail}
               <br />虚拟模型按 CAD 零位；实机中位/方向未标定时姿势可能和实物不同。
+            </div>
+            <div style={{ position: "absolute", top: 8, left: "50%", transform: "translateX(-50%)", fontSize: 11, color: "#7d9188", background: "rgba(13,19,16,.7)", padding: "2px 10px", borderRadius: 4, pointerEvents: "none" }}>
+              ↑ 机器人前方
             </div>
             {gaitOn && <div style={{ position: "absolute", right: 12, bottom: 10, fontSize: 11, color: "#ffd27a", background: "rgba(13,19,16,.8)", padding: "4px 8px", borderRadius: 4 }}>虚拟步态演示中（不下发实机）</div>}
           </div>
@@ -636,6 +657,7 @@ export default function HexabotServoConsole() {
             <span>滑块 = 舵机角度 0..{ANGLE_MAX}°</span>
             {scanIds.length > 0 && <span style={{ color: "#7ee2a0" }}>响应 {scanIds.join(",")}</span>}
             <button type="button" onClick={() => setShowAdvanced((value) => !value)} style={{ ...tinyBtn(), marginLeft: "auto" }}>{showAdvanced ? "收起设置" : "ID/方向"}</button>
+            {showAdvanced && <button type="button" onClick={mirrorLegs} title="实物左右和列表相反时点这里" style={tinyBtn()}>左右互换</button>}
           </div>
           <div style={{ flex: 1, overflowY: "auto", padding: "4px 10px 8px" }}>
             {channels.map((channel, index) => {

@@ -197,7 +197,7 @@
 
 ## 蜘蛛机器人 / 12 路舵机（hexabot）
 
-- 页面 `/hexabot` = `src/HexabotPage.tsx`，顶部两个页签：「舵机控制」`src/HexabotServoConsole.tsx`（默认）和「运动仿真」（原 MuJoCo 六足 + 8081 摄像头）。
+- 页面 `/hexabot` = `src/HexabotPage.tsx`，顶部两个页签：「舵机控制」`src/HexabotServoConsole.tsx`（默认）和「运动仿真」（原 MuJoCo 六足 + 8081 摄像头）。舵机台默认**后视**（屏幕左 = 机器人左侧，画面上方有「↑ 机器人前方」）；若实物左右和列表相反，展开「ID/方向」点「左右互换」（互换腿标签/虚拟模型，不改 ID，映射会存本地）。
 - 舵机控制支持 12 路总线舵机，两种布局：**四足 4×3**（偏航/髋/膝，默认，对齐 `robot-quad.json` 的 1..12 号关节）和 **六足 6×2**（髋/膝；18 舵机机体的偏航暂不接）。虚拟模式直接摆 `/api/endfield/quad` 或 `/api/endfield/hexapod` 的 CAD 模型，不碰硬件；实机模式经 chat-proxy 转发到树莓派。
 - 服务端 `server/hexabot.mjs`（chat-proxy 挂 `/api/hexabot/*`）：`GET config`、`PUT config`、`GET status?ids=`、`POST move|scan|unload|discover`；最近树莓派地址存 `.local/hexabot-pi.json`，页面每次请求也带 `host/port` 参数。自动发现扫当前 /24 的 8770 端口。
 - 树莓派侧 `firmware/hexabot/pi_servo_agent.py`：零依赖 stdlib HTTP（默认 0.0.0.0:8770），按 `/sys/class/hidraw/*/device/uevent` 找 HID `0483:5750`，走幻尔 0x55 0x55 协议；只做 move/read/unload，不跑自动步态。`HEXABOT_MOCK=1` 可在无硬件时演练（位置存内存）。

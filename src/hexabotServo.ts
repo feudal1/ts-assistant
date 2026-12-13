@@ -65,7 +65,7 @@ export const HEXABOT_LAYOUTS: Record<HexabotLayoutId, ServoLayout> = {
   },
 };
 
-const JOINT_LABEL: Record<ServoJointName, string> = {
+export const JOINT_LABEL: Record<ServoJointName, string> = {
   yaw: "偏航",
   hip: "髋",
   knee: "膝",
@@ -186,7 +186,7 @@ export type StoredServoState = {
   host: string;
   port: number;
   center: number;
-  channels: { id: number; angle: number; dir: 1 | -1; center: number }[];
+  channels: { id: number; angle: number; dir: 1 | -1; center: number; legIndex?: number }[];
 };
 
 export function parseStoredState(raw: string | null): Partial<StoredServoState> {
@@ -210,6 +210,11 @@ export function restoreChannels(stored: Partial<StoredServoState>, layoutId: Hex
     const id = Number.isInteger(old.id) && old.id >= 1 && old.id <= 253 ? old.id : channel.id;
     const dir: 1 | -1 = old.dir === -1 ? -1 : 1;
     const [minAngle, maxAngle] = angleRange(layout, channel.jointIndex, center, dir);
+    const storedLegIndex = typeof old.legIndex === "number" && Number.isInteger(old.legIndex) ? old.legIndex : undefined;
+    const legIndex = storedLegIndex !== undefined && storedLegIndex >= 0 && storedLegIndex < layout.legs.length
+      ? storedLegIndex
+      : channel.legIndex;
+    const legName = layout.legs[legIndex];
     return {
       ...channel,
       id,
@@ -217,6 +222,9 @@ export function restoreChannels(stored: Partial<StoredServoState>, layoutId: Hex
       center,
       minAngle,
       maxAngle,
+      legIndex,
+      legName,
+      name: `${legName}${JOINT_LABEL[channel.joint]}`,
       angle: clamp(Number.isFinite(old.angle) ? old.angle : center, minAngle, maxAngle),
     };
   });
