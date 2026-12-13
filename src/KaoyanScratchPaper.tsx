@@ -10,6 +10,7 @@ import MathText from "./MathText";
 import KaoyanInkCanvas, { INK_COLOR, type InkDoc, type InkImage, type InkStroke } from "./KaoyanInkCanvas";
 import { fetchChatApi, isCapacitorNative, nativeProbeTimeout, nativeServerReachable } from "./chatProxyUrl";
 import { directCheckKaoyanWork, hasDirectConfig } from "./kaoyanDirectGenerate";
+import { resolveChoiceKey } from "./kaoyanChoice";
 
 export type DraftBlock = { id: string; text: string };
 
@@ -353,6 +354,8 @@ export default function KaoyanScratchPaper({
   const [previewOn, setPreviewOn] = useState(true);
   const [checking, setChecking] = useState(false);
   const [showAnswer, setShowAnswer] = useState(false);
+  /** 选择题手点 A/B/C/D 的选项：点过就展开答案并就地判对错（纯本地，不调 AI） */
+  const [pickedChoice, setPickedChoice] = useState<string | null>(null);
   const [review, setReview] = useState<string | null>(null);
   const [reviewModel, setReviewModel] = useState("");
   const [reviewAt, setReviewAt] = useState("");
@@ -1053,6 +1056,13 @@ export default function KaoyanScratchPaper({
             ? "已存本机（未连上电脑）"
             : "已自动保存";
 
+  const choiceList = (question?.choices ?? []).filter((c) => c && c.key && String(c.text ?? "").trim());
+  const correctChoice = resolveChoiceKey(question?.answer ?? "", question?.choices);
+  const pickChoice = (key: string) => {
+    setPickedChoice(key.toUpperCase());
+    setShowAnswer(true);
+  };
+
   return (
     <div style={overlayStyle}>
       <div style={headerStyle}>
@@ -1063,6 +1073,84 @@ export default function KaoyanScratchPaper({
           {saveState === "error" ? "⚠ " : ""}
           {saveLabel}
         </span>
+        {hasQuestion && choiceList.length ? (
+          <>
+            <span
+              role="group"
+              aria-label="选择题答案"
+              title="点 A/B/C/D 选你的答案：立刻显示参考答案并告诉你选没选对（本地判，不调 AI）"
+              style={{ display: "inline-flex", alignItems: "center", gap: 4, flexShrink: 0 }}
+            >
+              {choiceList.map((c) => {
+                const key = c.key.trim().toUpperCase();
+                const chosen = pickedChoice === key;
+                const revealed = pickedChoice != null;
+                const isCorrect = correctChoice === key;
+                const bg = chosen
+                  ? correctChoice
+                    ? isCorrect
+                      ? "#1f5c3a"
+                      : "#9b2c2c"
+                    : "#5a5644"
+                  : revealed && isCorrect
+                    ? "#dcefe2"
+                    : "#fff";
+                const border = chosen
+                  ? correctChoice
+                    ? isCorrect
+                      ? "#1f5c3a"
+                      : "#9b2c2c"
+                    : "#5a5644"
+                  : revealed && isCorrect
+                    ? "#1f5c3a"
+                    : "#c9c4ae";
+                return (
+                  <button
+                    key={key}
+                    type="button"
+                    onClick={() => pickChoice(key)}
+                    title={
+                      revealed
+                        ? isCorrect
+                          ? `${key} 是正确答案`
+                          : `选项 ${key}`
+                        : `选 ${key}（点一下显示答案并判对错，不调 AI）`
+                    }
+                    style={{
+                      ...choiceBtn,
+                      background: bg,
+                      borderColor: border,
+                      color: chosen ? "#fff" : revealed && isCorrect ? "#1f5c3a" : "#4a4636",
+                      fontWeight: chosen || (revealed && isCorrect) ? 700 : 500,
+                    }}
+                  >
+                    {key}
+                  </button>
+                );
+              })}
+            </span>
+            {pickedChoice ? (
+              <span
+                style={{
+                  fontSize: "0.78rem",
+                  fontWeight: 650,
+                  flexShrink: 0,
+                  color: correctChoice
+                    ? pickedChoice === correctChoice
+                      ? "#1f5c3a"
+                      : "#9b2c2c"
+                    : "#5a5644",
+                }}
+              >
+                {correctChoice
+                  ? pickedChoice === correctChoice
+                    ? `✅ 选对了（${pickedChoice}）`
+                    : `❌ 选错了，正确答案是 ${correctChoice}`
+                  : `已选 ${pickedChoice}（答案里判不出选项字母，请对照下面参考答案）`}
+              </span>
+            ) : null}
+          </>
+        ) : null}
         {pasteHint ? (
           <span style={{ color: "#9b2c2c", fontSize: "0.75rem" }}>{pasteHint}</span>
         ) : null}
@@ -1325,6 +1413,22 @@ export default function KaoyanScratchPaper({
               <div style={{ fontWeight: 650, marginBottom: 6 }}>
                 答案 <MathText text={question.answer} />
               </div>
+              {pickedChoice ? (
+                <div
+                  style={{
+                    fontSize: "0.82rem",
+                    fontWeight: 650,
+                    marginBottom: 6,
+                    color: correctChoice && pickedChoice !== correctChoice ? "#9b2c2c" : "#1f5c3a",
+                  }}
+                >
+                  {correctChoice
+                    ? pickedChoice === correctChoice
+                      ? `你选了 ${pickedChoice}，选对了。`
+                      : `你选了 ${pickedChoice}，选错了，正确答案是 ${correctChoice}。`
+                    : `你选了 ${pickedChoice}，答案里没有明确的选项字母，请对照上面的参考答案。`}
+                </div>
+              ) : null}
               <div style={{ whiteSpace: "pre-wrap", font: "0.92rem/1.75 system-ui,sans-serif", color: "#33413a" }}>
                 <MathText text={question.analysis} />
               </div>
@@ -1515,6 +1619,19 @@ const toolBtn: CSSProperties = {
   padding: "5px 10px",
   cursor: "pointer",
   color: "#4a4636",
+};
+
+/** 选择题 A/B/C/D 小按钮：点一下展开答案并就地判对错（不调 AI） */
+const choiceBtn: CSSProperties = {
+  font: "600 0.8rem system-ui,sans-serif",
+  border: "1px solid #c9c4ae",
+  background: "#fff",
+  borderRadius: 7,
+  padding: "4px 8px",
+  minWidth: 30,
+  cursor: "pointer",
+  color: "#4a4636",
+  lineHeight: 1.2,
 };
 
 const checkBtn: CSSProperties = {
