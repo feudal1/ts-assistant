@@ -108,6 +108,42 @@
         "similarity": 0.625,
         "deduped": false
       }
+    },
+    {
+      "id": "kq_mxlwnsd3_42h5",
+      "date": "2026-12-13",
+      "generatedAt": "2026-12-13T13:54:34.455Z",
+      "seq": 4,
+      "subject": "math",
+      "difficulty": "easy",
+      "model": "gongyi:deepseek-v4.1-flash",
+      "stem": "计算不定积分 \\(\\int x e^{x^2}\\,dx\\) 的结果是（ ）",
+      "choices": [
+        {
+          "key": "A",
+          "text": "\\(e^{x^2}+C\\)"
+        },
+        {
+          "key": "B",
+          "text": "\\(\\frac{1}{2}e^{x^2}+C\\)"
+        },
+        {
+          "key": "C",
+          "text": "\\(2e^{x^2}+C\\)"
+        },
+        {
+          "key": "D",
+          "text": "\\(\\frac{1}{2}e^{2x}+C\\)"
+        }
+      ],
+      "answer": "\\(\\frac{1}{2}e^{x^2}+C\\)",
+      "analysis": "令 \\(u=x^2\\)，则 \\(du=2x\\,dx\\)，所以 \\(\\int x e^{x^2}\\,dx=\\frac{1}{2}\\int e^u\\,du=\\frac{1}{2}e^{x^2}+C\\)。",
+      "copyText": "计算不定积分 \\(\\int x e^{x^2}\\,dx\\) 的结果是（ ） A. \\(e^{x^2}+C\\) B. \\(\\frac{1}{2}e^{x^2}+C\\) C. \\(2e^{x^2}+C\\) D. \\(\\frac{1}{2}e^{2x}+C\\)",
+      "dup": {
+        "attempts": 1,
+        "similarity": 0.42857142857142855,
+        "deduped": false
+      }
     }
   ]
 }
