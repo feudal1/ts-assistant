@@ -180,6 +180,42 @@
         "similarity": 0.29411764705882354,
         "deduped": false
       }
+    },
+    {
+      "id": "kq_mxlwsnmx_ev1b",
+      "date": "2026-12-13",
+      "generatedAt": "2026-12-13T13:58:21.609Z",
+      "seq": 6,
+      "subject": "math",
+      "difficulty": "easy",
+      "model": "gongyi:deepseek-v4.1-flash",
+      "stem": "设随机变量 \\(X\\sim N(0,1)\\)，则 \\(E(X^2+2X+1)=\\)（ ）。",
+      "choices": [
+        {
+          "key": "A",
+          "text": "\\(1\\)"
+        },
+        {
+          "key": "B",
+          "text": "\\(2\\)"
+        },
+        {
+          "key": "C",
+          "text": "\\(3\\)"
+        },
+        {
+          "key": "D",
+          "text": "\\(4\\)"
+        }
+      ],
+      "answer": "B",
+      "analysis": "由 \\(X\\sim N(0,1)\\) 得 \\(E(X)=0\\)，\\(D(X)=1\\)，故 \\(E(X^2)=D(X)+[E(X)]^2=1\\)。因此 \\(E(X^2+2X+1)=1+0+1=2\\)。",
+      "copyText": "设随机变量 \\(X\\sim N(0,1)\\)，则 \\(E(X^2+2X+1)=\\)（ ）。 A. \\(1\\) B. \\(2\\) C. \\(3\\) D. \\(4\\)",
+      "dup": {
+        "attempts": 1,
+        "similarity": 0.41025641025641024,
+        "deduped": false
+      }
     }
   ]
 }
