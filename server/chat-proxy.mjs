@@ -6044,6 +6044,7 @@ const server = createServer(async (req, res) => {
   if (await handleMechVideoWatch(req, res)) return;
   if (await handleKancolleFleet(req, res)) return;
   if (await handleSimpleRobot(req, res)) return;
+  if (await handleHexabot(req, res)) return;
   if (await handleGameBuddy(req, res)) return;
   if (await handleDevinAgent(req, res)) return;
   if (await handleBuildAgent(req, res)) return;
@@ -10570,6 +10571,7 @@ import { handleMusicRoom } from "./musicRoom.mjs";
 import { handleCoursePicker } from "./coursePicker.mjs";
 import { handleMechVideoWatch } from "./mechVideoWatch.mjs";
 import { handleSimpleRobot } from "./simpleRobot.mjs";
+import { handleHexabot } from "./hexabot.mjs";
 import { handleGameBuddy, ensureGameBuddyMainProcess, startGameBuddyWatcher, startGameBuddyHotkeyStub, startGameBuddyDevinWatch } from "./gameBuddy.mjs";
 import { handleDevinAgent } from "./devinAgent.mjs";
 import { handleBuildAgent } from "./buildAgent.mjs";

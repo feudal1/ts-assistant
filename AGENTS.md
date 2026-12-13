@@ -195,6 +195,16 @@
 - AI 看图说话：action=aiSay 拍照 → `server/glmVision.mjs` 调智谱 GLM（`glm-5.3-flash`，Key 与 chat-proxy 同源 `.local/zcode-config.json`，`ZCODE_API_BASE/ZCODE_MODEL` 环境变量可换）看图说话 → 限字写上屏幕。屏幕限字：默认提示词要求 ≤18 字，渲染按像素换行两行放不下自动降 12 号字，再放不下截断、绝不超出显示范围（`renderOled` 返回 screenText/fontSize/fit，页面回显实际写屏文案）。串口识别只认带真实 VID:PID 的 USB 串口芯片（303a/1a86/10c4/0403…），蓝牙串口和主板 COM1（0000:0000）不算机器人。
 - 2026-10-29 全链路已实测：舵机 90↔45°、屏显、拍照（SVGA 37KB/预览 3KB）、aiSay「近距离拍到深色纹理布料和白色物体。」16 字两行写屏成功。
 
+## 蜘蛛机器人 / 12 路舵机（hexabot）
+
+- 页面 `/hexabot` = `src/HexabotPage.tsx`，顶部两个页签：「舵机控制」`src/HexabotServoConsole.tsx`（默认）和「运动仿真」（原 MuJoCo 六足 + 8081 摄像头）。
+- 舵机控制支持 12 路总线舵机，两种布局：**四足 4×3**（偏航/髋/膝，默认，对齐 `robot-quad.json` 的 1..12 号关节）和 **六足 6×2**（髋/膝；18 舵机机体的偏航暂不接）。虚拟模式直接摆 `/api/endfield/quad` 或 `/api/endfield/hexapod` 的 CAD 模型，不碰硬件；实机模式经 chat-proxy 转发到树莓派。
+- 服务端 `server/hexabot.mjs`（chat-proxy 挂 `/api/hexabot/*`）：`GET config`、`PUT config`、`GET status?ids=`、`POST move|scan|unload|discover`；最近树莓派地址存 `.local/hexabot-pi.json`，页面每次请求也带 `host/port` 参数。自动发现扫当前 /24 的 8770 端口。
+- 树莓派侧 `firmware/hexabot/pi_servo_agent.py`：零依赖 stdlib HTTP（默认 0.0.0.0:8770），按 `/sys/class/hidraw/*/device/uevent` 找 HID `0483:5750`，走幻尔 0x55 0x55 协议；只做 move/read/unload，不跑自动步态。`HEXABOT_MOCK=1` 可在无硬件时演练（位置存内存）。
+- 部署：`python scripts/deploy-hexabot-pi.py --host <树莓派IP>`（默认用户 `feudal`、密码 `123456`，可用 `HEXABOT_PI_USER/PASSWORD/KEY` 覆盖）。脚本上传、写 hidraw udev 规则、装并启动 systemd `hexabot-servo.service`（开机自启，跑在 root 以便读 hidraw），最后在树莓派本机 `curl /info` 自检。页面填树莓派 IP + 端口 8770 后点「连接」。
+- 角度与刻度：界面 0..240° ↔ 控制板 0..1000（中位 120° = 500）；每路 ID 和虚拟方向在「ID/方向」里改，`急停 / 卸载` 发 `CMD_SERVO_STOP` 松力。实机第一次试动先单路 1~2°，确认方向和限位后再整组；「虚拟步态」只在虚拟模式跑。
+- 自验：`node tests/hexabot-servo-ui.mjs`（自己拉起 mock 代理 8795，不碰硬件；需 5173 / 8787 在跑）。仓库外 `E:\code\pi-servo` 是早期探测脚本草稿（gitignore），新代码不要再往里加。
+
 ## 老滚5随从（skyrimAi）
 
 - 页面「老滚5随从」= `src/SkyrimAiPage.tsx`，接口 `server/skyrimAiControl.mjs`（chat-proxy 挂 `/api/skyrim/*`）。游戏本体/Mod 侧见 skyrim-ai 仓库（Mantella + 津风语音桥 8792）。

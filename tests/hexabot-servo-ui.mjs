@@ -1,0 +1,115 @@
+// 蜘蛛机器人「舵机控制」页自验：虚拟模型 + 实机代理（mock）两条链路。
+// 需要 5173 / 8787 在跑；测试自己拉起 mock 舵机代理（默认 8791），不碰真实硬件。
+import { spawn } from "node:child_process";
+import path from "node:path";
+import { chromium } from "playwright";
+
+const origin = process.env.ORIGIN || "http://localhost:5173";
+const MOCK_PORT = Number(process.env.HEXABOT_TEST_PORT || 8795);
+const agentPath = path.resolve(process.cwd(), "firmware", "hexabot", "pi_servo_agent.py");
+
+const agent = spawn(process.env.HEXABOT_PYTHON || "python", [agentPath], {
+  cwd: process.cwd(),
+  env: { ...process.env, HEXABOT_MOCK: "1", HEXABOT_PORT: String(MOCK_PORT) },
+  stdio: "ignore",
+  windowsHide: true,
+});
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+async function agentStatus(ids) {
+  const response = await fetch(`http://127.0.0.1:${MOCK_PORT}/status?ids=${ids}`);
+  if (!response.ok) throw new Error(`mock 代理 HTTP ${response.status}`);
+  return response.json();
+}
+
+let browser;
+try {
+  // 等 mock 代理起来
+  for (let attempt = 0; attempt < 30; attempt += 1) {
+    try {
+      await agentStatus("1");
+      break;
+    } catch {
+      await sleep(200);
+    }
+  }
+  await agentStatus("1");
+
+  browser = await chromium.launch();
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const errors = [];
+  page.on("pageerror", (error) => errors.push(String(error)));
+
+  await page.goto(`${origin}/hexabot`, { waitUntil: "domcontentloaded" });
+  await page.getByText("12 路舵机", { exact: false }).first().waitFor({ timeout: 30000 });
+
+  const sliders = page.locator('input[type="range"]');
+  const count = await sliders.count();
+  if (count !== 12) throw new Error(`应有 12 个舵机滑块，实际 ${count}`);
+
+  // 切实机前先把地址改成 mock 代理
+  const hostInput = page.locator('input[spellcheck="false"]').first();
+  await hostInput.fill("127.0.0.1");
+  const portInput = page.locator('input[type="number"]').first();
+  await portInput.fill(String(MOCK_PORT));
+
+  await page.getByRole("button", { name: "实机控制" }).click();
+  await page.getByText("已连接", { exact: false }).first().waitFor({ timeout: 15000 });
+
+  // 拖动第一路到 130°，等 90ms 合并下发
+  await sliders.first().evaluate((element) => {
+    element.value = "130";
+    element.dispatchEvent(new Event("input", { bubbles: true }));
+    element.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  await sleep(700);
+  const after = await agentStatus("1");
+  const position = after.servos?.["1"];
+  console.log("servo 1 position after slider:", position);
+  if (position === undefined) throw new Error("mock 代理没有读到 1 号舵机位置");
+  if (Math.abs(position - Math.round(130 * 1000 / 240)) > 12) {
+    throw new Error(`1 号舵机位置应约 542，实际 ${position}`);
+  }
+
+  // 急停卸载
+  await page.getByRole("button", { name: "急停 / 卸载" }).click();
+  await page.getByText("已卸载", { exact: false }).first().waitFor({ timeout: 10000 });
+
+  // 虚拟模式仍然能拖
+  await page.getByRole("button", { name: "虚拟控制" }).click();
+  await sliders.nth(1).evaluate((element) => {
+    element.value = "110";
+    element.dispatchEvent(new Event("input", { bubbles: true }));
+    element.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  await sleep(200);
+
+  // 六足 6×2 布局也应当能建模：拖动滑块不能抛错
+  await page.locator("select").first().selectOption("hex");
+  await sleep(1500);
+  const hexSliders = await page.locator('input[type="range"]').count();
+  if (hexSliders !== 12) throw new Error(`六足布局也应有 12 个滑块，实际 ${hexSliders}`);
+  await page.locator('input[type="range"]').nth(2).evaluate((element) => {
+    element.value = "128";
+    element.dispatchEvent(new Event("input", { bubbles: true }));
+    element.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  await sleep(300);
+  await page.screenshot({ path: path.join(process.env.TEMP || ".", "hexabot-servo-ui-hex.png"), fullPage: false });
+
+  // 原来的运动仿真页签仍然能打开
+  await page.getByRole("button", { name: "运动仿真" }).click();
+  await sleep(2500);
+  if (await page.locator("canvas").count() === 0) throw new Error("运动仿真页没有画布");
+  await page.getByRole("button", { name: "舵机控制" }).click();
+  await sleep(300);
+
+  await page.screenshot({ path: path.join(process.env.TEMP || ".", "hexabot-servo-ui.png"), fullPage: false });
+  console.log("page errors:", errors.length ? errors : "none");
+  if (errors.length) throw new Error(`页面报错：${errors.join("; ")}`);
+  console.log("OK");
+} finally {
+  await browser?.close();
+  agent.kill();
+}

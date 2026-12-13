@@ -5,6 +5,7 @@ import * as THREE from "three";
 import { buildHexapod, ROBOT_WORLD_SCALE } from "./feudalworld/hexapod";
 import { HexapodPhysics } from "./feudalworld/hexapodPhysics";
 import { readScopedLocal, writeScopedLocal } from "./instanceScope";
+import HexabotServoConsole from "./HexabotServoConsole";
 
 const STORAGE_KEY = "hexabot-panel";
 const DEFAULT_PI_HOST = "192.168.1.12";
@@ -89,6 +90,10 @@ const KEYVAL: Record<string, number> = {
 
 export default function HexabotPage() {
   const [status, setStatus] = useState("准备中…");
+  const [view, setView] = useState<"servo" | "walk">(() => {
+    const saved = readScopedLocal("hexabot-view");
+    return saved === "walk" ? "walk" : "servo";
+  });
   const [camLive, setCamLive] = useState(false);
   const [camError, setCamError] = useState(false);
   const [piHost, setPiHost] = useState(() => {
@@ -104,6 +109,10 @@ export default function HexabotPage() {
   useEffect(() => {
     writeScopedLocal(STORAGE_KEY, JSON.stringify({ piHost }));
   }, [piHost]);
+
+  useEffect(() => {
+    writeScopedLocal("hexabot-view", view);
+  }, [view]);
 
   const recompute = () => {
     const next = { ...IDLE };
@@ -160,8 +169,25 @@ export default function HexabotPage() {
 
   return (
     <div style={{ display: "flex", flexDirection: "column", height: "100%", background: "#131a17", color: "#cfe0d8", fontFamily: "inherit" }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 12, padding: "7px 14px", borderBottom: "1px solid #2a3a34", flexWrap: "wrap" }}>
+        <strong style={{ fontSize: 15 }}>蜘蛛机器人</strong>
+        <div style={{ display: "flex", border: "1px solid #35504a", borderRadius: 5, overflow: "hidden" }}>
+          <button type="button" onClick={() => setView("servo")} style={navBtn(view === "servo")}>舵机控制</button>
+          <button type="button" onClick={() => setView("walk")} style={navBtn(view === "walk")}>运动仿真</button>
+        </div>
+        <span style={{ flex: 1 }} />
+        {view === "walk"
+          ? <span style={{ fontSize: 12, color: "#8aa598" }} role="status">{status}</span>
+          : <span style={{ fontSize: 11, color: "#6d8378" }}>12 路总线舵机 · 实际 / 虚拟两种模式</span>}
+      </div>
+
+      {view === "servo" ? (
+        <div style={{ flex: 1, minHeight: 0 }}>
+          <HexabotServoConsole />
+        </div>
+      ) : (
+        <>
       <div style={{ display: "flex", alignItems: "center", gap: 14, padding: "10px 16px", borderBottom: "1px solid #2a3a34", flexWrap: "wrap" }}>
-        <strong style={{ fontSize: 16 }}>六足蜘蛛机器人</strong>
         <span style={{ fontSize: 12, color: "#8aa598", flex: 1 }} role="status">{status}</span>
         <label style={{ fontSize: 12, color: "#7d9188" }}>
           派地址
@@ -232,13 +258,21 @@ export default function HexabotPage() {
           <div style={{ padding: "8px 14px", borderTop: "1px solid #2a3a34", fontSize: 11, color: "#6d8378", lineHeight: 1.7 }}>
             <div>流地址：{camUrl}</div>
             <div>雷达：/dev/ttyUSB0（YDLIDAR X3 Pro · 115200）</div>
-            <div>舵机：18 路 HTD-45H/85H · 幻尔板协议待接入</div>
+            <div>舵机：12 路总线舵机，见「舵机控制」页（实际 / 虚拟两种模式）</div>
           </div>
         </div>
       </div>
+        </>
+      )}
     </div>
   );
 }
+
+const navBtn = (active: boolean): React.CSSProperties => ({
+  padding: "5px 14px", fontSize: 12, border: "none", cursor: "pointer",
+  background: active ? "#1d4d2f" : "#0d1310",
+  color: active ? "#a8f0c0" : "#7d9188",
+});
 
 const padBtn: React.CSSProperties = {
   height: 40, fontSize: 13, color: "#cfe0d8", cursor: "pointer",

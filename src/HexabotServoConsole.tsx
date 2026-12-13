@@ -1,0 +1,666 @@
+import { Canvas } from "@react-three/fiber";
+import { OrbitControls } from "@react-three/drei";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import * as THREE from "three";
+import { buildHexapod } from "./feudalworld/hexapod";
+import { readScopedLocal, writeScopedLocal } from "./instanceScope";
+import {
+  ANGLE_MAX,
+  HEXABOT_LAYOUTS,
+  SERVO_POSES,
+  angleFromTick,
+  clamp,
+  jointAngles,
+  makeChannels,
+  parseStoredState,
+  poseAngles,
+  restoreChannels,
+  tickFromAngle,
+  withChannel,
+  type HexabotLayoutId,
+  type ServoChannel,
+  type ServoPose,
+} from "./hexabotServo";
+
+const STORAGE_KEY = "hexabot-servo-v1";
+const DEFAULT_PI_HOST = "192.168.1.8";
+const DEFAULT_PI_PORT = 8770;
+const POLL_MS = 3000;
+const SEND_DELAY_MS = 90;
+
+type ModelData = {
+  components: Parameters<typeof buildHexapod>[0];
+  definition: Parameters<typeof buildHexapod>[1];
+};
+const MODEL_CACHE = new Map<HexabotLayoutId, Promise<ModelData>>();
+
+function loadModel(layoutId: HexabotLayoutId): Promise<ModelData> {
+  const cached = MODEL_CACHE.get(layoutId);
+  if (cached) return cached;
+  const request = fetch(HEXABOT_LAYOUTS[layoutId].modelUrl)
+    .then(async (response) => {
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.message || "模型加载失败");
+      return { components: data.components, definition: data.definition } as ModelData;
+    })
+    .catch((error) => {
+      MODEL_CACHE.delete(layoutId);
+      throw error;
+    });
+  MODEL_CACHE.set(layoutId, request);
+  return request;
+}
+
+/** 12 路舵机 → 真实 CAD 模型（不做物理仿真，直接摆关节）。 */
+function ServoModel({ layoutId, angles, onStatus }: {
+  layoutId: HexabotLayoutId;
+  angles: number[];
+  onStatus: (text: string) => void;
+}) {
+  const root = useMemo(() => {
+    const group = new THREE.Group();
+    group.name = "hexabot-servo-virtual";
+    return group;
+  }, []);
+  const rigRef = useRef<ReturnType<typeof buildHexapod> | null>(null);
+  const anglesRef = useRef(angles);
+  anglesRef.current = angles;
+
+  useEffect(() => {
+    let alive = true;
+    let rig: ReturnType<typeof buildHexapod> | null = null;
+    const materials = new Set<THREE.Material>();
+    const geometries = new Set<THREE.BufferGeometry>();
+    onStatus("正在加载 CAD 模型…");
+    loadModel(layoutId).then((data) => {
+      if (!alive) return;
+      try {
+        rig = buildHexapod(data.components, data.definition, layoutId === "hex" ? 6 : 12.5);
+        rigRef.current = rig;
+        root.add(rig.model);
+        rig.apply(anglesRef.current);
+        rig.model.traverse((object) => {
+          if (object instanceof THREE.Mesh) {
+            geometries.add(object.geometry);
+            const material = object.material as THREE.Material;
+            if (material) materials.add(material);
+          }
+        });
+        onStatus(`${HEXABOT_LAYOUTS[layoutId].name} 已就绪 · 拖动右侧滑块看关节动作`);
+      } catch (error) {
+        onStatus(`虚拟模型构建失败：${error instanceof Error ? error.message : String(error)}`);
+      }
+    }).catch((error) => {
+      if (alive) onStatus(`虚拟模型加载失败：${error instanceof Error ? error.message : String(error)}`);
+    });
+    return () => {
+      alive = false;
+      rigRef.current = null;
+      if (rig) root.remove(rig.model);
+      geometries.forEach((geometry) => geometry.dispose());
+      materials.forEach((material) => material.dispose());
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [layoutId, root]);
+
+  useEffect(() => {
+    const rig = rigRef.current;
+    if (!rig) return;
+    try {
+      rig.apply(angles);
+    } catch {
+      /* 模型还没就绪时忽略 */
+    }
+  }, [angles]);
+
+  const span = layoutId === "hex" ? 9 : 6;
+  return (
+    <>
+      <ambientLight intensity={0.6} />
+      <directionalLight position={[30, 50, 20]} intensity={1.15} castShadow />
+      <primitive object={root} />
+      <gridHelper args={[span * 2, 24, "#3d5a50", "#22302b"]} position={[0, -0.01, 0]} />
+      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, -0.05, 0]} receiveShadow>
+        <planeGeometry args={[span * 2.4, span * 2.4]} />
+        <meshStandardMaterial color="#16201b" />
+      </mesh>
+      <OrbitControls makeDefault target={[0, layoutId === "hex" ? 1.3 : 1.15, 0]} maxDistance={span * 6} minDistance={span * 0.4} />
+    </>
+  );
+}
+
+const cameraFor = (layoutId: HexabotLayoutId): [number, number, number] =>
+  layoutId === "hex" ? [10, 7.5, 10] : [8, 6.2, 8];
+
+type LogEntry = { at: string; text: string; tone: "ok" | "warn" | "err" };
+
+export default function HexabotServoConsole() {
+  const stored = useMemo(() => parseStoredState(readScopedLocal(STORAGE_KEY)), []);
+  const initialLayout: HexabotLayoutId = stored.layoutId === "hex" ? "hex" : "quad";
+  const [layoutId, setLayoutId] = useState<HexabotLayoutId>(initialLayout);
+  const [channels, setChannels] = useState<ServoChannel[]>(() => restoreChannels(stored, initialLayout));
+  const [mode, setMode] = useState<"virtual" | "real">(stored.mode === "real" ? "real" : "virtual");
+  const [host, setHost] = useState(stored.host || DEFAULT_PI_HOST);
+  const [port, setPort] = useState(Number(stored.port) || DEFAULT_PI_PORT);
+  const [center, setCenter] = useState(typeof stored.center === "number" ? clamp(stored.center, 0, ANGLE_MAX) : 120);
+  const [connected, setConnected] = useState(false);
+  const [connecting, setConnecting] = useState(false);
+  const [voltage, setVoltage] = useState<number | null>(null);
+  const [boardLabel, setBoardLabel] = useState("");
+  const [reads, setReads] = useState<Record<number, number>>({});
+  const [scanIds, setScanIds] = useState<number[]>([]);
+  const [discovered, setDiscovered] = useState<{ host: string; port: number; board?: string; mock?: boolean }[]>([]);
+  const [discovering, setDiscovering] = useState(false);
+  const [gaitOn, setGaitOn] = useState(false);
+  const [status, setStatus] = useState("虚拟舵机台：拖动滑块摆模型，不会连接硬件。");
+  const [log, setLog] = useState<LogEntry[]>([]);
+  const [showAdvanced, setShowAdvanced] = useState(false);
+  const [sending, setSending] = useState(false);
+
+  const layout = HEXABOT_LAYOUTS[layoutId];
+  const angles = useMemo(() => jointAngles(layoutId, channels), [layoutId, channels]);
+  const duplicateIds = useMemo(() => {
+    const seen = new Map<number, number>();
+    for (const channel of channels) seen.set(channel.id, (seen.get(channel.id) || 0) + 1);
+    return [...seen.entries()].filter(([, count]) => count > 1).map(([id]) => id);
+  }, [channels]);
+
+  const appendLog = useCallback((text: string, tone: LogEntry["tone"] = "ok") => {
+    const at = new Date().toLocaleTimeString("zh-CN", { hour12: false });
+    setLog((previous) => [{ at, text, tone }, ...previous].slice(0, 60));
+  }, []);
+
+  useEffect(() => {
+    writeScopedLocal(STORAGE_KEY, JSON.stringify({
+      layoutId,
+      mode,
+      host,
+      port,
+      center,
+      channels: channels.map((channel) => ({ id: channel.id, angle: channel.angle, dir: channel.dir, center: channel.center })),
+    }));
+  }, [layoutId, mode, host, port, center, channels]);
+
+  const connQuery = useCallback(() => `host=${encodeURIComponent(host.trim())}&port=${port}`, [host, port]);
+
+  const callApi = useCallback(async <T,>(path: string, init?: RequestInit): Promise<T> => {
+    const separator = path.includes("?") ? "&" : "?";
+    const response = await fetch(`/api/hexabot${path}${separator}${connQuery()}`, {
+      ...init,
+      headers: { "Content-Type": "application/json", ...(init?.headers || {}) },
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(data.message || `接口 HTTP ${response.status}`);
+    return data as T;
+  }, [connQuery]);
+
+  const applyReadPositions = useCallback((servos: Record<string, number>) => {
+    setReads((previous) => {
+      const next = { ...previous };
+      for (const [id, tick] of Object.entries(servos)) next[Number(id)] = tick;
+      return next;
+    });
+    setScanIds(Object.keys(servos).map(Number).sort((a, b) => a - b));
+  }, []);
+
+  const connect = useCallback(async (silent = false) => {
+    if (!host.trim()) {
+      setStatus("先填写树莓派地址");
+      return;
+    }
+    setConnecting(true);
+    if (!silent) setStatus(`正在连接 ${host.trim()}:${port}…`);
+    const ids = channels.map((channel) => channel.id).join(",");
+    try {
+      await fetch("/api/hexabot/config", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ host: host.trim(), port }),
+      }).catch(() => undefined);
+      const data = await callApi<{ ok: boolean; voltage: number | null; servos: Record<string, number>; board?: string; mock?: boolean }>(
+        `/status?ids=${encodeURIComponent(ids)}`,
+      );
+      setConnected(true);
+      setVoltage(typeof data.voltage === "number" ? data.voltage : null);
+      setBoardLabel(`${data.board || "控制板"}${data.mock ? "（模拟）" : ""}`);
+      applyReadPositions(data.servos || {});
+      setStatus(`已连接 ${host.trim()}:${port} · 电压 ${data.voltage == null ? "未知" : `${data.voltage.toFixed(2)}V`}${data.mock ? " · 模拟模式" : ""}`);
+      if (!silent) appendLog(`连接成功：${data.board || "舵机控制板"}${data.mock ? "（mock）" : ""}`, "ok");
+    } catch (error) {
+      setConnected(false);
+      setBoardLabel("");
+      const message = error instanceof Error ? error.message : String(error);
+      setStatus(`连接失败：${message}`);
+      if (!silent) appendLog(`连接失败：${message}`, "err");
+    } finally {
+      setConnecting(false);
+    }
+  }, [applyReadPositions, appendLog, callApi, channels, host, port]);
+
+  const disconnect = useCallback(() => {
+    setConnected(false);
+    setVoltage(null);
+    setBoardLabel("");
+    setStatus("已断开实机（虚拟模型仍可操作）。");
+    appendLog("已断开树莓派连接", "warn");
+  }, [appendLog]);
+
+  useEffect(() => {
+    if (mode !== "real" || !connected) return;
+    let alive = true;
+    const timer = window.setInterval(async () => {
+      if (!alive || document.visibilityState === "hidden") return;
+      const ids = channels.map((channel) => channel.id).join(",");
+      try {
+        const data = await callApi<{ voltage: number | null; servos: Record<string, number> }>(`/status?ids=${encodeURIComponent(ids)}`);
+        if (!alive) return;
+        setVoltage(typeof data.voltage === "number" ? data.voltage : null);
+        applyReadPositions(data.servos || {});
+      } catch (error) {
+        if (!alive) return;
+        setConnected(false);
+        const message = error instanceof Error ? error.message : String(error);
+        setStatus(`连接已断开：${message}`);
+        appendLog(`轮询失败，已断开：${message}`, "err");
+      }
+    }, POLL_MS);
+    return () => {
+      alive = false;
+      window.clearInterval(timer);
+    };
+  }, [appendLog, applyReadPositions, callApi, channels, connected, mode]);
+
+  const pending = useRef(new Map<number, number>());
+  const sendTimer = useRef<number | undefined>(undefined);
+  const sendingRef = useRef(false);
+  const retryRef = useRef(false);
+
+  const flushMoves = useCallback(async () => {
+    sendTimer.current = undefined;
+    if (sendingRef.current) {
+      retryRef.current = true;
+      return;
+    }
+    if (!connected) return;
+    const items = [...pending.current.entries()].map(([id, angle]) => ({ id, pos: tickFromAngle(angle) }));
+    pending.current.clear();
+    if (!items.length) return;
+    sendingRef.current = true;
+    setSending(true);
+    try {
+      await callApi("/move", { method: "POST", body: JSON.stringify({ items, ms: 300 }) });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      appendLog(`下发失败：${message}`, "err");
+      setConnected(false);
+      setStatus(`下发失败，已断开：${message}`);
+      pending.current.clear();
+    } finally {
+      sendingRef.current = false;
+      setSending(false);
+      if (retryRef.current || pending.current.size) {
+        retryRef.current = false;
+        sendTimer.current = window.setTimeout(() => void flushMoves(), SEND_DELAY_MS);
+      }
+    }
+  }, [appendLog, callApi, connected]);
+
+  const queueMove = useCallback((id: number, angle: number) => {
+    pending.current.set(id, angle);
+    if (sendTimer.current === undefined) {
+      sendTimer.current = window.setTimeout(() => void flushMoves(), SEND_DELAY_MS);
+    }
+  }, [flushMoves]);
+
+  useEffect(() => () => {
+    if (sendTimer.current !== undefined) window.clearTimeout(sendTimer.current);
+  }, []);
+
+  const updateChannel = useCallback((index: number, patch: Partial<ServoChannel>, send = true) => {
+    const channel = channels[index];
+    const nextAngle = patch.angle ?? channel.angle;
+    const nextId = patch.id ?? channel.id;
+    setChannels((previous) => previous.map((item, position) => position === index ? withChannel(layoutId, item, patch) : item));
+    if (send && mode === "real" && connected) queueMove(nextId, nextAngle);
+  }, [channels, connected, layoutId, mode, queueMove]);
+
+  const setAngle = useCallback((index: number, angle: number) => {
+    const channel = channels[index];
+    updateChannel(index, { angle: clamp(angle, channel.minAngle, channel.maxAngle) });
+  }, [channels, updateChannel]);
+
+  const switchMode = useCallback((next: "virtual" | "real") => {
+    setMode(next);
+    if (next === "virtual") {
+      setConnected(false);
+      setVoltage(null);
+      setBoardLabel("");
+      setStatus("虚拟控制：只影响左侧模型，不下发硬件。");
+      appendLog("切到虚拟控制", "warn");
+      return;
+    }
+    setStatus(`实机控制：连接 ${host.trim()}:${port} 后才能下发`);
+    appendLog("切到实机控制", "warn");
+    void connect();
+  }, [appendLog, connect, host, port]);
+
+  const applyPose = useCallback((pose: ServoPose) => {
+    const next = poseAngles(pose, channels);
+    setChannels(next);
+    if (mode === "real" && connected) {
+      next.forEach((channel, index) => {
+        if (channel.angle !== channels[index]?.angle) queueMove(channel.id, channel.angle);
+      });
+      appendLog(`实机下发「${pose.name}」`, "ok");
+    } else {
+      appendLog(`虚拟摆出「${pose.name}」`, "ok");
+    }
+    setStatus(`姿态：${pose.name} · ${pose.hint}`);
+  }, [appendLog, channels, connected, mode, queueMove]);
+
+  const readOnce = useCallback(async (explicit = true) => {
+    if (mode !== "real" || !connected) {
+      if (explicit) setStatus("先切到实机控制并连接树莓派，才能读回角度。");
+      return;
+    }
+    try {
+      const ids = channels.map((channel) => channel.id).join(",");
+      const data = await callApi<{ servos: Record<string, number>; voltage: number | null }>(`/status?ids=${encodeURIComponent(ids)}`);
+      applyReadPositions(data.servos || {});
+      if (explicit) {
+        const count = Object.keys(data.servos || {}).length;
+        appendLog(`读取 ${count}/${channels.length} 路舵机`, count ? "ok" : "warn");
+      }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      appendLog(`读取失败：${message}`, "err");
+      setStatus(`读取失败：${message}`);
+    }
+  }, [appendLog, applyReadPositions, callApi, channels, connected, mode]);
+
+  const applyReadToTargets = useCallback(() => {
+    let updated = 0;
+    setChannels((previous) => previous.map((channel) => {
+      const tick = reads[channel.id];
+      if (tick === undefined) return channel;
+      updated += 1;
+      return { ...channel, angle: clamp(angleFromTick(tick), channel.minAngle, channel.maxAngle) };
+    }));
+    appendLog(updated ? `把 ${updated} 路实测角度同步到滑块` : "还没有读回数据，先点「读取」", updated ? "ok" : "warn");
+  }, [appendLog, reads]);
+
+  const scan = useCallback(async () => {
+    if (mode !== "real") {
+      setStatus("扫描 ID 需要树莓派实机连接。");
+      return;
+    }
+    if (!connected && !connecting) await connect(true);
+    try {
+      setStatus("扫描 1..40 号舵机…");
+      const ids = Array.from({ length: 40 }, (_, index) => index + 1);
+      const data = await callApi<{ servos: Record<string, number> }>("/scan", { method: "POST", body: JSON.stringify({ ids }) });
+      applyReadPositions(data.servos || {});
+      const found = Object.keys(data.servos || {}).map(Number).sort((a, b) => a - b);
+      appendLog(`扫描完成：${found.length ? `找到 ID ${found.join(", ")}` : "一个都没读到"}`, found.length ? "ok" : "warn");
+      setStatus(`扫描完成：${found.length} 路响应`);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      appendLog(`扫描失败：${message}`, "err");
+      setStatus(`扫描失败：${message}`);
+    }
+  }, [appendLog, applyReadPositions, callApi, connect, connected, connecting, mode]);
+
+  const unload = useCallback(async () => {
+    setGaitOn(false);
+    pending.current.clear();
+    if (mode !== "real" || !connected) {
+      appendLog("急停：当前是虚拟控制，没有可卸载的实机舵机", "warn");
+      setStatus("虚拟模式急停：已停止虚拟步态。");
+      return;
+    }
+    try {
+      const ids = channels.map((channel) => channel.id);
+      await callApi("/unload", { method: "POST", body: JSON.stringify({ ids }) });
+      appendLog(`急停：已卸载 ${ids.length} 路舵机`, "err");
+      setStatus("已卸载舵机（松力）。确认安全后重新拖动滑块恢复。");
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      appendLog(`急停下发失败：${message}`, "err");
+      setStatus(`急停下发失败：${message}`);
+    }
+  }, [appendLog, callApi, channels, connected, mode]);
+
+  const discover = useCallback(async () => {
+    setDiscovering(true);
+    setStatus(`扫描局域网里的舵机代理（端口 ${port}）…`);
+    try {
+      const response = await fetch("/api/hexabot/discover", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ port }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.message || `HTTP ${response.status}`);
+      const list = (data.devices || []) as { host: string; port: number; info?: { board?: string; mock?: boolean } }[];
+      setDiscovered(list.map((item) => ({ host: item.host, port: item.port, board: item.info?.board, mock: item.info?.mock })));
+      appendLog(list.length ? `发现 ${list.length} 个舵机代理` : "没有发现舵机代理（先部署到树莓派？）", list.length ? "ok" : "warn");
+      setStatus(list.length ? "发现设备，点地址填入后连接。" : "没有发现设备。");
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      appendLog(`自动发现失败：${message}`, "err");
+      setStatus(`自动发现失败：${message}`);
+    } finally {
+      setDiscovering(false);
+    }
+  }, [appendLog, port]);
+
+  const changeLayout = useCallback((next: HexabotLayoutId) => {
+    if (next === layoutId) return;
+    setGaitOn(false);
+    setLayoutId(next);
+    setReads({});
+    setScanIds([]);
+    setChannels((previous) => makeChannels(next, previous));
+    appendLog(`布局切到 ${HEXABOT_LAYOUTS[next].name}（舵机 ID 与角度尽量保留）`, "warn");
+    setStatus(`布局：${HEXABOT_LAYOUTS[next].name}`);
+  }, [appendLog, layoutId]);
+
+  const changeCenter = useCallback((value: number) => {
+    const nextCenter = clamp(Math.round(value), 0, ANGLE_MAX);
+    setCenter(nextCenter);
+    setChannels((previous) => previous.map((channel) => {
+      const angle = Math.abs(channel.angle - channel.center) < 0.01 ? nextCenter : channel.angle;
+      return withChannel(layoutId, channel, { center: nextCenter, angle });
+    }));
+  }, [layoutId]);
+
+  // 虚拟步态演示：只改虚拟角度，绝不下发实机。
+  useEffect(() => {
+    if (!gaitOn) return;
+    if (mode === "real" && connected) {
+      setGaitOn(false);
+      appendLog("实机模式下不允许步态演示，先切回虚拟控制", "warn");
+      return;
+    }
+    let alive = true;
+    const started = performance.now();
+    const timer = window.setInterval(() => {
+      if (!alive) return;
+      const t = (performance.now() - started) / 1000;
+      const phase = (t * 0.9) % 1;
+      setChannels((previous) => previous.map((channel) => {
+        if (channel.joint === "yaw") return channel;
+        const legPhase = (phase + channel.legIndex * (layoutId === "hex" ? 0.5 : 0.25)) % 1;
+        const swing = Math.sin(legPhase * Math.PI * 2);
+        const lift = Math.max(0, Math.sin(legPhase * Math.PI * 2));
+        const delta = channel.joint === "hip" ? swing * 7 : lift * 12;
+        return { ...channel, angle: clamp(channel.center + delta, channel.minAngle, channel.maxAngle) };
+      }));
+    }, 60);
+    return () => {
+      alive = false;
+      window.clearInterval(timer);
+    };
+  }, [appendLog, connected, gaitOn, layoutId, mode]);
+
+  const readFor = (id: number) => reads[id];
+  const changed = channels.some((channel) => channel.angle !== channel.center);
+
+  return (
+    <div style={{ display: "flex", flexDirection: "column", height: "100%", minHeight: 0, background: "#131a17", color: "#cfe0d8" }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "8px 14px", borderBottom: "1px solid #2a3a34", flexWrap: "wrap" }}>
+        <div style={{ display: "flex", border: "1px solid #35504a", borderRadius: 5, overflow: "hidden" }}>
+          <button type="button" onClick={() => switchMode("virtual")} style={segBtn(mode === "virtual")}>虚拟控制</button>
+          <button type="button" onClick={() => switchMode("real")} style={segBtn(mode === "real")}>实机控制</button>
+        </div>
+        <label style={{ fontSize: 12, color: "#7d9188" }}>
+          树莓派
+          <input value={host} onChange={(event) => { setHost(event.target.value.trim()); setConnected(false); }} spellCheck={false}
+            style={{ marginLeft: 6, width: 118, background: "#0d1310", color: "#cfe0d8", border: "1px solid #35504a", borderRadius: 4, padding: "3px 6px" }} />
+          <input value={port} onChange={(event) => { setPort(Number(event.target.value) || 0); setConnected(false); }} type="number" min={1} max={65535}
+            style={{ marginLeft: 4, width: 62, background: "#0d1310", color: "#cfe0d8", border: "1px solid #35504a", borderRadius: 4, padding: "3px 6px" }} />
+        </label>
+        <button type="button" onClick={() => (connected ? disconnect() : void connect())} disabled={connecting}
+          style={actionBtn(connected ? "#5a2320" : "#1d4d2f")}>
+          {connecting ? "连接中…" : connected ? "断开" : "连接"}
+        </button>
+        <button type="button" onClick={() => void discover()} disabled={discovering} style={actionBtn("#223029")}>
+          {discovering ? "扫描中…" : "自动发现"}
+        </button>
+        <span style={{
+          fontSize: 11, padding: "2px 9px", borderRadius: 10,
+          background: connected ? "#1d4d2f" : mode === "real" ? "#5a2320" : "#3a3520",
+          color: connected ? "#7ee2a0" : mode === "real" ? "#ff8d7a" : "#d8c26a",
+        }}>
+          {connected ? `已连接${sending ? " · 下发中" : ""}` : mode === "real" ? "未连接" : "虚拟"}
+        </span>
+        {voltage != null && <span style={{ fontSize: 11, color: "#8aa598" }}>电池 {voltage.toFixed(2)}V</span>}
+        {boardLabel && <span style={{ fontSize: 11, color: "#6d8378" }}>{boardLabel}</span>}
+        {duplicateIds.length > 0 && <span style={{ fontSize: 11, color: "#ffb27a" }}>ID 重复：{duplicateIds.join(", ")}</span>}
+        <span style={{ fontSize: 11, color: "#7d9188", flex: 1, minWidth: 220, textAlign: "right", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{status}</span>
+      </div>
+
+      {discovered.length > 0 && (
+        <div style={{ display: "flex", gap: 8, alignItems: "center", padding: "5px 14px", borderBottom: "1px solid #2a3a34", fontSize: 11, flexWrap: "wrap" }}>
+          <span style={{ color: "#7d9188" }}>发现：</span>
+          {discovered.map((item) => (
+            <button key={item.host} type="button" onClick={() => { setHost(item.host); setPort(item.port); setDiscovered([]); }}
+              style={{ background: "#1f2c26", color: "#9fc0b4", border: "1px solid #35504a", borderRadius: 4, padding: "2px 8px", cursor: "pointer" }}>
+              {item.host}:{item.port}{item.mock ? "（模拟）" : ""}{item.board ? ` · ${item.board}` : ""}
+            </button>
+          ))}
+          <button type="button" onClick={() => setDiscovered([])} style={{ marginLeft: "auto", background: "transparent", border: "none", color: "#6d8378", cursor: "pointer", fontSize: 11 }}>收起</button>
+        </div>
+      )}
+
+      <div style={{ display: "flex", flex: 1, minHeight: 0 }}>
+        <div style={{ flex: 1.15, display: "flex", flexDirection: "column", minWidth: 320, borderRight: "1px solid #2a3a34" }}>
+          <div style={{ display: "flex", gap: 8, alignItems: "center", padding: "7px 12px", borderBottom: "1px solid #2a3a34", flexWrap: "wrap" }}>
+            <select value={layoutId} onChange={(event) => changeLayout(event.target.value as HexabotLayoutId)}
+              style={{ background: "#0d1310", color: "#cfe0d8", border: "1px solid #35504a", borderRadius: 4, padding: "3px 6px", fontSize: 12 }}>
+              {Object.values(HEXABOT_LAYOUTS).map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+            </select>
+            <label style={{ fontSize: 11, color: "#7d9188" }}>
+              中位角
+              <input type="number" min={0} max={ANGLE_MAX} value={center} onChange={(event) => changeCenter(Number(event.target.value))}
+                style={{ marginLeft: 4, width: 52, background: "#0d1310", color: "#cfe0d8", border: "1px solid #35504a", borderRadius: 4, padding: "2px 4px" }} />
+            </label>
+            {SERVO_POSES.map((pose) => (
+              <button key={pose.name} type="button" title={pose.hint} onClick={() => applyPose(pose)} style={tinyBtn()}>{pose.name}</button>
+            ))}
+            <button type="button" onClick={() => setGaitOn((value) => !value)} style={tinyBtn(gaitOn)}>虚拟步态</button>
+            <span style={{ flex: 1 }} />
+          </div>
+          <div style={{ flex: 1, position: "relative", minHeight: 260 }}>
+            <Canvas shadows camera={{ position: cameraFor(layoutId), fov: 42, near: 0.1, far: 300 }} style={{ background: "#0d1310" }}>
+              <ServoModel key={layoutId} layoutId={layoutId} angles={angles} onStatus={setStatus} />
+            </Canvas>
+            <div style={{ position: "absolute", left: 12, bottom: 10, fontSize: 11, color: "#5f7a70", background: "rgba(13,19,16,.75)", padding: "4px 8px", borderRadius: 4, pointerEvents: "none" }}>
+              鼠标拖动旋转 · 滚轮缩放 · {layout.detail}
+            </div>
+            {gaitOn && <div style={{ position: "absolute", right: 12, bottom: 10, fontSize: 11, color: "#ffd27a", background: "rgba(13,19,16,.8)", padding: "4px 8px", borderRadius: 4 }}>虚拟步态演示中（不下发实机）</div>}
+          </div>
+        </div>
+
+        <div style={{ flex: 1, display: "flex", flexDirection: "column", minWidth: 360, minHeight: 0 }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "7px 12px", borderBottom: "1px solid #2a3a34", fontSize: 11, color: "#7d9188", flexWrap: "wrap" }}>
+            <strong style={{ color: "#cfe0d8", fontSize: 12 }}>12 路舵机</strong>
+            <span>滑块 = 舵机角度 0..{ANGLE_MAX}°</span>
+            {scanIds.length > 0 && <span style={{ color: "#7ee2a0" }}>响应 {scanIds.join(",")}</span>}
+            <button type="button" onClick={() => setShowAdvanced((value) => !value)} style={{ ...tinyBtn(), marginLeft: "auto" }}>{showAdvanced ? "收起设置" : "ID/方向"}</button>
+          </div>
+          <div style={{ flex: 1, overflowY: "auto", padding: "4px 10px 8px" }}>
+            {channels.map((channel, index) => {
+              const read = readFor(channel.id);
+              return (
+                <div key={`${channel.legIndex}-${channel.jointIndex}`} style={{ display: "flex", alignItems: "center", gap: 7, padding: "4px 2px", borderBottom: "1px solid rgba(42,58,52,.5)" }}>
+                  <span style={{ width: 64, fontSize: 12, color: "#cfe0d8", flexShrink: 0 }}>{channel.name}</span>
+                  <span title={`ID ${channel.id}`} style={{ width: 30, fontSize: 10, color: "#5f7a70", flexShrink: 0 }}>#{channel.id}</span>
+                  <input type="range" min={channel.minAngle} max={channel.maxAngle} step={1} value={Math.round(channel.angle)}
+                    onChange={(event) => setAngle(index, Number(event.target.value))}
+                    style={{ flex: 1, accentColor: mode === "real" && connected ? "#e05f4f" : "#59b98c", minWidth: 80 }} />
+                  <span style={{ width: 38, textAlign: "right", fontSize: 12, color: "#e8f1ec", flexShrink: 0 }}>{Math.round(channel.angle)}°</span>
+                  <span style={{ width: 46, textAlign: "right", fontSize: 10, color: read === undefined ? "#42544c" : "#7ee2a0", flexShrink: 0 }}>
+                    {read === undefined ? "读—" : `读${read}`}
+                  </span>
+                  {showAdvanced && (
+                    <>
+                      <input type="number" min={1} max={253} value={channel.id}
+                        onChange={(event) => updateChannel(index, { id: clamp(Number(event.target.value) || 1, 1, 253) }, false)}
+                        style={{ width: 44, background: "#0d1310", color: "#cfe0d8", border: "1px solid #35504a", borderRadius: 3, padding: "1px 3px", fontSize: 10 }} />
+                      <button type="button" onClick={() => updateChannel(index, { dir: channel.dir === 1 ? -1 : 1 }, false)}
+                        title="虚拟模型转向翻转（不会反转真实舵机）"
+                        style={{ ...tinyBtn(channel.dir === -1), padding: "1px 5px", fontSize: 10 }}>⇄</button>
+                    </>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+          <div style={{ display: "flex", gap: 6, flexWrap: "wrap", padding: "7px 10px", borderTop: "1px solid #2a3a34" }}>
+            <button type="button" onClick={() => void readOnce()} style={actionBtn("#223029")}>读取角度</button>
+            <button type="button" onClick={applyReadToTargets} style={actionBtn("#223029")}>实测→滑块</button>
+            <button type="button" onClick={() => void scan()} style={actionBtn("#223029")}>扫描 ID</button>
+            <button type="button" onClick={() => void unload()} style={{ ...actionBtn("#5a2320"), fontWeight: 700 }}>急停 / 卸载</button>
+            <span style={{ fontSize: 11, color: changed ? "#ffd27a" : "#5f7a70", alignSelf: "center" }}>
+              {mode === "real" ? (connected ? "拖动即下发（90ms 合并）" : "未连接，滑块只改虚拟模型") : "虚拟模式：不会动实机"}
+            </span>
+          </div>
+          <div style={{ height: 132, overflowY: "auto", borderTop: "1px solid #2a3a34", padding: "5px 12px", fontSize: 11, fontFamily: "Consolas, monospace", background: "#101713" }}>
+            {log.length === 0
+              ? <div style={{ color: "#42544c" }}>操作日志会显示在这里。实机第一次试动：先单路 1~2° 看方向，再整组。</div>
+              : log.map((entry, index) => (
+                <div key={`${entry.at}-${index}`} style={{ color: entry.tone === "err" ? "#ff8d7a" : entry.tone === "warn" ? "#d8c26a" : "#8aa598" }}>
+                  <span style={{ color: "#42544c" }}>{entry.at}</span> {entry.text}
+                </div>
+              ))}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function segBtn(active: boolean): React.CSSProperties {
+  return {
+    padding: "5px 14px", fontSize: 12, border: "none", cursor: "pointer",
+    background: active ? "#1d4d2f" : "#0d1310",
+    color: active ? "#a8f0c0" : "#7d9188",
+  };
+}
+
+function actionBtn(background: string): React.CSSProperties {
+  return {
+    padding: "4px 10px", borderRadius: 4, border: "1px solid #35504a", cursor: "pointer",
+    background, color: "#cfe0d8", fontSize: 12,
+  };
+}
+
+function tinyBtn(active = false): React.CSSProperties {
+  return {
+    padding: "2px 7px", borderRadius: 4, cursor: "pointer", fontSize: 11,
+    border: `1px solid ${active ? "#59b98c" : "#35504a"}`,
+    background: active ? "#1d4d2f" : "#1a2520",
+    color: active ? "#a8f0c0" : "#9fc0b4",
+  };
+}
