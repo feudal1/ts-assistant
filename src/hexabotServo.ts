@@ -131,12 +131,18 @@ export function angleFromTick(tick: number): number {
   return clamp(tick / TICKS_PER_DEG, 0, ANGLE_MAX);
 }
 
-/** 通道角度 → 模型关节弧度（按模型腿/关节顺序展开；六足偏航补 0）。 */
-export function jointAngles(layoutId: HexabotLayoutId, channels: ServoChannel[]): number[] {
+/** 通道角度 → 模型关节弧度（按模型腿/关节顺序展开；六足偏航补 0）。
+ *  zeroPose 是「当前姿态设为 0」捕获的基准关节角，滑块偏移都叠在它上面。 */
+export function jointAngles(layoutId: HexabotLayoutId, channels: ServoChannel[], zeroPose?: number[]): number[] {
   const layout = HEXABOT_LAYOUTS[layoutId];
+  const offsetOf = (channel: ServoChannel) => ((channel.angle - channel.center) * channel.dir * Math.PI) / 180;
+  const base = (index: number) => {
+    const value = zeroPose?.[index];
+    return Number.isFinite(value) ? Number(value) : 0;
+  };
   if (layoutId === "quad") {
-    return channels.map((channel) => clamp(
-      ((channel.angle - channel.center) * channel.dir * Math.PI) / 180,
+    return channels.map((channel, index) => clamp(
+      base(index) + offsetOf(channel),
       layout.limitsRad[channel.jointIndex][0],
       layout.limitsRad[channel.jointIndex][1],
     ));
@@ -145,7 +151,7 @@ export function jointAngles(layoutId: HexabotLayoutId, channels: ServoChannel[])
   for (const channel of channels) {
     const index = channel.legIndex * 3 + (channel.joint === "hip" ? 1 : 2);
     values[index] = clamp(
-      ((channel.angle - channel.center) * channel.dir * Math.PI) / 180,
+      base(index) + offsetOf(channel),
       layout.limitsRad[channel.jointIndex][0],
       layout.limitsRad[channel.jointIndex][1],
     );
@@ -187,6 +193,8 @@ export type StoredServoState = {
   port: number;
   center: number;
   channels: { id: number; angle: number; dir: 1 | -1; center: number; legIndex?: number }[];
+  /** 每种布局「当前姿态设为 0」捕获的基准关节角（弧度，按模型关节顺序） */
+  zeroPoses?: Partial<Record<HexabotLayoutId, number[]>>;
 };
 
 export function parseStoredState(raw: string | null): Partial<StoredServoState> {
@@ -209,7 +217,8 @@ export function restoreChannels(stored: Partial<StoredServoState>, layoutId: Hex
     if (!old) return { ...channel, center };
     const id = Number.isInteger(old.id) && old.id >= 1 && old.id <= 253 ? old.id : channel.id;
     const dir: 1 | -1 = old.dir === -1 ? -1 : 1;
-    const [minAngle, maxAngle] = angleRange(layout, channel.jointIndex, center, dir);
+    const channelCenter = typeof old.center === "number" ? clamp(old.center, 0, ANGLE_MAX) : center;
+    const [minAngle, maxAngle] = angleRange(layout, channel.jointIndex, channelCenter, dir);
     const storedLegIndex = typeof old.legIndex === "number" && Number.isInteger(old.legIndex) ? old.legIndex : undefined;
     const legIndex = storedLegIndex !== undefined && storedLegIndex >= 0 && storedLegIndex < layout.legs.length
       ? storedLegIndex
@@ -219,13 +228,13 @@ export function restoreChannels(stored: Partial<StoredServoState>, layoutId: Hex
       ...channel,
       id,
       dir,
-      center,
+      center: channelCenter,
       minAngle,
       maxAngle,
       legIndex,
       legName,
       name: `${legName}${JOINT_LABEL[channel.joint]}`,
-      angle: clamp(Number.isFinite(old.angle) ? old.angle : center, minAngle, maxAngle),
+      angle: clamp(Number.isFinite(old.angle) ? old.angle : channelCenter, minAngle, maxAngle),
     };
   });
 }

@@ -152,6 +152,7 @@ export default function HexabotServoConsole() {
   const [host, setHost] = useState(stored.host || legacyHost || DEFAULT_PI_HOST);
   const [port, setPort] = useState(Number(stored.port) || DEFAULT_PI_PORT);
   const [center, setCenter] = useState(typeof stored.center === "number" ? clamp(stored.center, 0, ANGLE_MAX) : 120);
+  const [zeroPoses, setZeroPoses] = useState<Partial<Record<HexabotLayoutId, number[]>>>(() => stored.zeroPoses || {});
   const [connected, setConnected] = useState(false);
   const [connecting, setConnecting] = useState(false);
   const [voltage, setVoltage] = useState<number | null>(null);
@@ -169,7 +170,7 @@ export default function HexabotServoConsole() {
   const portTouched = useRef(false);
 
   const layout = HEXABOT_LAYOUTS[layoutId];
-  const angles = useMemo(() => jointAngles(layoutId, channels), [layoutId, channels]);
+  const angles = useMemo(() => jointAngles(layoutId, channels, zeroPoses[layoutId]), [layoutId, channels, zeroPoses]);
   const duplicateIds = useMemo(() => {
     const seen = new Map<number, number>();
     for (const channel of channels) seen.set(channel.id, (seen.get(channel.id) || 0) + 1);
@@ -189,8 +190,9 @@ export default function HexabotServoConsole() {
       port,
       center,
       channels: channels.map((channel) => ({ id: channel.id, angle: channel.angle, dir: channel.dir, center: channel.center, legIndex: channel.legIndex })),
+      zeroPoses,
     }));
-  }, [layoutId, mode, host, port, center, channels]);
+  }, [layoutId, mode, host, port, center, channels, zeroPoses]);
 
   // 没保存过地址时，用 chat-proxy 记住的最近部署地址（deploy 脚本 / 上次连接会写）。
   useEffect(() => {
@@ -439,6 +441,40 @@ export default function HexabotServoConsole() {
     appendLog(updated ? `把 ${updated} 路实测角度设为机械中位（虚拟模型归零，不下发）` : "还没有读回数据，先点「读取」", updated ? "ok" : "warn");
   }, [appendLog, layoutId, reads]);
 
+  const setCurrentAsZero = useCallback(async () => {
+    if (mode === "real" && !connected) {
+      appendLog("设 0 位需要先连接实机，读取当前角度", "warn");
+      setStatus("设 0 位：先点「连接」读取实机当前角度。");
+      return;
+    }
+    let servos = reads;
+    if (mode === "real" && connected) {
+      try {
+        const ids = channels.map((channel) => channel.id).join(",");
+        const data = await callApi<{ servos: Record<string, number> }>(`/status?ids=${encodeURIComponent(ids)}`);
+        servos = { ...reads, ...(data.servos || {}) };
+        applyReadPositions(data.servos || {});
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        appendLog(`读取当前角度失败，用最近一次读数：${message}`, "warn");
+      }
+    }
+    const currentChannels = channels.map((channel) => {
+      const tick = servos[channel.id];
+      if (tick === undefined) return channel;
+      return { ...channel, angle: clamp(angleFromTick(tick), 0, ANGLE_MAX) };
+    });
+    // 先按当前角度算出模型关节，作为新的 0 位；再把每路中心设成当前角度，
+    // 这样滑块偏移全部归 0，模型姿势保持不变，也不会下发任何动作。
+    const currentJoints = jointAngles(layoutId, currentChannels, zeroPoses[layoutId]);
+    const nextChannels = currentChannels.map((channel) =>
+      withChannel(layoutId, channel, { center: channel.angle, angle: channel.angle }));
+    setZeroPoses((previous) => ({ ...previous, [layoutId]: currentJoints }));
+    setChannels(nextChannels);
+    appendLog(`当前姿态已设为 0（${nextChannels.length} 路；模型保持当前姿势，不下发硬件）`, "ok");
+    setStatus("0 位已设定：全部舵机的当前状态 = 0，后续滑块相对它运动。");
+  }, [appendLog, applyReadPositions, callApi, channels, connected, layoutId, mode, reads, zeroPoses]);
+
   const scan = useCallback(async () => {
     if (mode !== "real") {
       setStatus("扫描 ID 需要树莓派实机连接。");
@@ -651,6 +687,9 @@ export default function HexabotServoConsole() {
             {SERVO_POSES.map((pose) => (
               <button key={pose.name} type="button" title={pose.hint} onClick={() => applyPose(pose)} style={tinyBtn()}>{pose.name}</button>
             ))}
+            <button type="button" title="把 12 路舵机当前角度设为 0 位；模型保持当前姿势，不下发硬件"
+              onClick={() => void setCurrentAsZero()}
+              style={tinyBtn(zeroPoses[layoutId] !== undefined)}>当前姿态设为 0</button>
             <button type="button" onClick={() => setGaitOn((value) => !value)} style={tinyBtn(gaitOn)}>虚拟步态</button>
             <span style={{ flex: 1 }} />
           </div>
@@ -672,7 +711,8 @@ export default function HexabotServoConsole() {
         <div style={{ flex: 1, display: "flex", flexDirection: "column", minWidth: 360, minHeight: 0 }}>
           <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "7px 12px", borderBottom: "1px solid #2a3a34", fontSize: 11, color: "#7d9188", flexWrap: "wrap" }}>
             <strong style={{ color: "#cfe0d8", fontSize: 12 }}>12 路舵机</strong>
-            <span>滑块 = 舵机角度 0..{ANGLE_MAX}°</span>
+            <span>滑块 = 舵机行程；数字 = 相对 0 位角度</span>
+            {zeroPoses[layoutId] && <span style={{ color: "#7ee2a0" }}>已设 0 位</span>}
             {scanIds.length > 0 && <span style={{ color: "#7ee2a0" }}>响应 {scanIds.join(",")}</span>}
             <button type="button" onClick={() => setShowAdvanced((value) => !value)} style={{ ...tinyBtn(), marginLeft: "auto" }}>{showAdvanced ? "收起设置" : "ID/方向"}</button>
             {showAdvanced && <button type="button" onClick={mirrorLegs} title="实物左右和列表相反时点这里" style={tinyBtn()}>左右互换</button>}
@@ -687,7 +727,13 @@ export default function HexabotServoConsole() {
                   <input type="range" min={channel.minAngle} max={channel.maxAngle} step={1} value={Math.round(channel.angle)}
                     onChange={(event) => setAngle(index, Number(event.target.value))}
                     style={{ flex: 1, accentColor: mode === "real" && connected ? "#e05f4f" : "#59b98c", minWidth: 80 }} />
-                  <span style={{ width: 38, textAlign: "right", fontSize: 12, color: "#e8f1ec", flexShrink: 0 }}>{Math.round(channel.angle)}°</span>
+                  <span title={`舵机绝对角度 ${Math.round(channel.angle)}°`} data-testid={`servo-offset-${index}`}
+                    style={{ width: 38, textAlign: "right", fontSize: 12, color: "#e8f1ec", flexShrink: 0 }}>
+                    {(() => {
+                      const offset = Math.round(channel.angle - channel.center);
+                      return `${offset > 0 ? "+" : ""}${offset}°`;
+                    })()}
+                  </span>
                   <span style={{ width: 46, textAlign: "right", fontSize: 10, color: read === undefined ? "#42544c" : "#7ee2a0", flexShrink: 0 }}>
                     {read === undefined ? "读—" : `读${read}`}
                   </span>

@@ -40,6 +40,10 @@ try {
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   const errors = [];
   page.on("pageerror", (error) => errors.push(String(error)));
+  let moveRequests = 0;
+  page.on("request", (request) => {
+    if (request.url().includes("/api/hexabot/move")) moveRequests += 1;
+  });
 
   await page.goto(`${origin}/hexabot`, { waitUntil: "domcontentloaded" });
   await page.getByText("12 路舵机", { exact: false }).first().waitFor({ timeout: 30000 });
@@ -74,9 +78,29 @@ try {
     throw new Error(`1 号舵机位置应约 542，实际 ${position}`);
   }
 
+  // 当前姿态设为 0：滑块偏移归零，但不下发动作
+  const offsetBefore = (await page.getByTestId("servo-offset-0").textContent())?.trim();
+  console.log("offset before zero:", offsetBefore);
+  if (offsetBefore !== "+10°") throw new Error(`第一路偏移应为 +10°，实际 ${offsetBefore}`);
+  const movesBeforeZero = moveRequests;
+  await page.getByRole("button", { name: "当前姿态设为 0" }).click();
+  await sleep(500);
+  const offsetAfter = (await page.getByTestId("servo-offset-0").textContent())?.trim();
+  console.log("offset after zero:", offsetAfter);
+  if (offsetAfter !== "0°") throw new Error(`设 0 后第一路偏移应为 0°，实际 ${offsetAfter}`);
+  if (moveRequests !== movesBeforeZero) throw new Error("设 0 位不应下发任何 move 请求");
+
   // 急停卸载
   await page.getByRole("button", { name: "急停 / 卸载" }).click();
   await page.getByText("已卸载", { exact: false }).first().waitFor({ timeout: 10000 });
+
+  // 刷新后 0 位与偏移仍保留
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await page.getByText("12 路舵机", { exact: false }).first().waitFor({ timeout: 30000 });
+  await page.getByText("已设 0 位", { exact: false }).first().waitFor({ timeout: 5000 });
+  const persistedOffset = (await page.getByTestId("servo-offset-0").textContent())?.trim();
+  if (persistedOffset !== "0°") throw new Error(`刷新后第一路偏移应为 0°，实际 ${persistedOffset}`);
+  console.log("zero persisted");
 
   // 虚拟模式仍然能拖
   await page.getByRole("button", { name: "虚拟控制" }).click();
