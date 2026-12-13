@@ -593,6 +593,18 @@ export default function HexabotServoConsole() {
     appendLog("腿序左右互换（只改标签和虚拟模型；再点一次换回）", "warn");
   }, [appendLog, layoutId]);
 
+  const clearZero = useCallback(() => {
+    setZeroPoses((previous) => {
+      const next = { ...previous };
+      delete next[layoutId];
+      return next;
+    });
+    setCenter(120);
+    setChannels((previous) => previous.map((channel) => withChannel(layoutId, channel, { center: 120, angle: 120 })));
+    appendLog("已清除 0 位：模型回到 CAD 中位（不下发硬件）", "warn");
+    setStatus("0 位已清除，模型回到 CAD 中位；要回零请再点「全部清零」。");
+  }, [appendLog, layoutId]);
+
   // 虚拟步态演示：只改虚拟角度，绝不下发实机。
   useEffect(() => {
     if (!gaitOn) return;
@@ -716,6 +728,7 @@ export default function HexabotServoConsole() {
             {scanIds.length > 0 && <span style={{ color: "#7ee2a0" }}>响应 {scanIds.join(",")}</span>}
             <button type="button" onClick={() => setShowAdvanced((value) => !value)} style={{ ...tinyBtn(), marginLeft: "auto" }}>{showAdvanced ? "收起设置" : "ID/方向"}</button>
             {showAdvanced && <button type="button" onClick={mirrorLegs} title="实物左右和列表相反时点这里" style={tinyBtn()}>左右互换</button>}
+            {showAdvanced && zeroPoses[layoutId] && <button type="button" onClick={clearZero} title="清除当前布局的 0 位，模型回到 CAD 中位" style={tinyBtn()}>清 0 位</button>}
           </div>
           <div style={{ flex: 1, overflowY: "auto", padding: "4px 10px 8px" }}>
             {channels.map((channel, index) => {
