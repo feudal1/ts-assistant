@@ -135,6 +135,16 @@ const cameraFor = (layoutId: HexabotLayoutId): [number, number, number] =>
 
 type LogEntry = { at: string; text: string; tone: "ok" | "warn" | "err" };
 
+type AgentStatus = {
+  ok?: boolean;
+  voltage: number | null;
+  servos: Record<string, number>;
+  board?: string;
+  mock?: boolean;
+};
+
+type AgentDevice = { host: string; port: number };
+
 export default function HexabotServoConsole() {
   const stored = useMemo(() => parseStoredState(readScopedLocal(STORAGE_KEY)), []);
   const legacyHost = useMemo(() => {
@@ -233,48 +243,118 @@ export default function HexabotServoConsole() {
     setScanIds(Object.keys(servos).map(Number).sort((a, b) => a - b));
   }, []);
 
+  /** 按指定地址读一次状态：自动找 IP 重连时不依赖 host/port state。 */
+  const readAgentStatus = useCallback(async (targetHost: string, targetPort: number, ids: string) => {
+    const query = `host=${encodeURIComponent(targetHost)}&port=${targetPort}`;
+    const response = await fetch(`/api/hexabot/status?ids=${encodeURIComponent(ids)}&${query}`);
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(data.message || `接口 HTTP ${response.status}`);
+    return data as AgentStatus;
+  }, []);
+
+  const applyAgentStatus = useCallback((data: AgentStatus, targetHost: string, targetPort: number, silent: boolean) => {
+    setConnected(true);
+    setVoltage(typeof data.voltage === "number" ? data.voltage : null);
+    setBoardLabel(`${data.board || "控制板"}${data.mock ? "（模拟）" : ""}`);
+    applyReadPositions(data.servos || {});
+    // 连接时把滑块同步到实际位置：虚拟模型跟着实机姿势走，且连接本身不下发任何动作。
+    const servos = data.servos || {};
+    if (Object.keys(servos).length) {
+      setChannels((previous) => previous.map((channel) => {
+        const tick = servos[String(channel.id)];
+        if (tick === undefined) return channel;
+        return { ...channel, angle: clamp(angleFromTick(tick), channel.minAngle, channel.maxAngle) };
+      }));
+    }
+    setStatus(`已连接 ${targetHost}:${targetPort} · 电压 ${data.voltage == null ? "未知" : `${data.voltage.toFixed(2)}V`} · 滑块已同步实测角度${data.mock ? " · 模拟模式" : ""}`);
+    if (!silent) appendLog(`连接成功：${data.board || "舵机控制板"}${data.mock ? "（mock）" : ""}`, "ok");
+  }, [applyReadPositions, appendLog]);
+
+  /** 扫局域网里的舵机代理；多个端口逐个试（旧端口填错也能找到默认 8770）。 */
+  const scanAgents = useCallback(async (ports: number[]): Promise<AgentDevice[]> => {
+    const devices: AgentDevice[] = [];
+    const seen = new Set<string>();
+    for (const probePort of [...new Set(ports.filter((value) => Number.isInteger(value) && value > 0))]) {
+      try {
+        const response = await fetch("/api/hexabot/discover", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ port: probePort }),
+        });
+        if (!response.ok) continue;
+        const data = await response.json();
+        for (const item of (data.devices || []) as { host?: string; port?: number }[]) {
+          if (!item.host) continue;
+          const port = Number(item.port) || probePort;
+          const key = `${item.host}:${port}`;
+          if (seen.has(key)) continue;
+          seen.add(key);
+          devices.push({ host: item.host, port });
+        }
+      } catch {
+        /* 这个端口扫不动就跳下一个 */
+      }
+    }
+    return devices;
+  }, []);
+
+  const connectTo = useCallback(async (targetHost: string, targetPort: number, silent: boolean) => {
+    const ids = channels.map((channel) => channel.id).join(",");
+    await fetch("/api/hexabot/config", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ host: targetHost, port: targetPort }),
+    }).catch(() => undefined);
+    const data = await readAgentStatus(targetHost, targetPort, ids);
+    applyAgentStatus(data, targetHost, targetPort, silent);
+    return data;
+  }, [applyAgentStatus, channels, readAgentStatus]);
+
   const connect = useCallback(async (silent = false) => {
     if (!host.trim()) {
       setStatus("先填写树莓派地址");
       return;
     }
     setConnecting(true);
-    if (!silent) setStatus(`正在连接 ${host.trim()}:${port}…`);
-    const ids = channels.map((channel) => channel.id).join(",");
     try {
-      await fetch("/api/hexabot/config", {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ host: host.trim(), port }),
-      }).catch(() => undefined);
-      const data = await callApi<{ ok: boolean; voltage: number | null; servos: Record<string, number>; board?: string; mock?: boolean }>(
-        `/status?ids=${encodeURIComponent(ids)}`,
-      );
-      setConnected(true);
-      setVoltage(typeof data.voltage === "number" ? data.voltage : null);
-      setBoardLabel(`${data.board || "控制板"}${data.mock ? "（模拟）" : ""}`);
-      applyReadPositions(data.servos || {});
-      // 连接时把滑块同步到实际位置：虚拟模型跟着实机姿势走，且连接本身不下发任何动作。
-      const servos = data.servos || {};
-      if (Object.keys(servos).length) {
-        setChannels((previous) => previous.map((channel) => {
-          const tick = servos[String(channel.id)];
-          if (tick === undefined) return channel;
-          return { ...channel, angle: clamp(angleFromTick(tick), channel.minAngle, channel.maxAngle) };
-        }));
+      const target = { host: host.trim(), port };
+      if (!silent) setStatus(`正在连接 ${target.host}:${target.port}…`);
+      let failure = "";
+      try {
+        await connectTo(target.host, target.port, silent);
+        return;
+      } catch (error) {
+        setConnected(false);
+        setBoardLabel("");
+        failure = error instanceof Error ? error.message : String(error);
+        if (!silent) appendLog(`连接 ${target.host}:${target.port} 失败：${failure}`, "err");
       }
-      setStatus(`已连接 ${host.trim()}:${port} · 电压 ${data.voltage == null ? "未知" : `${data.voltage.toFixed(2)}V`} · 滑块已同步实测角度${data.mock ? " · 模拟模式" : ""}`);
-      if (!silent) appendLog(`连接成功：${data.board || "舵机控制板"}${data.mock ? "（mock）" : ""}`, "ok");
-    } catch (error) {
-      setConnected(false);
-      setBoardLabel("");
-      const message = error instanceof Error ? error.message : String(error);
-      setStatus(`连接失败：${message}`);
-      if (!silent) appendLog(`连接失败：${message}`, "err");
+      // 树莓派 IP 会被 DHCP 改掉（端口也可能填错）：自动扫一遍局域网，找到别的代理就换过去重连。
+      setStatus(`连接失败：${failure} · 正在扫描局域网找舵机代理…`);
+      let devices = await scanAgents([DEFAULT_PI_PORT]);
+      if (!devices.length && target.port !== DEFAULT_PI_PORT) devices = await scanAgents([target.port]);
+      const pick = devices.find((item) => !(item.host === target.host && item.port === target.port));
+      if (!pick) {
+        setStatus(`连接失败：${failure} · 局域网里没扫到舵机代理（树莓派开机了吗？）`);
+        appendLog("自动找 IP：没有发现其它舵机代理", "warn");
+        return;
+      }
+      if (!silent) setStatus(`发现 ${pick.host}:${pick.port}，正在连接…`);
+      setHost(pick.host);
+      setPort(pick.port);
+      try {
+        await connectTo(pick.host, pick.port, silent);
+        appendLog(`自动找到舵机代理 ${pick.host}:${pick.port}（原地址 ${target.host}:${target.port} 不通），已切过去`, "ok");
+      } catch (error) {
+        setConnected(false);
+        const message = error instanceof Error ? error.message : String(error);
+        setStatus(`连接失败：${failure}（自动找到 ${pick.host}:${pick.port} 也连不上：${message}）`);
+        appendLog(`自动找 IP 后仍连接失败：${message}`, "err");
+      }
     } finally {
       setConnecting(false);
     }
-  }, [applyReadPositions, appendLog, callApi, channels, host, port]);
+  }, [appendLog, connectTo, host, port, scanAgents]);
 
   const disconnect = useCallback(() => {
     setConnected(false);
@@ -536,19 +616,13 @@ export default function HexabotServoConsole() {
 
   const discover = useCallback(async () => {
     setDiscovering(true);
-    setStatus(`扫描局域网里的舵机代理（端口 ${port}）…`);
+    const ports = [DEFAULT_PI_PORT, port];
+    setStatus(`扫描局域网里的舵机代理（端口 ${[...new Set(ports)].join(" / ")}）…`);
     try {
-      const response = await fetch("/api/hexabot/discover", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ port }),
-      });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.message || `HTTP ${response.status}`);
-      const list = (data.devices || []) as { host: string; port: number; info?: { board?: string; mock?: boolean } }[];
-      setDiscovered(list.map((item) => ({ host: item.host, port: item.port, board: item.info?.board, mock: item.info?.mock })));
-      appendLog(list.length ? `发现 ${list.length} 个舵机代理` : "没有发现舵机代理（先部署到树莓派？）", list.length ? "ok" : "warn");
-      setStatus(list.length ? "发现设备，点地址填入后连接。" : "没有发现设备。");
+      const devices = await scanAgents(ports);
+      setDiscovered(devices);
+      appendLog(devices.length ? `发现 ${devices.length} 个舵机代理` : "没有发现舵机代理（先部署到树莓派？）", devices.length ? "ok" : "warn");
+      setStatus(devices.length ? "发现设备，点地址填入后连接。" : "没有发现设备。");
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       appendLog(`自动发现失败：${message}`, "err");
@@ -556,7 +630,7 @@ export default function HexabotServoConsole() {
     } finally {
       setDiscovering(false);
     }
-  }, [appendLog, port]);
+  }, [appendLog, port, scanAgents]);
 
   const changeLayout = useCallback((next: HexabotLayoutId) => {
     if (next === layoutId) return;
