@@ -168,7 +168,9 @@ async function fetchAll(mid, ps, maxPages) {
     if (total && items.length >= total) break;
     await sleep(800);
   }
-  return { t: Date.now(), total: total || items.length, items, partial };
+  // truncated = 投稿太多、MAX_PAGES 页还没翻完（不是失败，缓存仍按整份算）；partial = 半路被风控放弃
+  const truncated = !partial && total > 0 && items.length < total;
+  return { t: Date.now(), total: total || items.length, items, partial, truncated };
 }
 
 /**
@@ -224,6 +226,7 @@ export async function handleBiliUpVideos(req, res, pathname, json) {
       total: data.total,
       count: items.length,
       partial: !!data.partial,
+      truncated: !!data.truncated,
       cache: data.cache,
       fetchedAt: data.t,
       items,
