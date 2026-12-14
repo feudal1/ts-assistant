@@ -39,7 +39,7 @@ export const HEXABOT_LAYOUTS: Record<HexabotLayoutId, ServoLayout> = {
   quad: {
     id: "quad",
     name: "四足 4×3 · 12 舵机",
-    detail: "偏航 / 髋 / 膝，对齐 robot-quad.json 的 1..12 号关节",
+    detail: "偏航 1-4 / 髋 5-8 / 膝 9-12（默认 ID，可在 ID/方向里改）",
     modelUrl: "/api/endfield/quad",
     legs: ["左前", "右前", "左后", "右后"],
     joints: ["yaw", "hip", "knee"],
@@ -53,7 +53,7 @@ export const HEXABOT_LAYOUTS: Record<HexabotLayoutId, ServoLayout> = {
   hex: {
     id: "hex",
     name: "六足 6×2 · 12 舵机",
-    detail: "髋 / 膝两自由度（18 舵机机体的偏航暂不接）",
+    detail: "髋 / 膝两自由度；默认 1-6 髋、7-12 膝，可在 ID/方向里改",
     modelUrl: "/api/endfield/hexapod",
     legs: ["左前", "左中", "左后", "右前", "右中", "右后"],
     joints: ["hip", "knee"],
@@ -91,7 +91,8 @@ export function makeChannels(layoutId: HexabotLayoutId, previous?: ServoChannel[
     layout.joints.forEach((joint, jointIndex) => {
       const index = legIndex * layout.joints.length + jointIndex;
       const old = previous?.[index];
-      const id = old?.id ?? index + 1;
+      // 默认按关节分组：1..4 偏航，5..8 髋，9..12 膝（四足）
+      const id = jointIndex * layout.legs.length + legIndex + 1;
       const dir: 1 | -1 = old?.dir === -1 ? -1 : 1;
       const center = old?.center ?? DEFAULT_CENTER;
       const [minAngle, maxAngle] = angleRange(layout, jointIndex, center, dir);
@@ -163,7 +164,12 @@ export function jointAngles(layoutId: HexabotLayoutId, channels: ServoChannel[],
 /** 默认 0 位：四足按实机照片的站立姿势（髋 0°、膝 +40°）作为模型零位；
  *  在页面上「当前姿态设为 0」会用实机当前姿势覆盖它。 */
 export const DEFAULT_ZERO_POSES: Partial<Record<HexabotLayoutId, number[]>> = {
-  quad: Array.from({ length: 4 }, () => [0, 0, (40 * Math.PI) / 180]).flat(),
+  quad: [
+    [(45 * Math.PI) / 180, 0, (40 * Math.PI) / 180],   // 左前：偏航向前，膝下折
+    [(-45 * Math.PI) / 180, 0, (40 * Math.PI) / 180],  // 右前
+    [(-45 * Math.PI) / 180, 0, (40 * Math.PI) / 180],  // 左后
+    [(45 * Math.PI) / 180, 0, (40 * Math.PI) / 180],   // 右后
+  ].flat(),
 };
 
 export type ServoPose = { name: string; hint: string; angles: (channel: ServoChannel) => number };
