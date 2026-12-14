@@ -65,3 +65,22 @@ test("带图批改直接走 OpenCode Go 端点（不落视觉链），请求头�
   assert.ok(body.max_tokens >= 8000, "思考型模型要留足 token");
   assert.ok(JSON.stringify(body.messages).includes("image_url"), "手写截图应一起发过去");
 });
+
+test("手写批改先要求逐字转写、潦草处标（？）、不得从字形联想选项", async () => {
+  calls.length = 0;
+  const { checkKaoyanWork } = await import("../server/kaoyanQuiz.mjs");
+  await checkKaoyanWork({
+    subject: "math",
+    stem: "设 X~N(0,1)，求 E(X^2+2X+1)。",
+    answer: "B. 2",
+    analysis: "",
+    draft: "",
+    draftImage: "data:image/jpeg;base64,/9j/4AAQSkZJRg==",
+  });
+  const body = JSON.parse(calls[0].init.body);
+  const system = body.messages.find((m) => m.role === "system")?.content ?? "";
+  assert.match(String(system), /手写转写/);
+  assert.match(String(system), /（？）/);
+  assert.match(String(system), /不要从潦草字形联想/);
+  assert.match(String(system), /纸上没写的步骤一律算未作答/);
+});

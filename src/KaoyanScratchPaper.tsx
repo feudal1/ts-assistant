@@ -156,7 +156,10 @@ export async function inkDocToJpeg(doc: InkDoc): Promise<string | null> {
   const pad = 24;
   const w = maxX - minX + pad * 2;
   const h = maxY - minY + pad * 2;
-  const scale = Math.min(1, 1800 / Math.max(w, h));
+  // 批改要看手写：纸面小就放大到约 2000px（原先只缩不放，748×245 的纸上 1.7px 细笔迹模型根本认不出）；
+  // 压感细线再保底 2.6px，缩放后仍有足够粗细，不然模型只会瞎猜字。
+  const MAX_SIDE = 2000;
+  const scale = Math.min(3, MAX_SIDE / Math.max(w, h));
   const canvas = document.createElement("canvas");
   canvas.width = Math.max(1, Math.round(w * scale));
   canvas.height = Math.max(1, Math.round(h * scale));
@@ -178,13 +181,13 @@ export async function inkDocToJpeg(doc: InkDoc): Promise<string | null> {
   ctx.lineJoin = "round";
   for (const s of doc.strokes) {
     if (s.pts.length < 2) continue;
-    ctx.lineWidth = s.w;
+    ctx.lineWidth = Math.max(s.w, 2.6);
     ctx.beginPath();
     ctx.moveTo(s.pts[0][0], s.pts[0][1]);
     for (let i = 1; i < s.pts.length; i++) ctx.lineTo(s.pts[i][0], s.pts[i][1]);
     ctx.stroke();
   }
-  return canvas.toDataURL("image/jpeg", 0.88);
+  return canvas.toDataURL("image/jpeg", 0.9);
 }
 
 function newBlockId(): string {
