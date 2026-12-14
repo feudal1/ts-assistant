@@ -135,7 +135,8 @@ export function angleFromTick(tick: number): number {
  *  zeroPose 是「当前姿态设为 0」捕获的基准关节角，滑块偏移都叠在它上面。 */
 export function jointAngles(layoutId: HexabotLayoutId, channels: ServoChannel[], zeroPose?: number[]): number[] {
   const layout = HEXABOT_LAYOUTS[layoutId];
-  const offsetOf = (channel: ServoChannel) => ((channel.angle - channel.center) * channel.dir * Math.PI) / 180;
+  const offsetOf = (channel: ServoChannel) =>
+    ((channel.angle - channel.center) * channel.dir * Math.PI) / 180;
   const base = (index: number) => {
     const value = zeroPose?.[index];
     return Number.isFinite(value) ? Number(value) : 0;
@@ -158,6 +159,12 @@ export function jointAngles(layoutId: HexabotLayoutId, channels: ServoChannel[],
   }
   return values;
 }
+
+/** 默认 0 位：四足按实机照片的站立姿势（髋 0°、膝 +40°）作为模型零位；
+ *  在页面上「当前姿态设为 0」会用实机当前姿势覆盖它。 */
+export const DEFAULT_ZERO_POSES: Partial<Record<HexabotLayoutId, number[]>> = {
+  quad: Array.from({ length: 4 }, () => [0, 0, (40 * Math.PI) / 180]).flat(),
+};
 
 export type ServoPose = { name: string; hint: string; angles: (channel: ServoChannel) => number };
 

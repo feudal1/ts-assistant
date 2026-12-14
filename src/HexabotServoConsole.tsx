@@ -6,6 +6,7 @@ import { buildHexapod } from "./feudalworld/hexapod";
 import { readScopedLocal, writeScopedLocal } from "./instanceScope";
 import {
   ANGLE_MAX,
+  DEFAULT_ZERO_POSES,
   HEXABOT_LAYOUTS,
   JOINT_LABEL,
   SERVO_POSES,
@@ -53,9 +54,10 @@ function loadModel(layoutId: HexabotLayoutId): Promise<ModelData> {
 }
 
 /** 12 路舵机 → 真实 CAD 模型（不做物理仿真，直接摆关节）。 */
-function ServoModel({ layoutId, angles, onStatus }: {
+function ServoModel({ layoutId, angles, view, onStatus }: {
   layoutId: HexabotLayoutId;
   angles: number[];
+  view: "photo" | "rear";
   onStatus: (text: string) => void;
 }) {
   const root = useMemo(() => {
@@ -125,13 +127,17 @@ function ServoModel({ layoutId, angles, onStatus }: {
         <planeGeometry args={[span * 2.4, span * 2.4]} />
         <meshStandardMaterial color="#16201b" />
       </mesh>
-      <OrbitControls makeDefault target={[0, layoutId === "hex" ? 1.3 : 1.15, 0]} maxDistance={span * 6} minDistance={span * 0.4} />
+      <OrbitControls makeDefault target={targetFor(layoutId, view)} maxDistance={span * 6} minDistance={span * 0.4} />
     </>
   );
 }
 
-const cameraFor = (layoutId: HexabotLayoutId): [number, number, number] =>
-  layoutId === "hex" ? [0, 10.5, -14] : [0, 6.4, -9];
+const cameraFor = (layoutId: HexabotLayoutId, view: "photo" | "rear"): [number, number, number] => {
+  if (layoutId === "hex") return view === "photo" ? [-8, 10, 9] : [0, 10.5, -14];
+  return view === "photo" ? [-7, 11, 8] : [0, 6.4, -9];
+};
+const targetFor = (layoutId: HexabotLayoutId, view: "photo" | "rear"): [number, number, number] =>
+  [0, view === "photo" ? (layoutId === "hex" ? 1.0 : 0.7) : (layoutId === "hex" ? 1.3 : 1.15), 0];
 
 type LogEntry = { at: string; text: string; tone: "ok" | "warn" | "err" };
 
@@ -164,7 +170,10 @@ export default function HexabotServoConsole() {
   const [host, setHost] = useState(stored.host || legacyHost || DEFAULT_PI_HOST);
   const [port, setPort] = useState(Number(stored.port) || DEFAULT_PI_PORT);
   const [center, setCenter] = useState(typeof stored.center === "number" ? clamp(stored.center, 0, ANGLE_MAX) : 120);
-  const [zeroPoses, setZeroPoses] = useState<Partial<Record<HexabotLayoutId, number[]>>>(() => stored.zeroPoses || {});
+  const [zeroPoses, setZeroPoses] = useState<Partial<Record<HexabotLayoutId, number[]>>>(() => ({
+    ...DEFAULT_ZERO_POSES,
+    ...(stored.zeroPoses || {}),
+  }));
   const [connected, setConnected] = useState(false);
   const [connecting, setConnecting] = useState(false);
   const [voltage, setVoltage] = useState<number | null>(null);
@@ -177,6 +186,8 @@ export default function HexabotServoConsole() {
   const [status, setStatus] = useState("虚拟舵机台：拖动滑块摆模型，不会连接硬件。");
   const [log, setLog] = useState<LogEntry[]>([]);
   const [showAdvanced, setShowAdvanced] = useState(false);
+  const [cameraView, setCameraView] = useState<"photo" | "rear">(() =>
+    readScopedLocal("hexabot-camera-view") === "rear" ? "rear" : "photo");
   const [sending, setSending] = useState(false);
   const hostTouched = useRef(false);
   const portTouched = useRef(false);
@@ -205,6 +216,10 @@ export default function HexabotServoConsole() {
       zeroPoses,
     }));
   }, [layoutId, mode, host, port, center, channels, zeroPoses]);
+
+  useEffect(() => {
+    writeScopedLocal("hexabot-camera-view", cameraView);
+  }, [cameraView]);
 
   // 没保存过地址时，用 chat-proxy 记住的最近部署地址（deploy 脚本 / 上次连接会写）。
   useEffect(() => {
@@ -749,13 +764,15 @@ export default function HexabotServoConsole() {
   const clearZero = useCallback(() => {
     setZeroPoses((previous) => {
       const next = { ...previous };
-      delete next[layoutId];
+      const fallback = DEFAULT_ZERO_POSES[layoutId];
+      if (fallback) next[layoutId] = fallback;
+      else delete next[layoutId];
       return next;
     });
     setCenter(120);
     setChannels((previous) => previous.map((channel) => withChannel(layoutId, channel, { center: 120, angle: 120 })));
-    appendLog("已清除 0 位：模型回到 CAD 中位（不下发硬件）", "warn");
-    setStatus("0 位已清除，模型回到 CAD 中位；要回零请再点「全部清零」。");
+    appendLog("已恢复默认 0 位（四足为照片里的站立姿势，不下发硬件）", "warn");
+    setStatus("已恢复默认 0 位：模型回到站立基准；要回零请再点「全部清零」。");
   }, [appendLog, layoutId]);
 
   // 虚拟步态演示：只改虚拟角度，绝不下发实机。
@@ -856,18 +873,21 @@ export default function HexabotServoConsole() {
               onClick={() => void setCurrentAsZero()}
               style={tinyBtn(zeroPoses[layoutId] !== undefined)}>当前姿态设为 0</button>
             <button type="button" onClick={() => setGaitOn((value) => !value)} style={tinyBtn(gaitOn)}>虚拟步态</button>
+            <button type="button" onClick={() => setCameraView((value) => value === "photo" ? "rear" : "photo")} style={tinyBtn(cameraView === "photo")}>
+              {cameraView === "photo" ? "照片视角" : "后视"}
+            </button>
             <span style={{ flex: 1 }} />
           </div>
           <div style={{ flex: 1, position: "relative", minHeight: 260 }}>
-            <Canvas shadows camera={{ position: cameraFor(layoutId), fov: 42, near: 0.1, far: 300 }} style={{ background: "#0d1310" }}>
-              <ServoModel key={layoutId} layoutId={layoutId} angles={angles} onStatus={setStatus} />
+            <Canvas key={`${layoutId}-${cameraView}`} shadows camera={{ position: cameraFor(layoutId, cameraView), fov: 42, near: 0.1, far: 300 }} style={{ background: "#0d1310" }}>
+              <ServoModel key={layoutId} layoutId={layoutId} angles={angles} view={cameraView} onStatus={setStatus} />
             </Canvas>
             <div style={{ position: "absolute", left: 12, bottom: 10, fontSize: 11, color: "#5f7a70", background: "rgba(13,19,16,.75)", padding: "4px 8px", borderRadius: 4, pointerEvents: "none" }}>
-              后视图（屏幕左 = 机器人左侧）· 鼠标拖动旋转 · {layout.detail}
+              {cameraView === "photo" ? "照片视角（前左 3/4）" : "后视图（屏幕左 = 机器人左侧）"} · 鼠标拖动旋转 · {layout.detail}
               <br />虚拟模型按 CAD 零位；实机中位/方向未标定时姿势可能和实物不同。
             </div>
             <div style={{ position: "absolute", top: 8, left: "50%", transform: "translateX(-50%)", fontSize: 11, color: "#7d9188", background: "rgba(13,19,16,.7)", padding: "2px 10px", borderRadius: 4, pointerEvents: "none" }}>
-              ↑ 机器人前方
+              {cameraView === "photo" ? "↖ 机器人前方" : "↑ 机器人前方"}
             </div>
             {gaitOn && <div style={{ position: "absolute", right: 12, bottom: 10, fontSize: 11, color: "#ffd27a", background: "rgba(13,19,16,.8)", padding: "4px 8px", borderRadius: 4 }}>虚拟步态演示中（不下发实机）</div>}
           </div>
@@ -881,7 +901,7 @@ export default function HexabotServoConsole() {
             {scanIds.length > 0 && <span style={{ color: "#7ee2a0" }}>响应 {scanIds.join(",")}</span>}
             <button type="button" onClick={() => setShowAdvanced((value) => !value)} style={{ ...tinyBtn(), marginLeft: "auto" }}>{showAdvanced ? "收起设置" : "ID/方向"}</button>
             {showAdvanced && <button type="button" onClick={mirrorLegs} title="实物左右和列表相反时点这里" style={tinyBtn()}>左右互换</button>}
-            {showAdvanced && zeroPoses[layoutId] && <button type="button" onClick={clearZero} title="清除当前布局的 0 位，模型回到 CAD 中位" style={tinyBtn()}>清 0 位</button>}
+            {showAdvanced && zeroPoses[layoutId] && <button type="button" onClick={clearZero} title="恢复默认 0 位（四足为照片里的站立姿势）" style={tinyBtn()}>默认 0 位</button>}
           </div>
           <div style={{ flex: 1, overflowY: "auto", padding: "4px 10px 8px" }}>
             {channels.map((channel, index) => {
