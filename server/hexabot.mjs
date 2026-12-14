@@ -140,7 +140,7 @@ function agentRequest({ host, port, method, pathname, body, timeoutMs = AGENT_TI
   });
 }
 
-function probePort(host, port, timeoutMs = 320) {
+function probePort(host, port, timeoutMs = 800) {
   return new Promise((resolve) => {
     const socket = new net.Socket();
     let done = false;
@@ -188,7 +188,7 @@ async function discover(port) {
   await Promise.all(
     found.map(async (host) => {
       try {
-        const info = await agentRequest({ host, port, method: "GET", pathname: "/info", timeoutMs: 1200 });
+        const info = await agentRequest({ host, port, method: "GET", pathname: "/info", timeoutMs: 3000 });
         if (info?.ok) results.push({ host, port, info });
       } catch {
         /* 端口开着但不是舵机代理 */

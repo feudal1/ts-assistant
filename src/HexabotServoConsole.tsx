@@ -310,6 +310,25 @@ export default function HexabotServoConsole() {
     return data;
   }, [applyAgentStatus, channels, readAgentStatus]);
 
+  /** 同一地址最多试 2 次：树莓派走 WiFi，偶尔一次 5 秒超时（板子重启/信道抖动）不该直接判连不上。 */
+  const connectWithRetry = useCallback(async (targetHost: string, targetPort: number, silent: boolean) => {
+    const failures: string[] = [];
+    for (let attempt = 1; attempt <= 2; attempt += 1) {
+      if (attempt > 1) {
+        setStatus(`${targetHost}:${targetPort} 第一次没响应，重试中（第 ${attempt} 次）…`);
+        await new Promise((resolve) => window.setTimeout(resolve, 600));
+      }
+      try {
+        return await connectTo(targetHost, targetPort, silent);
+      } catch (error) {
+        failures.push(error instanceof Error ? error.message : String(error));
+      }
+    }
+    setConnected(false);
+    setBoardLabel("");
+    throw new Error(failures[failures.length - 1] || "连接失败");
+  }, [connectTo]);
+
   const connect = useCallback(async (silent = false) => {
     if (!host.trim()) {
       setStatus("先填写树莓派地址");
@@ -324,37 +343,46 @@ export default function HexabotServoConsole() {
         await connectTo(target.host, target.port, silent);
         return;
       } catch (error) {
-        setConnected(false);
-        setBoardLabel("");
         failure = error instanceof Error ? error.message : String(error);
         if (!silent) appendLog(`连接 ${target.host}:${target.port} 失败：${failure}`, "err");
       }
-      // 树莓派 IP 会被 DHCP 改掉（端口也可能填错）：自动扫一遍局域网，找到别的代理就换过去重连。
+      // 树莓派 IP 会被 DHCP 改掉（端口也可能填错）：自动扫一遍局域网，找到代理再连一次。
       setStatus(`连接失败：${failure} · 正在扫描局域网找舵机代理…`);
       let devices = await scanAgents([DEFAULT_PI_PORT]);
       if (!devices.length && target.port !== DEFAULT_PI_PORT) devices = await scanAgents([target.port]);
-      const pick = devices.find((item) => !(item.host === target.host && item.port === target.port));
-      if (!pick) {
+      if (!devices.length) {
         setStatus(`连接失败：${failure} · 局域网里没扫到舵机代理（树莓派开机了吗？）`);
-        appendLog("自动找 IP：没有发现其它舵机代理", "warn");
+        appendLog("自动找 IP：局域网里没扫到舵机代理", "warn");
         return;
       }
-      if (!silent) setStatus(`发现 ${pick.host}:${pick.port}，正在连接…`);
-      setHost(pick.host);
-      setPort(pick.port);
+      const other = devices.find((item) => !(item.host === target.host && item.port === target.port));
+      const pick = other || devices[0];
+      if (other) {
+        setHost(other.host);
+        setPort(other.port);
+        if (!silent) setStatus(`发现 ${other.host}:${other.port}，正在连接…`);
+      } else if (!silent) {
+        setStatus(`扫描到 ${pick.host}:${pick.port}（地址没变），再试一次…`);
+      }
       try {
-        await connectTo(pick.host, pick.port, silent);
-        appendLog(`自动找到舵机代理 ${pick.host}:${pick.port}（原地址 ${target.host}:${target.port} 不通），已切过去`, "ok");
+        await connectWithRetry(pick.host, pick.port, silent);
+        appendLog(
+          other
+            ? `自动找到舵机代理 ${pick.host}:${pick.port}（原地址 ${target.host}:${target.port} 不通），已切过去`
+            : `地址没变（${pick.host}:${pick.port}），重试后连上了`,
+          "ok",
+        );
       } catch (error) {
-        setConnected(false);
         const message = error instanceof Error ? error.message : String(error);
-        setStatus(`连接失败：${failure}（自动找到 ${pick.host}:${pick.port} 也连不上：${message}）`);
+        setStatus(other
+          ? `连接失败：${failure}（自动找到 ${pick.host}:${pick.port} 也连不上：${message}）`
+          : `连接失败：${message} · ${pick.host}:${pick.port} 端口是通的就是状态读不出来，多半树莓派刚重启或 WiFi 抖动，过几秒再点「连接」`);
         appendLog(`自动找 IP 后仍连接失败：${message}`, "err");
       }
     } finally {
       setConnecting(false);
     }
-  }, [appendLog, connectTo, host, port, scanAgents]);
+  }, [appendLog, connectWithRetry, host, port, scanAgents]);
 
   const disconnect = useCallback(() => {
     setConnected(false);
@@ -367,20 +395,33 @@ export default function HexabotServoConsole() {
   useEffect(() => {
     if (mode !== "real" || !connected) return;
     let alive = true;
+    let pollFails = 0;
     const timer = window.setInterval(async () => {
       if (!alive || document.visibilityState === "hidden") return;
       const ids = channels.map((channel) => channel.id).join(",");
       try {
         const data = await callApi<{ voltage: number | null; servos: Record<string, number> }>(`/status?ids=${encodeURIComponent(ids)}`);
         if (!alive) return;
+        if (pollFails > 0) {
+          pollFails = 0;
+          appendLog("轮询恢复，连接正常", "ok");
+        }
         setVoltage(typeof data.voltage === "number" ? data.voltage : null);
         applyReadPositions(data.servos || {});
       } catch (error) {
         if (!alive) return;
-        setConnected(false);
+        pollFails += 1;
         const message = error instanceof Error ? error.message : String(error);
+        // WiFi 偶尔一次 5 秒超时不代表掉线：连续两次读不到才断开，单次只提示。
+        if (pollFails < 2) {
+          setStatus(`轮询超时（${message}），下一轮再试…`);
+          appendLog(`轮询超时，继续重试：${message}`, "warn");
+          return;
+        }
+        pollFails = 0;
+        setConnected(false);
         setStatus(`连接已断开：${message}`);
-        appendLog(`轮询失败，已断开：${message}`, "err");
+        appendLog(`轮询连续失败，已断开：${message}`, "err");
       }
     }, POLL_MS);
     return () => {
