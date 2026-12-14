@@ -1,4 +1,4 @@
-﻿# Boot autostart, no visible windows. Fired by the Scheduled Task
+# Boot autostart, no visible windows. Fired by the Scheduled Task
 # '工作项目助手-开机启动' (trigger = at logon, register via
 # register-boot-task.ps1). The old shell:startup shortcut was throttled
 # by Explorer's startup-item delay: on a busy logon it fired ~3 minutes
@@ -103,12 +103,59 @@ function Start-OpenCodeDashboard {
   }
 }
 
+# DeepSeek Harness Web（3080）：server\dshWebGateway.mjs = dsh(127.0.0.1:3081)
+# + 0.0.0.0:3080 反代，没 cookie 时自动跳本次进程 token，所以手机/平板存
+# http://<本机IP>:3080/ 就能直接进（2026-12-14 用户要求开机起、免 token 直开）。
+function Start-DshWeb {
+  if (Test-Port 3080) {
+    "dsh-web already running" | Out-File -FilePath $status -Append -Encoding utf8
+    return
+  }
+  $gateway = Join-Path $PSScriptRoot 'server\dshWebGateway.mjs'
+  if (-not (Test-Path $gateway)) {
+    "dsh-web skipped: $gateway not found" | Out-File -FilePath $status -Append -Encoding utf8
+    return
+  }
+  $node = (Get-Command node.exe -ErrorAction SilentlyContinue | Select-Object -First 1).Source
+  if (-not $node) { $node = 'D:\nodejs\node.exe' }
+  if (-not (Test-Path $node)) {
+    "dsh-web skipped: node.exe not found" | Out-File -FilePath $status -Append -Encoding utf8
+    return
+  }
+  $out = Join-Path $PSScriptRoot '.local\dshWebGateway.out.log'
+  $err = Join-Path $PSScriptRoot '.local\dshWebGateway.err.log'
+  New-Item -ItemType Directory -Force -Path (Split-Path -Parent $out) | Out-Null
+  try {
+    Start-Process -FilePath $node -ArgumentList @($gateway) -WorkingDirectory $PSScriptRoot -WindowStyle Hidden -RedirectStandardOutput $out -RedirectStandardError $err | Out-Null
+    $up = $false
+    for ($i = 0; $i -lt 120; $i++) {
+      Start-Sleep -Milliseconds 500
+      if (-not (Test-Port 3080)) { continue }
+      try {
+        # 走一遍 302(token) → 303(cookie) → 200，确认 dsh 本体也起来了。
+        $r = Invoke-WebRequest -Uri 'http://127.0.0.1:3080/' -UseBasicParsing -MaximumRedirection 6 -TimeoutSec 5 -ErrorAction Stop
+        if ($r.StatusCode -ge 200 -and $r.StatusCode -lt 400) { $up = $true; break }
+      } catch {
+        # 还没起好（503/502）就继续等
+      }
+    }
+    if ($up) {
+      "dsh-web ready at " + (Get-Date -Format 'HH:mm:ss') | Out-File -FilePath $status -Append -Encoding utf8
+    } else {
+      "dsh-web timeout after 60s, see .local\dsh-web-gateway.log" | Out-File -FilePath $status -Append -Encoding utf8
+    }
+  } catch {
+    "dsh-web start failed: " + $_.Exception.Message | Out-File -FilePath $status -Append -Encoding utf8
+  }
+}
+
 "triggered at " + $now | Out-File -FilePath $status -Append -Encoding utf8
 
 if (Test-Port 5173) {
   "already running at " + $now | Out-File -FilePath $status -Append -Encoding utf8
   Start-SideServices
   Start-OpenCodeDashboard
+  Start-DshWeb
   exit 0
 }
 
@@ -140,3 +187,4 @@ if ($ready) {
 }
 Start-SideServices
 Start-OpenCodeDashboard
+Start-DshWeb

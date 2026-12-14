@@ -6,6 +6,8 @@ import { fileURLToPath } from "node:url";
 
 export const DSH_WEB_URL = "http://127.0.0.1:3080";
 const DSH_PORT = 3080;
+/** 反代后的 dsh 真身端口（见 dshWebGateway.mjs），重启时一起清掉。 */
+const DSH_UPSTREAM_PORT = 3081;
 const READY_TIMEOUT_MS = 90_000;
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -79,28 +81,32 @@ function listenerPids(port) {
 }
 
 function killDshWeb() {
-  for (const pid of listenerPids(DSH_PORT)) {
-    spawnSync("taskkill", ["/PID", String(pid), "/T", "/F"], { windowsHide: true });
+  for (const port of [DSH_PORT, DSH_UPSTREAM_PORT]) {
+    for (const pid of listenerPids(port)) {
+      spawnSync("taskkill", ["/PID", String(pid), "/T", "/F"], { windowsHide: true });
+    }
   }
 }
 
-function startDsh(bin, cwd) {
+function startDsh(cwd) {
   const logPath = path.join(cwd, "dsh-web.log");
-  const publicUrl = `http://localhost:${DSH_PORT}/`;
   const stamp = new Date().toLocaleString("zh-CN", { hour12: false });
-  appendFileSync(logPath, `\n===== ${stamp} 启动 dsh web --port ${DSH_PORT} --public-url ${publicUrl} =====\n`, "utf8");
+  appendFileSync(logPath, `\n===== ${stamp} 启动 dsh-web-gateway（局域网免 token 入口 ${DSH_PORT}，dsh 真身 ${DSH_UPSTREAM_PORT}） =====\n`, "utf8");
   const outFd = openSync(logPath, "a");
   try {
+    // 由网关统一拉起 dsh 并做 0.0.0.0:3080 → 127.0.0.1:3081 的免 token 反代，
+    // 这样局域网/手机开 http://<本机IP>:3080/ 也能直接进（开机脚本走同一条路）。
+    const gateway = path.join(REPO_ROOT, "server", "dshWebGateway.mjs");
     const child = spawn(
       process.execPath,
-      [bin, "web", "--port", String(DSH_PORT), "--public-url", publicUrl, "--no-open"],
+      [gateway],
       {
-      cwd,
-      detached: true,
-      windowsHide: true,
-      stdio: ["ignore", outFd, outFd],
-      env: process.env,
-    });
+        cwd,
+        detached: true,
+        windowsHide: true,
+        stdio: ["ignore", outFd, outFd],
+        env: process.env,
+      });
     child.on("error", (err) => {
       try {
         appendFileSync(logPath, `[工作助手] 进程错误：${err instanceof Error ? err.message : String(err)}\n`, "utf8");
@@ -159,7 +165,7 @@ async function ensureDshWebOnce() {
       message: "未找到 dsh（仓库 node_modules 与全局都没有）。请在仓库目录执行 npm install 后重试。",
     };
   }
-  const spawned = startDsh(bin, cwd);
+  const spawned = startDsh(cwd);
   if (!spawned.ok) {
     return { ok: false, started: false, url: DSH_WEB_URL, message: spawned.message };
   }
