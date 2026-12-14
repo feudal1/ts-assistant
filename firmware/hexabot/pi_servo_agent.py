@@ -187,6 +187,8 @@ def parse_ids(value, default=None):
 class Handler(BaseHTTPRequestHandler):
     server_version = "HexabotServo/" + VERSION
     protocol_version = "HTTP/1.1"
+    # 空闲 keep-alive 连接 60 秒回收，客户端闪退不会在树莓派上堆线程
+    timeout = 60
 
     def log_message(self, fmt, *args):
         sys.stderr.write("[hexabot] %s - %s\n" % (self.address_string(), fmt % args))
@@ -205,6 +207,14 @@ class Handler(BaseHTTPRequestHandler):
         self._cors()
         self.end_headers()
         self.wfile.write(raw)
+
+    def _fail(self, error):
+        """异常也要有回应：宁可回 500 JSON，也不要直接断连接（客户端只会看到 socket hang up）。"""
+        traceback.print_exc()
+        try:
+            self._json(500, {"ok": False, "message": str(error)})
+        except OSError:
+            self.close_connection = True
 
     def _body(self):
         length = int(self.headers.get("Content-Length") or 0)
@@ -260,8 +270,7 @@ class Handler(BaseHTTPRequestHandler):
                 return
             self._json(404, {"ok": False, "message": "未知接口"})
         except Exception as error:  # noqa: BLE001
-            traceback.print_exc()
-            self._json(500, {"ok": False, "message": str(error)})
+            self._fail(error)
 
     def do_POST(self):
         parsed = urlparse(self.path)
@@ -326,8 +335,7 @@ class Handler(BaseHTTPRequestHandler):
                 return
             self._json(404, {"ok": False, "message": "未知接口"})
         except Exception as error:  # noqa: BLE001
-            traceback.print_exc()
-            self._json(500, {"ok": False, "message": str(error)})
+            self._fail(error)
 
     def do_PUT(self):
         self._json(405, {"ok": False, "message": "不支持 PUT"})

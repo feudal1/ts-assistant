@@ -95,7 +95,26 @@ function targetFrom(req, config) {
   return { host, port };
 }
 
-function agentRequest({ host, port, method, pathname, body, timeoutMs = AGENT_TIMEOUT_MS }) {
+/** 把底层错误翻成人话：socket hang up 这类“端口通但没回话”最容易被误读成断网。 */
+function friendlyAgentError(error, host, port) {
+  const code = (error && error.code) || "";
+  const message = error instanceof Error ? error.message : String(error);
+  if (code === "ECONNREFUSED") return new Error(`树莓派 ${host}:${port} 拒绝连接（舵机代理没跑？）`);
+  if (code === "EHOSTUNREACH" || code === "ENETUNREACH") return new Error(`树莓派 ${host} 不可达`);
+  if (code === "ECONNRESET" || code === "EPIPE" || /socket hang up/i.test(message)) {
+    return new Error(
+      `${host}:${port} 端口能连上，但代理没回数据就断开了（socket hang up）：` +
+        "树莓派上跑的舵机代理多半是旧版本或进程卡死，重新部署一次（python scripts/deploy-hexabot-pi.py --host " +
+        `${host}）或重启 hexabot-servo 服务`,
+    );
+  }
+  if (code === "ETIMEDOUT" || /超时|timeout/i.test(message)) {
+    return new Error(`连接 ${host}:${port} 超时（树莓派 WiFi 抖动 / 代理卡住）`);
+  }
+  return error instanceof Error ? error : new Error(message);
+}
+
+function agentRequestOnce({ host, port, method, pathname, body, timeoutMs = AGENT_TIMEOUT_MS }) {
   return new Promise((resolve, reject) => {
     const payload = body === undefined ? null : Buffer.from(JSON.stringify(body));
     const request = http.request(
@@ -105,6 +124,8 @@ function agentRequest({ host, port, method, pathname, body, timeoutMs = AGENT_TI
         method,
         path: pathname,
         timeout: timeoutMs,
+        // 不复用连接：树莓派那边重启/关掉空闲连接时，keep-alive 池里的死 socket 会报 socket hang up。
+        agent: false,
         headers: {
           Accept: "application/json",
           ...(payload ? { "Content-Type": "application/json", "Content-Length": payload.length } : {}),
@@ -130,14 +151,30 @@ function agentRequest({ host, port, method, pathname, body, timeoutMs = AGENT_TI
       },
     );
     request.on("timeout", () => request.destroy(new Error(`连接 ${host}:${port} 超时`)));
-    request.on("error", (error) => {
-      if (error.code === "ECONNREFUSED") reject(new Error(`树莓派 ${host}:${port} 拒绝连接（舵机代理没跑？）`));
-      else if (error.code === "EHOSTUNREACH" || error.code === "ENETUNREACH") reject(new Error(`树莓派 ${host} 不可达`));
-      else reject(error);
-    });
+    request.on("error", (error) => reject(error));
     if (payload) request.write(payload);
     request.end();
   });
+}
+
+/**
+ * 带一次静默重试的请求：连接被对端重置（socket hang up）时换新连接再来一次。
+ * 树莓派重启、WiFi 抖动都只丢一条连接，不该直接判「连不上」。
+ */
+async function agentRequest(options) {
+  const { host, port } = options;
+  let last = null;
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      return await agentRequestOnce(options);
+    } catch (error) {
+      last = error;
+      const code = (error && error.code) || "";
+      if (attempt === 0 && (code === "ECONNRESET" || code === "EPIPE")) continue;
+      break;
+    }
+  }
+  throw friendlyAgentError(last, host, port);
 }
 
 function probePort(host, port, timeoutMs = 800) {
@@ -184,19 +221,29 @@ async function discover(port) {
     }
   };
   await Promise.all(Array.from({ length: Math.min(64, hosts.length) }, worker));
-  const results = [];
+  const devices = [];
+  const broken = [];
   await Promise.all(
     found.map(async (host) => {
       try {
         const info = await agentRequest({ host, port, method: "GET", pathname: "/info", timeoutMs: 3000 });
-        if (info?.ok) results.push({ host, port, info });
+        if (!info?.ok) return;
+        // /info 通了不算数：旧版代理能回 /info，读状态却直接断连。再验一次 /status 才好判断。
+        try {
+          await agentRequest({ host, port, method: "GET", pathname: "/status?ids=1", timeoutMs: 6000 });
+          devices.push({ host, port, info });
+        } catch (error) {
+          broken.push({ host, port, error: error instanceof Error ? error.message : String(error) });
+        }
       } catch {
         /* 端口开着但不是舵机代理 */
       }
     }),
   );
-  results.sort((a, b) => a.host.localeCompare(b.host, undefined, { numeric: true }));
-  return results;
+  const byHost = (a, b) => a.host.localeCompare(b.host, undefined, { numeric: true });
+  devices.sort(byHost);
+  broken.sort(byHost);
+  return { devices, broken };
 }
 
 export async function handleHexabot(req, res) {
@@ -227,8 +274,8 @@ export async function handleHexabot(req, res) {
       }
       const body = await readBody(req).catch(() => ({}));
       const port = validPort(body.port || (await readHexabotConfig()).port);
-      const devices = await discover(port);
-      sendJson(res, 200, { port, devices });
+      const scan = await discover(port);
+      sendJson(res, 200, { port, devices: scan.devices, broken: scan.broken });
       return true;
     }
 
@@ -236,6 +283,29 @@ export async function handleHexabot(req, res) {
     const target = targetFrom(req, config);
     if (!target.host) {
       sendJson(res, 400, { message: "还没有配置树莓派地址：在页面填写后点「连接」，或先运行 scripts/deploy-hexabot-pi.py" });
+      return true;
+    }
+
+    // 逐项体检：哪一步断的，说清楚（页面连不上时自动带上这段结论）。
+    if (route === "/diag" || route === "/diag/") {
+      if (req.method !== "GET") {
+        sendJson(res, 405, { message: "只支持 GET" });
+        return true;
+      }
+      const report = { host: target.host, port: target.port, info: null, status: null, problems: [] };
+      try {
+        report.info = await agentRequest({ ...target, method: "GET", pathname: "/info", timeoutMs: 4000 });
+      } catch (error) {
+        report.problems.push(`/info：${error instanceof Error ? error.message : String(error)}`);
+      }
+      if (report.info) {
+        try {
+          report.status = await agentRequest({ ...target, method: "GET", pathname: "/status?ids=1", timeoutMs: 8000 });
+        } catch (error) {
+          report.problems.push(`/status：${error instanceof Error ? error.message : String(error)}`);
+        }
+      }
+      sendJson(res, 200, report);
       return true;
     }
 

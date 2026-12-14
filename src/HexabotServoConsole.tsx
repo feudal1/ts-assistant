@@ -144,6 +144,8 @@ type AgentStatus = {
 };
 
 type AgentDevice = { host: string; port: number };
+/** 端口上是舵机代理，但读状态就断开的（旧版代理 / 控制板异常）。 */
+type AgentBroken = { host: string; port: number; error: string };
 
 export default function HexabotServoConsole() {
   const stored = useMemo(() => parseStoredState(readScopedLocal(STORAGE_KEY)), []);
@@ -271,8 +273,9 @@ export default function HexabotServoConsole() {
   }, [applyReadPositions, appendLog]);
 
   /** 扫局域网里的舵机代理；多个端口逐个试（旧端口填错也能找到默认 8770）。 */
-  const scanAgents = useCallback(async (ports: number[]): Promise<AgentDevice[]> => {
+  const scanAgents = useCallback(async (ports: number[]): Promise<{ devices: AgentDevice[]; broken: AgentBroken[] }> => {
     const devices: AgentDevice[] = [];
+    const broken: AgentBroken[] = [];
     const seen = new Set<string>();
     for (const probePort of [...new Set(ports.filter((value) => Number.isInteger(value) && value > 0))]) {
       try {
@@ -291,11 +294,15 @@ export default function HexabotServoConsole() {
           seen.add(key);
           devices.push({ host: item.host, port });
         }
+        for (const item of (data.broken || []) as { host?: string; port?: number; error?: string }[]) {
+          if (!item.host) continue;
+          broken.push({ host: item.host, port: Number(item.port) || probePort, error: item.error || "" });
+        }
       } catch {
         /* 这个端口扫不动就跳下一个 */
       }
     }
-    return devices;
+    return { devices, broken };
   }, []);
 
   const connectTo = useCallback(async (targetHost: string, targetPort: number, silent: boolean) => {
@@ -348,13 +355,21 @@ export default function HexabotServoConsole() {
       }
       // 树莓派 IP 会被 DHCP 改掉（端口也可能填错）：自动扫一遍局域网，找到代理再连一次。
       setStatus(`连接失败：${failure} · 正在扫描局域网找舵机代理…`);
-      let devices = await scanAgents([DEFAULT_PI_PORT]);
-      if (!devices.length && target.port !== DEFAULT_PI_PORT) devices = await scanAgents([target.port]);
-      if (!devices.length) {
+      let scan = await scanAgents([DEFAULT_PI_PORT]);
+      if (!scan.devices.length && target.port !== DEFAULT_PI_PORT) scan = await scanAgents([target.port]);
+      if (!scan.devices.length) {
+        const broken = scan.broken[0];
+        if (broken) {
+          // 端口上有舵机代理，但读状态就断：这不是 IP 变了，别再让人换地址瞎试。
+          setStatus(`连接失败：${broken.host}:${broken.port} 上的舵机代理连得上但读不了状态 —— ${broken.error}`);
+          appendLog(`自动找 IP：${broken.host}:${broken.port} 是舵机代理但读状态就断开 —— ${broken.error}`, "err");
+          return;
+        }
         setStatus(`连接失败：${failure} · 局域网里没扫到舵机代理（树莓派开机了吗？）`);
         appendLog("自动找 IP：局域网里没扫到舵机代理", "warn");
         return;
       }
+      const { devices } = scan;
       const other = devices.find((item) => !(item.host === target.host && item.port === target.port));
       const pick = other || devices[0];
       if (other) {
@@ -376,8 +391,22 @@ export default function HexabotServoConsole() {
         const message = error instanceof Error ? error.message : String(error);
         setStatus(other
           ? `连接失败：${failure}（自动找到 ${pick.host}:${pick.port} 也连不上：${message}）`
-          : `连接失败：${message} · ${pick.host}:${pick.port} 端口是通的就是状态读不出来，多半树莓派刚重启或 WiFi 抖动，过几秒再点「连接」`);
+          : `连接失败：${message}`);
         appendLog(`自动找 IP 后仍连接失败：${message}`, "err");
+        try {
+          const report = await fetch(
+            `/api/hexabot/diag?host=${encodeURIComponent(pick.host)}&port=${pick.port}`,
+          ).then((response) => response.json());
+          if (report?.info?.ok && report?.problems?.length) {
+            appendLog(
+              `诊断：${pick.host}:${report.info.board || "控制板"}${report.info.mock ? "（mock）" : ""} 探活正常，` +
+                `但 ${report.problems.join("；")}`,
+              "warn",
+            );
+          }
+        } catch {
+          /* 诊断只是顺手，失败不挡主流程 */
+        }
       }
     } finally {
       setConnecting(false);
@@ -660,10 +689,19 @@ export default function HexabotServoConsole() {
     const ports = [DEFAULT_PI_PORT, port];
     setStatus(`扫描局域网里的舵机代理（端口 ${[...new Set(ports)].join(" / ")}）…`);
     try {
-      const devices = await scanAgents(ports);
-      setDiscovered(devices);
-      appendLog(devices.length ? `发现 ${devices.length} 个舵机代理` : "没有发现舵机代理（先部署到树莓派？）", devices.length ? "ok" : "warn");
-      setStatus(devices.length ? "发现设备，点地址填入后连接。" : "没有发现设备。");
+      const scan = await scanAgents(ports);
+      setDiscovered(scan.devices);
+      if (scan.devices.length) {
+        appendLog(`发现 ${scan.devices.length} 个舵机代理`, "ok");
+        setStatus("发现设备，点地址填入后连接。");
+      } else if (scan.broken.length) {
+        const first = scan.broken[0];
+        appendLog(`${first.host}:${first.port} 是舵机代理但读状态就断开 —— ${first.error}`, "err");
+        setStatus(`没找到可用的舵机代理：${first.host}:${first.port} 连得上但读不了状态。`);
+      } else {
+        appendLog("没有发现舵机代理（先部署到树莓派？）", "warn");
+        setStatus("没有发现设备。");
+      }
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       appendLog(`自动发现失败：${message}`, "err");
