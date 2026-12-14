@@ -71,17 +71,20 @@ export async function readHexabotConfig() {
     cachedConfig = {
       host: validHost(raw.host) || "",
       port: validPort(raw.port),
+      servo: raw.servo && typeof raw.servo === "object" ? raw.servo : null,
     };
   } catch {
-    cachedConfig = { host: "", port: DEFAULT_PI_PORT };
+    cachedConfig = { host: "", port: DEFAULT_PI_PORT, servo: null };
   }
   return cachedConfig;
 }
 
 async function writeHexabotConfig(next) {
+  const current = cachedConfig || await readHexabotConfig();
   cachedConfig = {
-    host: validHost(next.host) || "",
-    port: validPort(next.port),
+    host: validHost(next.host) || current.host || "",
+    port: validPort(next.port ?? current.port),
+    servo: next.servo !== undefined ? next.servo : (current.servo || null),
   };
   await fs.mkdir(path.dirname(CONFIG_PATH), { recursive: true });
   await fs.writeFile(CONFIG_PATH, JSON.stringify(cachedConfig, null, 2), "utf8");
@@ -253,6 +256,23 @@ export async function handleHexabot(req, res) {
 
   const route = pathname.slice("/api/hexabot".length) || "/";
   try {
+    if (route === "/profile" || route === "/profile/") {
+      const current = await readHexabotConfig();
+      if (req.method === "GET") {
+        sendJson(res, 200, { servo: current.servo || null });
+        return true;
+      }
+      if (req.method === "PUT" || req.method === "POST") {
+        const body = await readBody(req);
+        const servo = body.servo && typeof body.servo === "object" ? body.servo : null;
+        const saved = await writeHexabotConfig({ ...current, servo });
+        sendJson(res, 200, { servo: saved.servo || null });
+        return true;
+      }
+      sendJson(res, 405, { message: "只支持 GET/PUT" });
+      return true;
+    }
+
     if (route === "/config" || route === "/config/") {
       if (req.method === "GET") {
         sendJson(res, 200, await readHexabotConfig());

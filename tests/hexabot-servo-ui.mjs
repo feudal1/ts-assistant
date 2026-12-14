@@ -16,6 +16,12 @@ const agent = spawn(process.env.HEXABOT_PYTHON || "python", [agentPath], {
 });
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+let originalProfile = null;
+try {
+  originalProfile = await (await fetch("http://127.0.0.1:8787/api/hexabot/profile")).json();
+} catch {
+  originalProfile = null;
+}
 
 async function agentStatus(ids) {
   const response = await fetch(`http://127.0.0.1:${MOCK_PORT}/status?ids=${ids}`);
@@ -140,4 +146,13 @@ try {
 } finally {
   await browser?.close();
   agent.kill();
+  try {
+    await fetch("http://127.0.0.1:8787/api/hexabot/profile", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ servo: originalProfile?.servo ?? null }),
+    });
+  } catch {
+    /* 恢复失败不影响测试结论 */
+  }
 }

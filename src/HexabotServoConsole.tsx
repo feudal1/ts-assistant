@@ -154,6 +154,7 @@ type AgentDevice = { host: string; port: number };
 type AgentBroken = { host: string; port: number; error: string };
 
 export default function HexabotServoConsole() {
+  const narrow = useIsNarrow();
   const stored = useMemo(() => parseStoredState(readScopedLocal(STORAGE_KEY)), []);
   const legacyHost = useMemo(() => {
     try {
@@ -188,6 +189,7 @@ export default function HexabotServoConsole() {
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [cameraView, setCameraView] = useState<"photo" | "rear">(() =>
     readScopedLocal("hexabot-camera-view") === "rear" ? "rear" : "photo");
+  const [profileReady, setProfileReady] = useState(false);
   const [sending, setSending] = useState(false);
   const hostTouched = useRef(false);
   const portTouched = useRef(false);
@@ -220,6 +222,59 @@ export default function HexabotServoConsole() {
   useEffect(() => {
     writeScopedLocal("hexabot-camera-view", cameraView);
   }, [cameraView]);
+
+  // 0 位/ID/布局存到 chat-proxy，电脑和手机打开同一套标定；实时角度仍各端本地。
+  useEffect(() => {
+    let alive = true;
+    fetch("/api/hexabot/profile")
+      .then((response) => response.json())
+      .then((data: { servo?: unknown }) => {
+        if (!alive) return;
+        const servo = data.servo as {
+          layoutId?: HexabotLayoutId;
+          center?: number;
+          channels?: { id: number; angle: number; dir: 1 | -1; center: number; legIndex?: number }[];
+          zeroPoses?: Partial<Record<HexabotLayoutId, number[]>>;
+        } | null;
+        if (!servo || !servo.layoutId || !Array.isArray(servo.channels)) return;
+        const nextLayout: HexabotLayoutId = servo.layoutId === "hex" ? "hex" : "quad";
+        setLayoutId(nextLayout);
+        setChannels(restoreChannels(servo, nextLayout));
+        setZeroPoses(servo.zeroPoses || DEFAULT_ZERO_POSES);
+        if (typeof servo.center === "number") setCenter(clamp(servo.center, 0, ANGLE_MAX));
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        if (alive) setProfileReady(true);
+      });
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  const profileJson = useMemo(() => JSON.stringify({
+    layoutId,
+    center,
+    channels: channels.map((channel) => ({
+      id: channel.id,
+      dir: channel.dir,
+      center: channel.center,
+      legIndex: channel.legIndex,
+    })),
+    zeroPoses,
+  }), [layoutId, center, channels, zeroPoses]);
+
+  useEffect(() => {
+    if (!profileReady) return;
+    const timer = window.setTimeout(() => {
+      fetch("/api/hexabot/profile", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ servo: JSON.parse(profileJson) }),
+      }).catch(() => undefined);
+    }, 600);
+    return () => window.clearTimeout(timer);
+  }, [profileJson, profileReady]);
 
   // 没保存过地址时，用 chat-proxy 记住的最近部署地址（deploy 脚本 / 上次连接会写）。
   useEffect(() => {
@@ -838,7 +893,7 @@ export default function HexabotServoConsole() {
         {voltage != null && <span style={{ fontSize: 11, color: "#8aa598" }}>电池 {voltage.toFixed(2)}V</span>}
         {boardLabel && <span style={{ fontSize: 11, color: "#6d8378" }}>{boardLabel}</span>}
         {duplicateIds.length > 0 && <span style={{ fontSize: 11, color: "#ffb27a" }}>ID 重复：{duplicateIds.join(", ")}</span>}
-        <span style={{ fontSize: 11, color: "#7d9188", flex: 1, minWidth: 220, textAlign: "right", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{status}</span>
+        <span style={{ fontSize: 11, color: "#7d9188", flex: narrow ? "1 0 100%" : 1, minWidth: narrow ? 0 : 220, textAlign: narrow ? "left" : "right", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{status}</span>
       </div>
 
       {discovered.length > 0 && (
@@ -854,8 +909,13 @@ export default function HexabotServoConsole() {
         </div>
       )}
 
-      <div style={{ display: "flex", flex: 1, minHeight: 0 }}>
-        <div style={{ flex: 1.15, display: "flex", flexDirection: "column", minWidth: 320, borderRight: "1px solid #2a3a34" }}>
+      <div style={{ display: "flex", flexDirection: narrow ? "column" : "row", flex: 1, minHeight: 0 }}>
+        <div style={{
+          flex: narrow ? "0 0 32vh" : 1.15, display: "flex", flexDirection: "column",
+          minWidth: narrow ? 0 : 320,
+          borderRight: narrow ? "none" : "1px solid #2a3a34",
+          borderBottom: narrow ? "1px solid #2a3a34" : "none",
+        }}>
           <div style={{ display: "flex", gap: 8, alignItems: "center", padding: "7px 12px", borderBottom: "1px solid #2a3a34", flexWrap: "wrap" }}>
             <select value={layoutId} onChange={(event) => changeLayout(event.target.value as HexabotLayoutId)}
               style={{ background: "#0d1310", color: "#cfe0d8", border: "1px solid #35504a", borderRadius: 4, padding: "3px 6px", fontSize: 12 }}>
@@ -878,7 +938,7 @@ export default function HexabotServoConsole() {
             </button>
             <span style={{ flex: 1 }} />
           </div>
-          <div style={{ flex: 1, position: "relative", minHeight: 260 }}>
+          <div style={{ flex: 1, position: "relative", minHeight: narrow ? 165 : 260 }}>
             <Canvas key={`${layoutId}-${cameraView}`} shadows camera={{ position: cameraFor(layoutId, cameraView), fov: 42, near: 0.1, far: 300 }} style={{ background: "#0d1310" }}>
               <ServoModel key={layoutId} layoutId={layoutId} angles={angles} view={cameraView} onStatus={setStatus} />
             </Canvas>
@@ -893,7 +953,7 @@ export default function HexabotServoConsole() {
           </div>
         </div>
 
-        <div style={{ flex: 1, display: "flex", flexDirection: "column", minWidth: 360, minHeight: 0 }}>
+        <div style={{ flex: 1, display: "flex", flexDirection: "column", minWidth: narrow ? 0 : 360, minHeight: 0 }}>
           <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "7px 12px", borderBottom: "1px solid #2a3a34", fontSize: 11, color: "#7d9188", flexWrap: "wrap" }}>
             <strong style={{ color: "#cfe0d8", fontSize: 12 }}>12 路舵机</strong>
             <span>滑块 = 0..{ANGLE_MAX}° 行程；黄线 = 0 位；数字 = 相对 0 位角度</span>
@@ -962,7 +1022,7 @@ export default function HexabotServoConsole() {
               {mode === "real" ? (connected ? "拖动即下发（90ms 合并）" : "未连接，滑块只改虚拟模型") : "虚拟模式：不会动实机"}
             </span>
           </div>
-          <div style={{ height: 132, overflowY: "auto", borderTop: "1px solid #2a3a34", padding: "5px 12px", fontSize: 11, fontFamily: "Consolas, monospace", background: "#101713" }}>
+          <div style={{ height: narrow ? 84 : 132, overflowY: "auto", borderTop: "1px solid #2a3a34", padding: "5px 12px", fontSize: 11, fontFamily: "Consolas, monospace", background: "#101713" }}>
             {log.length === 0
               ? <div style={{ color: "#42544c" }}>操作日志会显示在这里。实机第一次试动：先单路 1~2° 看方向，再整组。</div>
               : log.map((entry, index) => (
@@ -977,8 +1037,23 @@ export default function HexabotServoConsole() {
   );
 }
 
-function segBtn(active: boolean): React.CSSProperties {
-  return {
+function useIsNarrow(): boolean {
+  const [narrow, setNarrow] = useState(() =>
+    typeof window !== "undefined" && window.matchMedia("(max-width: 900px)").matches);
+  useEffect(() => {
+    const query = window.matchMedia("(max-width: 900px)");
+    const update = () => setNarrow(query.matches);
+    if (query.addEventListener) query.addEventListener("change", update);
+    else query.addListener(update);
+    return () => {
+      if (query.removeEventListener) query.removeEventListener("change", update);
+      else query.removeListener(update);
+    };
+  }, []);
+  return narrow;
+}
+
+function segBtn(active: boolean): React.CSSProperties {  return {
     padding: "5px 14px", fontSize: 12, border: "none", cursor: "pointer",
     background: active ? "#1d4d2f" : "#0d1310",
     color: active ? "#a8f0c0" : "#7d9188",
