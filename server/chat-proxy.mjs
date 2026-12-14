@@ -1833,10 +1833,7 @@ async function writeToolbarQueueNames(names) {
 async function readTaskbarNotices() {
   try {
     const raw = await fs.readFile(TASKBAR_NOTIFY_PATH, "utf8");
-    const o = raw ? JSON.parse(raw) : {};
-    return Array.isArray(o.items)
-      ? o.items.filter((i) => i && typeof i.text === "string")
-      : [];
+    return parseTaskbarNoticesText(raw);
   } catch (err) {
     if (err && typeof err === "object" && "code" in err && err.code === "ENOENT") return [];
     throw err;
@@ -1845,11 +1842,10 @@ async function readTaskbarNotices() {
 
 async function writeTaskbarNotices(items) {
   await ensureChatHistoryDir();
-  await fs.writeFile(
-    TASKBAR_NOTIFY_PATH,
-    `${JSON.stringify({ items }, null, 2)}\n`,
-    "utf8",
-  );
+  // 先写临时文件再 rename：避免写到一半/没截断把 JSON 写坏（坏一次铃铛全哑）
+  const tmp = `${TASKBAR_NOTIFY_PATH}.${process.pid}.tmp`;
+  await fs.writeFile(tmp, `${JSON.stringify({ items }, null, 2)}\n`, "utf8");
+  await fs.rename(tmp, TASKBAR_NOTIFY_PATH);
 }
 
 /** 手机转发事件落一行 jsonl 历史；失败不挡主流程 */
@@ -10580,6 +10576,7 @@ import { handleBiliMsg, startBiliMsgWatcher } from "./biliMsg.mjs";
 import { handleEmail163, startEmail163Watcher } from "./email163Msg.mjs";
 import { handleIfreeTodo, startIfreeTodoWatcher } from "./ifreeTodo.mjs";
 import { startIfreeTodoTaskWatcher } from "./ifreeTodoTask.mjs";
+import { parseTaskbarNoticesText } from "./taskbarNotices.mjs";
 import { handleRadarTeach } from "./radarTeachControl.mjs";
 import { handleHinaStory, startHinaStoryListener } from "./hinaStoryProxy.mjs";
 import { handleCustomStory } from "./customStory.mjs";
