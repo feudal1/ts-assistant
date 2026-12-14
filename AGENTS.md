@@ -121,6 +121,7 @@
 - 模型**强制 grok-4.7 @ rab**（2026-09-30 用户拍板，不要换）。
 
 - plainCompletion 支持 `provider=<供应商名>`（2026-12-05，chat-proxy.mjs pickUpstreamChatChain）：wawa/rabit/gongyi 等 providerRules 里的名字，该供应商整条 modelOrder 链优先、其余回退；入口 DEEPSEEK_API_KEY 检查同步放行。背景：zcode GLM Coding Plan key 429（1309/1113）时 free 池垃圾模型（flint 慢、scaledown 坏）堵死回退链实测 267s，game-buddy 点名 wawa 后 5-44s 出结果。
+- **`provider=opencode-go`（2026-12-14，用户「模型用 opencode 不用第三方」）**：`pickUpstreamChatChain` 开头专门分支——provider 是 `opencode-go` 或 `opencode` 时**只回 OpenCode Go 一家**（`https://opencode.ai/inference/go/openai/v1`，模型取请求 `model`、缺省 `deepseek-v4.1-flash`），**不掺 wawa/rabit/免费池兜底**；为了扛网络抖动排两条同源候选（fetch failed 自动重试一次，仍然只有 OpenCode）。Key 只读本机 OpenCode 登录态 `~/.local/share/opencode/auth.json` 的 `opencode-go.key`（env `OPENCODE_GO_API_KEY` 优先），不复制不落库；没 Key 直接报错。网关要求带 `x-opencode-session` + 自家 User-Agent（缺 session 直接 400），走 chain entry 的 `extraHeaders`，`completeChatPlain` 会合并。不透传 `reasoning_effort`（思考型模型对陌生值敏感）。实测：文本 1.4~2.7s、带图也能看图（`deepseek-v4.1-flash` 视觉可用）。**game-buddy 本机 config.json 已切 `ai_provider=opencode-go` + `chat_model=deepseek-v4.1-flash`**（陪玩全链路 = 纯 OpenCode）；改 provider 要重启陪玩进程。
 
 ## 模型设置（出题 / 日奈 / 剧情 / Ollama / LM Studio）
 

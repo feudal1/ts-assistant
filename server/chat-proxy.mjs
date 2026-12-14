@@ -2715,6 +2715,53 @@ function pickDefaultUpstreamChat(messages) {
 
 const ZCODE_PROVIDER_CONFIG_PATH = path.join(homedir(), ".zcode", "v2", "provider_config.json");
 
+/** OpenCode Go（OpenCode 官方套餐的 OpenAI 兼容端点）。2026-12-14：用户要求陪玩 AI
+ *  「模型用 opencode 不用第三方」→ provider=opencode-go 时整条链只有这一家，不回退 wawa/rab。
+ *  Key 只读本机 OpenCode 登录态 `~/.local/share/opencode/auth.json` 的 `opencode-go.key`
+ *  （env OPENCODE_GO_API_KEY 优先），不复制不落库。 */
+const OPENCODE_GO_BASE = String(
+  process.env.OPENCODE_GO_BASE_URL || "https://opencode.ai/inference/go/openai/v1",
+).trim().replace(/\/+$/, "");
+const OPENCODE_GO_DEFAULT_MODEL = String(process.env.OPENCODE_GO_MODEL || "deepseek-v4.1-flash").trim();
+
+function readOpencodeGoKey() {
+  const env = String(process.env.OPENCODE_GO_API_KEY || "").trim();
+  if (env) return env;
+  try {
+    const cfg = JSON.parse(
+      readFileSync(path.join(homedir(), ".local", "share", "opencode", "auth.json"), "utf8"),
+    );
+    return String(cfg?.["opencode-go"]?.key || "").trim();
+  } catch {
+    return "";
+  }
+}
+
+/** provider=opencode-go 的唯一上游。OpenCode Go 网关要求客户端带 session 标识和自家 UA，
+ *  缺 `x-opencode-session` 直接 400（2026-12-13 实测）。 */
+function opencodeGoChainEntry(model) {
+  const apiKey = readOpencodeGoKey();
+  if (!apiKey) {
+    throw new Error(
+      "OpenCode Go 没 Key：先在 OpenCode 里登录，或设 OPENCODE_GO_API_KEY"
+      + "（也可写 ~/.local/share/opencode/auth.json 的 opencode-go.key）",
+    );
+  }
+  const chosen = String(model || "").trim() || OPENCODE_GO_DEFAULT_MODEL;
+  return {
+    url: `${OPENCODE_GO_BASE}/chat/completions`,
+    apiKey,
+    model: chosen,
+    label: `opencode-go/${chosen}`,
+    // 思考型模型对 reasoning_effort 陌生值敏感 → 不透传
+    allowReasoningEffort: false,
+    extraHeaders: {
+      "x-opencode-session": "ts-assistant-chat-proxy",
+      "User-Agent": "opencode/1.0 (ts-assistant chat-proxy)",
+    },
+  };
+}
+
 /** baseUrl → OpenAI 兼容 chat/completions 端点：以 /v1、/api/paas/v4、/api/anthropic 结尾的直接拼，否则补 /v1 */
 function openAiCompatChatUrl(baseUrl) {
   const b = String(baseUrl || "").trim().replace(/\/+$/, "");
@@ -2847,6 +2894,13 @@ async function pickUpstreamChatChain(messages) {
   const preferZcode =
     chatRequestContext.getStore()?.preferZcode === true && Boolean(ZCODE_API_KEY);
   const preferProvider = String(chatRequestContext.getStore()?.preferProvider || '').trim();
+  // provider=opencode-go / opencode：只走 OpenCode Go，不掺第三方兜底（用户 2026-12-14 明确）。
+  // 排两条同源候选 = 网络抖一下（fetch failed）自动重试一次，仍然只有 OpenCode，不换第三方。
+  if (/^opencode(?:-go)?$/i.test(preferProvider)) {
+    const preferModel = String(chatRequestContext.getStore()?.preferModel || '').trim();
+    const entry = opencodeGoChainEntry(preferModel);
+    return [entry, { ...entry }];
+  }
   if (!preferZcode && !preferProvider) {
     const def = pickDefaultUpstreamChat(messages);
     return [{ ...def, label: `default/${def.model}`, allowReasoningEffort: true }];
@@ -5956,6 +6010,7 @@ async function completeChatPlain(initialMessages) {
         headers: {
           "Content-Type": "application/json",
           Authorization: `Bearer ${up.apiKey}`,
+          ...(up.extraHeaders || {}),
         },
         body: JSON.stringify({
           model: up.model,
@@ -10310,6 +10365,7 @@ const server = createServer(async (req, res) => {
         preferZcode,
         preferFree,
         preferProvider,
+        preferModel: preferProvider ? String(body?.model || "").trim() : "",
         reasoningEffort,
       },
       async () => {
