@@ -23,6 +23,7 @@ import { casWrite } from "./revStore.mjs";
 import { handleBiliHd } from "./biliHdMux.mjs";
 import { handleHlsPrefetch } from "./hlsPrefetch.mjs";
 import { handleBmddmVod } from "./bmddmVod.mjs";
+import { handleBiliUpVideos } from "./biliUp.mjs";
 let handleFeudal3dApi = async () => false;
 try {
   ({ handleFeudal3dApi } = await import("../../feudal3d/server/feudalApi.mjs"));
@@ -8133,6 +8134,9 @@ const server = createServer(async (req, res) => {
 
   // TVPlay B站高清：登录 cookie 解析 dash 1080p，ffmpeg 实时混流成 fmp4 喂老电视 MediaPlayer
   if (await handleBmddmVod(req, res, pathname, json)) return;
+
+  // TVPlay 收藏页：B站 UP 主投稿列表（服务端带登录态 + 风控参数翻页，电视自己拉必被 -352）
+  if (await handleBiliUpVideos(req, res, pathname, json)) return;
 
   if (await handleBiliHd(req, res, pathname)) return;
 
