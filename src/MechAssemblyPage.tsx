@@ -42,12 +42,27 @@ type PartType =
 type NodeKind = "part" | "group";
 type TransformMode = "translate" | "rotate" | "scale";
 type DriveKind = "rotate" | "linear";
+type DriveMode = "continuous" | "cycle";
 type MateType = "gearGear" | "gearRack";
 
 interface PartDrive {
   kind: DriveKind;
   /** 旋转：°/s；平移：mm/s。可正可负。 */
   speed: number;
+  /** 连续运动，或正转/反转（前进/后退）往复循环。 */
+  mode?: DriveMode;
+  /** 往复模式的正转角度（旋转）或前进距离（平移）。 */
+  forward?: number;
+  /** 往复模式的反转角度（旋转）或后退距离（平移）。 */
+  reverse?: number;
+  /** 往复模式是否循环；false 表示走完一正一反后停下。 */
+  loop?: boolean;
+}
+
+interface CycleState {
+  direction: 1 | -1;
+  traveled: number;
+  finished: boolean;
 }
 
 interface Mate {
@@ -565,7 +580,21 @@ function sanitizeNodes(raw: unknown): SceneNode[] | null {
       const rawDrive = record.drive as Record<string, unknown>;
       const driveKind = rawDrive.kind === "rotate" || rawDrive.kind === "linear" ? rawDrive.kind : null;
       const speed = typeof rawDrive.speed === "number" && Number.isFinite(rawDrive.speed) ? rawDrive.speed : 0;
-      if (driveKind) drive = { kind: driveKind, speed };
+      const mode: DriveMode = rawDrive.mode === "cycle" ? "cycle" : "continuous";
+      const forward =
+        typeof rawDrive.forward === "number" && Number.isFinite(rawDrive.forward)
+          ? Math.max(0, rawDrive.forward)
+          : 0;
+      const reverse =
+        typeof rawDrive.reverse === "number" && Number.isFinite(rawDrive.reverse)
+          ? Math.max(0, rawDrive.reverse)
+          : 0;
+      if (driveKind) {
+        drive =
+          mode === "cycle"
+            ? { kind: driveKind, speed, mode, forward, reverse, loop: rawDrive.loop !== false }
+            : { kind: driveKind, speed, mode };
+      }
     }
     nodes.push({
       id,
@@ -795,6 +824,108 @@ function formatSigned(value: number, digits = 2): string {
   return `${rounded > 0 ? "+" : ""}${rounded}`;
 }
 
+function cycleLegTarget(drive: PartDrive, direction: 1 | -1): number {
+  return Math.max(0, (direction === 1 ? drive.forward : drive.reverse) ?? 0);
+}
+
+function skipZeroCycleLegs(state: CycleState, drive: PartDrive): void {
+  let guard = 0;
+  while (!state.finished && cycleLegTarget(drive, state.direction) <= 1e-9 && guard < 4) {
+    const forwardTarget = cycleLegTarget(drive, 1);
+    const reverseTarget = cycleLegTarget(drive, -1);
+    state.traveled = 0;
+    if (forwardTarget <= 1e-9 && reverseTarget <= 1e-9) {
+      state.finished = true;
+      return;
+    }
+    if (state.direction === 1) {
+      if (reverseTarget <= 1e-9 && drive.loop === false) {
+        state.finished = true;
+        return;
+      }
+      state.direction = -1;
+    } else {
+      if (drive.loop === false) {
+        state.finished = true;
+        return;
+      }
+      state.direction = 1;
+    }
+    guard += 1;
+  }
+}
+
+/** 若当前相位已经走到下一段（例如用户改了目标角度），先把状态推进到下一次真正要走的行程。 */
+function normalizeCycleState(state: CycleState, drive: PartDrive): void {
+  skipZeroCycleLegs(state, drive);
+  let guard = 0;
+  while (!state.finished && guard < 4) {
+    const target = cycleLegTarget(drive, state.direction);
+    if (target > 1e-9 && state.traveled < target - 1e-9) break;
+    state.traveled = 0;
+    if (state.direction === 1) {
+      state.direction = -1;
+    } else if (drive.loop === false) {
+      state.finished = true;
+      return;
+    } else {
+      state.direction = 1;
+    }
+    skipZeroCycleLegs(state, drive);
+    guard += 1;
+  }
+}
+
+function advanceCycleState(state: CycleState, drive: PartDrive, moved: number): void {
+  skipZeroCycleLegs(state, drive);
+  if (state.finished) return;
+  let remaining = moved;
+  let guard = 0;
+  while (remaining > 1e-9 && guard < 8) {
+    const target = cycleLegTarget(drive, state.direction);
+    if (target <= 1e-9) {
+      skipZeroCycleLegs(state, drive);
+      if (state.finished) return;
+      guard += 1;
+      continue;
+    }
+    const need = target - state.traveled;
+    if (remaining < need) {
+      state.traveled += remaining;
+      remaining = 0;
+    } else {
+      remaining -= need;
+      state.traveled = 0;
+      if (state.direction === 1) {
+        state.direction = -1;
+      } else if (drive.loop === false) {
+        state.finished = true;
+        return;
+      } else {
+        state.direction = 1;
+      }
+      skipZeroCycleLegs(state, drive);
+      if (state.finished) return;
+    }
+    guard += 1;
+  }
+}
+
+/** 往复驱动按当前相位折算成瞬时驱动速度；连续驱动不在返回值里。 */
+function buildCycleOverrides(
+  nodes: SceneNode[],
+  states: Map<string, CycleState>,
+): Map<string, number> | undefined {
+  let overrides: Map<string, number> | undefined;
+  for (const node of nodes) {
+    if (node.kind !== "part" || !node.drive || node.drive.mode !== "cycle") continue;
+    const state: CycleState = states.get(node.id) ?? { direction: 1, traveled: 0, finished: false };
+    if (!overrides) overrides = new Map<string, number>();
+    overrides.set(node.id, state.finished ? 0 : state.direction * Math.abs(node.drive.speed));
+  }
+  return overrides;
+}
+
 /**
  * 运动求解与冲突检查：
  * - 齿轮—齿轮外啮合：θb = -θa（同规格 1:1 反向）
@@ -803,7 +934,11 @@ function formatSigned(value: number, digits = 2): string {
  * - 固定零件同时约束两轴速度为 0
  * 约束矛盾时，把该连通的运动分量冻结，并给冲突的驱动/固定所在零件标红。
  */
-function analyzeKinematics(nodes: SceneNode[], mates: Mate[]): MotionAnalysis {
+function analyzeKinematics(
+  nodes: SceneNode[],
+  mates: Mate[],
+  driveOverrides?: Map<string, number>,
+): MotionAnalysis {
   const parts = new Map<string, SceneNode>();
   for (const node of nodes) {
     if (node.kind === "part" && node.type) parts.set(node.id, node);
@@ -843,9 +978,10 @@ function analyzeKinematics(nodes: SceneNode[], mates: Mate[]): MotionAnalysis {
   for (const part of parts.values()) {
     if (part.drive) {
       const isRotate = part.drive.kind === "rotate";
+      const override = driveOverrides?.get(part.id);
       sources.push({
         key: `${part.id}:${isRotate ? "rot" : "lin"}`,
-        value: part.drive.speed,
+        value: override !== undefined ? override : part.drive.speed,
         partId: part.id,
         kind: isRotate ? "drive-rotate" : "drive-linear",
       });
@@ -1118,11 +1254,13 @@ function NumField({
   onChange,
   step,
   disabled = false,
+  ariaLabel,
 }: {
   value: number;
   onChange: (value: number) => void;
   step: number;
   disabled?: boolean;
+  ariaLabel?: string;
 }) {
   const [text, setText] = useState(() => formatNumber(value));
   useEffect(() => {
@@ -1139,6 +1277,7 @@ function NumField({
   return (
     <input
       type="number"
+      aria-label={ariaLabel}
       value={text}
       step={step}
       disabled={disabled}
@@ -1232,6 +1371,7 @@ export default function MechAssemblyPage() {
   }, []);
 
   const objectsRef = useRef(new Map<string, THREE.Object3D>());
+  const cycleStateRef = useRef(new Map<string, CycleState>());
   const gizmoBusyRef = useRef(false);
   const gizmoReleaseTimerRef = useRef<number | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -1272,13 +1412,14 @@ export default function MechAssemblyPage() {
     [nodes, selectedIds],
   );
   const nodeById = useMemo(() => new Map(nodes.map((node) => [node.id, node])), [nodes]);
-  const motion = useMemo(() => analyzeKinematics(nodes, mates), [nodes, mates]);
+  const motion = useMemo(
+    () => analyzeKinematics(nodes, mates, buildCycleOverrides(nodes, cycleStateRef.current)),
+    [nodes, mates],
+  );
   const conflictIdSet = useMemo(
     () => new Set(motion.conflicts.map((conflict) => conflict.partId)),
     [motion],
   );
-  const motionRef = useRef(motion);
-  motionRef.current = motion;
   const nodesRef = useRef(nodes);
   nodesRef.current = nodes;
   const matesRef = useRef(mates);
@@ -1328,9 +1469,47 @@ export default function MechAssemblyPage() {
     let frame = 0;
     let last = performance.now();
     const tick = (now: number) => {
-      const dt = Math.min(Math.max((now - last) / 1000, 0), 0.05);
+      let dt = Math.min(Math.max((now - last) / 1000, 0), 0.05);
       last = now;
-      setNodes((previous) => applyKinematics(previous, motionRef.current, dt));
+      const currentNodes = nodesRef.current;
+      const cycleStates = cycleStateRef.current;
+      for (const node of currentNodes) {
+        if (node.kind !== "part" || !node.drive || node.drive.mode !== "cycle") continue;
+        let state = cycleStates.get(node.id);
+        if (!state) {
+          state = { direction: 1, traveled: 0, finished: false };
+          cycleStates.set(node.id, state);
+        }
+        normalizeCycleState(state, node.drive);
+      }
+      const overrides = buildCycleOverrides(currentNodes, cycleStates);
+      const analysis = analyzeKinematics(currentNodes, matesRef.current, overrides);
+      if (dt > 0) {
+        // 往复驱动的这一帧最多走到当前行程终点，避免冲过头导致角度不准
+        for (const node of currentNodes) {
+          if (node.kind !== "part" || !node.drive || node.drive.mode !== "cycle") continue;
+          if (analysis.frozenIds.has(node.id)) continue;
+          const state = cycleStates.get(node.id);
+          if (!state || state.finished) continue;
+          const speed = Math.abs(overrides?.get(node.id) ?? 0);
+          if (speed <= 1e-9) continue;
+          const target = cycleLegTarget(node.drive, state.direction);
+          const need = Math.max(0, target - state.traveled);
+          if (need <= 1e-9) continue;
+          dt = Math.min(dt, need / speed);
+        }
+      }
+      if (dt > 0) {
+        setNodes((previous) => applyKinematics(previous, analysis, dt));
+        for (const node of currentNodes) {
+          if (node.kind !== "part" || !node.drive || node.drive.mode !== "cycle") continue;
+          if (analysis.frozenIds.has(node.id)) continue;
+          const state = cycleStates.get(node.id);
+          if (!state || state.finished) continue;
+          const speed = Math.abs(overrides?.get(node.id) ?? 0);
+          advanceCycleState(state, node.drive, speed * dt);
+        }
+      }
       frame = window.requestAnimationFrame(tick);
     };
     frame = window.requestAnimationFrame(tick);
@@ -1377,6 +1556,63 @@ export default function MechAssemblyPage() {
     setNodes((previous) => previous.map((node) => (node.id === id ? { ...node, ...patch } : node)));
   };
 
+  const resetCycleState = (partId: string) => {
+    cycleStateRef.current.delete(partId);
+  };
+
+  const toggleRunning = () => {
+    setRunning((previous) => {
+      const next = !previous;
+      if (next) {
+        for (const [partId, state] of cycleStateRef.current) {
+          if (state.finished) cycleStateRef.current.delete(partId);
+        }
+      }
+      return next;
+    });
+  };
+
+  const defaultDriveForward = (kind: DriveKind) => (kind === "rotate" ? 90 : 40);
+  const defaultDriveSpeed = (kind: DriveKind) => (kind === "rotate" ? 90 : 30);
+
+  const setDriveKind = (part: SceneNode, kind: DriveKind) => {
+    const previous = part.drive;
+    const sameKind = previous?.kind === kind;
+    const mode: DriveMode = previous?.mode === "cycle" ? "cycle" : "continuous";
+    const speed = sameKind && previous ? previous.speed : defaultDriveSpeed(kind);
+    const drive: PartDrive = {
+      kind,
+      speed: mode === "cycle" ? Math.abs(speed) : speed,
+      mode,
+    };
+    if (mode === "cycle") {
+      drive.forward = sameKind && previous?.forward !== undefined ? previous.forward : defaultDriveForward(kind);
+      drive.reverse = sameKind && previous?.reverse !== undefined ? previous.reverse : defaultDriveForward(kind);
+      drive.loop = previous?.loop ?? true;
+    }
+    updateNode(part.id, { drive });
+    resetCycleState(part.id);
+    setRunning(true);
+  };
+
+  const setDriveMode = (part: SceneNode, nextMode: DriveMode) => {
+    const current = part.drive;
+    if (!current) return;
+    const drive: PartDrive = {
+      kind: current.kind,
+      speed: nextMode === "cycle" ? Math.abs(current.speed) : current.speed,
+      mode: nextMode,
+    };
+    if (nextMode === "cycle") {
+      drive.forward = current.forward ?? defaultDriveForward(current.kind);
+      drive.reverse = current.reverse ?? defaultDriveForward(current.kind);
+      drive.loop = current.loop ?? true;
+    }
+    updateNode(part.id, { drive });
+    resetCycleState(part.id);
+    setRunning(true);
+  };
+
   const addPart = (type: PartType) => {
     const id = newId();
     const used = new Set(nodes.map((node) => node.name));
@@ -1405,6 +1641,7 @@ export default function MechAssemblyPage() {
       }
     };
     for (const id of selectedIds) collect(id);
+    for (const id of remove) cycleStateRef.current.delete(id);
     setNodes(nodes.filter((node) => !remove.has(node.id)));
     setMates(mates.filter((mate) => !remove.has(mate.a) && !remove.has(mate.b)));
     setSelectedIds([]);
@@ -1635,6 +1872,7 @@ export default function MechAssemblyPage() {
     if (!window.confirm("清空当前场景里的全部零件和装配组？")) return;
     setNodes([]);
     setMates([]);
+    cycleStateRef.current.clear();
     setSelectedIds([]);
   };
 
@@ -1691,6 +1929,7 @@ export default function MechAssemblyPage() {
       }
       setNodes(next);
       setMates(sanitizeMates(parsed?.mates, next));
+      cycleStateRef.current.clear();
       setRunning(false);
       setSelectedIds([]);
       setNotice("场景已导入。");
@@ -1833,7 +2072,7 @@ export default function MechAssemblyPage() {
             ))}
           </select>
           <span style={separatorStyle} />
-          <ToolButton active={running} onClick={() => setRunning((value) => !value)}>
+          <ToolButton active={running} onClick={toggleRunning}>
             {running ? "暂停运动" : "运行运动"}
           </ToolButton>
           <span style={separatorStyle} />
@@ -2060,25 +2299,33 @@ export default function MechAssemblyPage() {
                 </span>
               </div>
               {selectedConflictMessage ? <p style={conflictTextStyle}>{selectedConflictMessage}</p> : null}
-              <Vec3Fields
-                label="位置（mm）"
-                values={selectedNode.position.map((value) => round(value, 3)) as Vec3}
-                onChange={(values) => updateNode(selectedNode.id, { position: roundVec(values) })}
-                disabled={selectedNode.fixed === true}
-              />
-              <Vec3Fields
-                label="旋转（°）"
-                values={selectedNode.rotation.map((value) => round(THREE.MathUtils.radToDeg(value), 2)) as Vec3}
-                onChange={(values) =>
-                  updateNode(selectedNode.id, {
-                    rotation: roundVec(
-                      values.map((value) => THREE.MathUtils.degToRad(value)) as Vec3,
-                      5,
-                    ),
-                  })
-                }
-                disabled={selectedNode.fixed === true}
-              />
+              {running ? (
+                <p className="toolbar-muted" style={{ margin: "0 0 4px", lineHeight: 1.6 }}>
+                  运行中，位置/旋转不再实时显示；暂停后可查看和编辑。
+                </p>
+              ) : (
+                <>
+                  <Vec3Fields
+                    label="位置（mm）"
+                    values={selectedNode.position.map((value) => round(value, 3)) as Vec3}
+                    onChange={(values) => updateNode(selectedNode.id, { position: roundVec(values) })}
+                    disabled={selectedNode.fixed === true}
+                  />
+                  <Vec3Fields
+                    label="旋转（°）"
+                    values={selectedNode.rotation.map((value) => round(THREE.MathUtils.radToDeg(value), 2)) as Vec3}
+                    onChange={(values) =>
+                      updateNode(selectedNode.id, {
+                        rotation: roundVec(
+                          values.map((value) => THREE.MathUtils.degToRad(value)) as Vec3,
+                          5,
+                        ),
+                      })
+                    }
+                    disabled={selectedNode.fixed === true}
+                  />
+                </>
+              )}
               <Vec3Fields
                 label="缩放"
                 values={selectedNode.scale.map((value) => round(value, 3)) as Vec3}
@@ -2119,70 +2366,137 @@ export default function MechAssemblyPage() {
                   <div style={actionRowStyle}>
                     <ToolButton
                       active={selectedNode.drive?.kind === "rotate"}
-                      onClick={() => {
-                        updateNode(selectedNode.id, {
-                          drive: {
-                            kind: "rotate",
-                            speed: selectedNode.drive?.kind === "rotate" ? selectedNode.drive.speed : 90,
-                          },
-                        });
-                        setRunning(true);
-                      }}
+                      onClick={() => setDriveKind(selectedNode, "rotate")}
                     >
                       旋转驱动
                     </ToolButton>
                     <ToolButton
                       active={selectedNode.drive?.kind === "linear"}
-                      onClick={() => {
-                        updateNode(selectedNode.id, {
-                          drive: {
-                            kind: "linear",
-                            speed: selectedNode.drive?.kind === "linear" ? selectedNode.drive.speed : 30,
-                          },
-                        });
-                        setRunning(true);
-                      }}
+                      onClick={() => setDriveKind(selectedNode, "linear")}
                     >
                       平移驱动
                     </ToolButton>
                     {selectedNode.drive ? (
-                      <ToolButton onClick={() => updateNode(selectedNode.id, { drive: undefined })}>取消驱动</ToolButton>
+                      <ToolButton
+                        onClick={() => {
+                          updateNode(selectedNode.id, { drive: undefined });
+                          resetCycleState(selectedNode.id);
+                        }}
+                      >
+                        取消驱动
+                      </ToolButton>
                     ) : null}
                   </div>
                   {selectedNode.drive ? (
-                    <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 8 }}>
-                      <span style={{ fontSize: 12, color: "#4e5969", whiteSpace: "nowrap" }}>
-                        {selectedNode.drive.kind === "rotate" ? "旋转速度 °/s" : "平移速度 mm/s"}
-                      </span>
-                      <div style={{ width: 90 }}>
-                        <NumField
-                          value={round(selectedNode.drive.speed, 2)}
-                          step={10}
-                          onChange={(speed) => {
-                            if (!selectedNode.drive) return;
-                            updateNode(selectedNode.id, {
-                              drive: { kind: selectedNode.drive.kind, speed },
-                            });
-                          }}
-                        />
+                    <>
+                      <div style={{ ...actionRowStyle, marginTop: 8 }}>
+                        <ToolButton
+                          active={selectedNode.drive.mode !== "cycle"}
+                          onClick={() => setDriveMode(selectedNode, "continuous")}
+                        >
+                          连续
+                        </ToolButton>
+                        <ToolButton
+                          active={selectedNode.drive.mode === "cycle"}
+                          onClick={() => setDriveMode(selectedNode, "cycle")}
+                        >
+                          往复循环
+                        </ToolButton>
                       </div>
-                      <ToolButton
-                        onClick={() => {
-                          if (!selectedNode.drive) return;
-                          updateNode(selectedNode.id, {
-                            drive: { kind: selectedNode.drive.kind, speed: -selectedNode.drive.speed },
-                          });
-                        }}
-                      >
-                        反向
-                      </ToolButton>
-                    </div>
+                      <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 8 }}>
+                        <span style={{ fontSize: 12, color: "#4e5969", whiteSpace: "nowrap" }}>
+                          {selectedNode.drive.kind === "rotate" ? "速度 °/s" : "速度 mm/s"}
+                        </span>
+                        <div style={{ width: 90 }}>
+                          <NumField
+                            ariaLabel="驱动速度"
+                            value={round(selectedNode.drive.speed, 2)}
+                            step={10}
+                            onChange={(speed) => {
+                              if (!selectedNode.drive) return;
+                              updateNode(selectedNode.id, {
+                                drive: {
+                                  ...selectedNode.drive,
+                                  speed: selectedNode.drive.mode === "cycle" ? Math.abs(speed) : speed,
+                                },
+                              });
+                            }}
+                          />
+                        </div>
+                        {selectedNode.drive.mode !== "cycle" ? (
+                          <ToolButton
+                            onClick={() => {
+                              if (!selectedNode.drive) return;
+                              updateNode(selectedNode.id, {
+                                drive: { ...selectedNode.drive, speed: -selectedNode.drive.speed },
+                              });
+                            }}
+                          >
+                            反向
+                          </ToolButton>
+                        ) : null}
+                      </div>
+                      {selectedNode.drive.mode === "cycle" ? (
+                        <>
+                          <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 8, flexWrap: "wrap" }}>
+                            <span style={{ fontSize: 12, color: "#4e5969", whiteSpace: "nowrap" }}>
+                              {selectedNode.drive.kind === "rotate" ? "正转°" : "前进 mm"}
+                            </span>
+                            <div style={{ width: 76 }}>
+                              <NumField
+                                ariaLabel={selectedNode.drive.kind === "rotate" ? "正转角度" : "前进距离"}
+                                value={round(selectedNode.drive.forward ?? 0, 2)}
+                                step={15}
+                                onChange={(value) => {
+                                  if (!selectedNode.drive) return;
+                                  updateNode(selectedNode.id, {
+                                    drive: { ...selectedNode.drive, forward: Math.max(0, value) },
+                                  });
+                                  resetCycleState(selectedNode.id);
+                                }}
+                              />
+                            </div>
+                            <span style={{ fontSize: 12, color: "#4e5969", whiteSpace: "nowrap" }}>
+                              {selectedNode.drive.kind === "rotate" ? "反转°" : "后退 mm"}
+                            </span>
+                            <div style={{ width: 76 }}>
+                              <NumField
+                                ariaLabel={selectedNode.drive.kind === "rotate" ? "反转角度" : "后退距离"}
+                                value={round(selectedNode.drive.reverse ?? 0, 2)}
+                                step={15}
+                                onChange={(value) => {
+                                  if (!selectedNode.drive) return;
+                                  updateNode(selectedNode.id, {
+                                    drive: { ...selectedNode.drive, reverse: Math.max(0, value) },
+                                  });
+                                  resetCycleState(selectedNode.id);
+                                }}
+                              />
+                            </div>
+                          </div>
+                          <label style={{ ...checkStyle, marginTop: 8 }}>
+                            <input
+                              type="checkbox"
+                              checked={selectedNode.drive.loop !== false}
+                              onChange={(event) => {
+                                if (!selectedNode.drive) return;
+                                updateNode(selectedNode.id, {
+                                  drive: { ...selectedNode.drive, loop: event.target.checked },
+                                });
+                                resetCycleState(selectedNode.id);
+                              }}
+                            />
+                            循环（不勾选则一正一反后停下）
+                          </label>
+                        </>
+                      ) : null}
+                    </>
                   ) : null}
                   <p className="toolbar-muted" style={{ margin: "8px 0 0", lineHeight: 1.6, fontSize: 11 }}>
                     {selectedMotionText}
                   </p>
                   <p className="toolbar-muted" style={{ margin: "6px 0 0", lineHeight: 1.6, fontSize: 11 }}>
-                    旋转绕本地 Y 轴，平移沿本地 X 轴；点驱动后自动开始运动（顶部可暂停），固定后若仍有驱动或配对带动会标红报冲突。
+                    旋转绕本地 Y 轴，平移沿本地 X 轴；点驱动后自动开始运动（顶部可暂停）。往复循环模式先走「正转/前进」，再走「反转/后退」；固定后若仍有驱动或配对带动会标红报冲突。
                   </p>
                 </div>
               ) : null}

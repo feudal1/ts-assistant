@@ -41,7 +41,7 @@ try {
   const gearRotBefore = await readNumber(4);
   await page.getByRole("button", { name: "旋转驱动", exact: true }).click();
   await page.waitForTimeout(300);
-  assert.match(await inspector.innerText(), /旋转速度 °\/s/, "应出现旋转速度输入");
+  assert.match(await inspector.innerText(), /速度 °\/s/, "应出现旋转速度输入");
   assert.equal(
     await page.getByRole("button", { name: "暂停运动", exact: true }).count(),
     1,
@@ -112,7 +112,7 @@ try {
   assert.match(await inspector.innerText(), /直齿轮 1 ↔ 直齿轮 2 · 齿轮–齿轮/, "刷新后应恢复配对");
   await rows.nth(1).click();
   await page.waitForTimeout(300);
-  assert.match(await inspector.innerText(), /旋转速度 °\/s/, "刷新后应恢复驱动");
+  assert.match(await inspector.innerText(), /速度 °\/s/, "刷新后应恢复驱动");
   assert.equal(Number(await numberInputs.last().inputValue()), -90, "刷新后应恢复驱动速度");
 
   // 三齿轮串联，固定末端 → 整条运动链标红（中间齿轮也被传递了冲突动作）
@@ -132,6 +132,58 @@ try {
   await page.getByRole("checkbox", { name: /固定这个零件/ }).uncheck();
   await page.waitForTimeout(300);
   assert.equal(await page.getByRole("alert").count(), 0, "取消固定后运动链恢复正常");
+
+  // 往复循环：正转 90°、反转 60°、不循环 → 最终停在 +30°
+  await page.getByRole("button", { name: "清空", exact: true }).click();
+  await page.waitForTimeout(400);
+  await addPart("直齿轮");
+  await rows.nth(0).click();
+  await page.getByRole("button", { name: "旋转驱动", exact: true }).click();
+  await page.getByRole("button", { name: "往复循环", exact: true }).click();
+  await page.waitForTimeout(200);
+  assert.equal(
+    await page.getByRole("button", { name: "暂停运动", exact: true }).count(),
+    1,
+    "切换往复循环应自动开始运动",
+  );
+  await page.getByRole("button", { name: "暂停运动", exact: true }).click();
+  await page.waitForTimeout(200);
+  await page.getByLabel("驱动速度").fill("180");
+  await page.getByLabel("驱动速度").press("Enter");
+  await page.getByLabel("正转角度").fill("90");
+  await page.getByLabel("正转角度").press("Enter");
+  await page.getByLabel("反转角度").fill("60");
+  await page.getByLabel("反转角度").press("Enter");
+  await page.getByRole("checkbox", { name: /循环/ }).uncheck();
+  await page.waitForTimeout(200);
+  // 配置期间自动运行了一小段，先把齿轮转角归零再测整段行程
+  await numberInputs.nth(4).fill("0");
+  await numberInputs.nth(4).press("Enter");
+  await page.waitForTimeout(200);
+  await page.getByRole("button", { name: "运行运动", exact: true }).click();
+  await page.waitForTimeout(250);
+  assert.match(await inspector.innerText(), /运行中，位置\/旋转不再实时显示/, "运行中不实时显示位置/旋转");
+  assert.equal(await inspector.getByText("位置（mm）").count(), 0, "运行中应隐藏位置输入");
+  await page.waitForTimeout(1000);
+  await page.getByRole("button", { name: "暂停运动", exact: true }).click();
+  await page.waitForTimeout(400);
+  const finalRot = await readNumber(4);
+  assert.ok(Math.abs(finalRot - 30) < 1.5, `正转 90° 再反转 60° 应停在约 +30°（实际 ${finalRot}）`);
+  assert.match(await inspector.innerText(), /实际运动：静止/, "不循环时走完一正一反应停下");
+
+  // 循环模式：正反转各 90°，走完一整个周期后仍在回程
+  await page.getByRole("checkbox", { name: /循环/ }).check();
+  await page.getByLabel("反转角度").fill("90");
+  await page.getByLabel("反转角度").press("Enter");
+  await numberInputs.nth(4).fill("0");
+  await numberInputs.nth(4).press("Enter");
+  await page.waitForTimeout(200);
+  await page.getByRole("button", { name: "运行运动", exact: true }).click();
+  await page.waitForTimeout(1250);
+  await page.getByRole("button", { name: "暂停运动", exact: true }).click();
+  await page.waitForTimeout(400);
+  const loopRot = await readNumber(4);
+  assert.ok(loopRot > 1 && loopRot < 85, `循环模式下应已进入回程，而不是停在 +90°（实际 ${loopRot}）`);
 
   await mkdir(".local", { recursive: true });
   assert.deepEqual(errors, [], "页面不应有运行时异常");
