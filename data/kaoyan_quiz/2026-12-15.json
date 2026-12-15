@@ -36,6 +36,42 @@
         "similarity": 0.4642857142857143,
         "deduped": false
       }
+    },
+    {
+      "id": "kq_mxof2om1_88t2",
+      "date": "2026-12-15",
+      "generatedAt": "2026-12-15T08:05:34.873Z",
+      "seq": 2,
+      "subject": "math",
+      "difficulty": "easy",
+      "model": "gongyi:deepseek-v4.1-flash",
+      "stem": "微分方程 \\(y'=2xy\\) 满足初始条件 \\(y(0)=1\\) 的特解为（ ）。",
+      "choices": [
+        {
+          "key": "A",
+          "text": "\\(y=e^{x^2}\\)"
+        },
+        {
+          "key": "B",
+          "text": "\\(y=e^{2x}\\)"
+        },
+        {
+          "key": "C",
+          "text": "\\(y=e^{x^2+1}\\)"
+        },
+        {
+          "key": "D",
+          "text": "\\(y=1+x^2\\)"
+        }
+      ],
+      "answer": "\\(y=e^{x^2}\\)",
+      "analysis": "分离变量得 \\(\\frac{dy}{y}=2x\\,dx\\)，两边积分得 \\(\\ln|y|=x^2+C\\)。由 \\(y(0)=1\\) 得 \\(C=0\\)，故特解为 \\(y=e^{x^2}\\)。",
+      "copyText": "微分方程 \\(y'=2xy\\) 满足初始条件 \\(y(0)=1\\) 的特解为（ ）。 A. \\(y=e^{x^2}\\) B. \\(y=e^{2x}\\) C. \\(y=e^{x^2+1}\\) D. \\(y=1+x^2\\)",
+      "dup": {
+        "attempts": 1,
+        "similarity": 0.2711864406779661,
+        "deduped": false
+      }
     }
   ]
 }
