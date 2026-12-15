@@ -1279,6 +1279,10 @@ export default function MechAssemblyPage() {
   );
   const motionRef = useRef(motion);
   motionRef.current = motion;
+  const nodesRef = useRef(nodes);
+  nodesRef.current = nodes;
+  const matesRef = useRef(mates);
+  matesRef.current = mates;
   const singleSelectedId = selectedIds.length === 1 ? selectedIds[0] : null;
   const selectedNode = singleSelectedId ? nodes.find((node) => node.id === singleSelectedId) ?? null : null;
 
@@ -1331,6 +1335,25 @@ export default function MechAssemblyPage() {
     };
     frame = window.requestAnimationFrame(tick);
     return () => window.cancelAnimationFrame(frame);
+  }, [running]);
+
+  useEffect(() => {
+    if (!running) return undefined;
+    const timer = window.setInterval(() => {
+      try {
+        const payload: SceneFile = {
+          kind: SCENE_KIND,
+          version: 2,
+          nodes: nodesRef.current,
+          mates: matesRef.current,
+        };
+        writeScopedLocal(STORAGE_KEY, JSON.stringify(payload));
+        setSaveState("saved");
+      } catch {
+        setSaveState("error");
+      }
+    }, 1000);
+    return () => window.clearInterval(timer);
   }, [running]);
 
   useEffect(() => {
@@ -1779,7 +1802,7 @@ export default function MechAssemblyPage() {
       <div style={toolbarStyle}>
         <strong style={{ fontSize: 16, color: "#1d2129" }}>机械组合建模</strong>
         <span className="toolbar-muted" style={{ flex: "1 1 260px" }}>
-          点击左侧零件添加；Ctrl 多选可打组或配对。选中后在视口里拖坐标轴移动/旋转/缩放。
+          点击左侧零件添加；Ctrl 多选可打组或配对。选中后在视口里拖坐标轴移动/旋转/缩放，加驱动会自动开始运动。
         </span>
         <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
           <ToolButton active={mode === "translate"} onClick={() => setMode("translate")}>
@@ -2096,27 +2119,29 @@ export default function MechAssemblyPage() {
                   <div style={actionRowStyle}>
                     <ToolButton
                       active={selectedNode.drive?.kind === "rotate"}
-                      onClick={() =>
+                      onClick={() => {
                         updateNode(selectedNode.id, {
                           drive: {
                             kind: "rotate",
                             speed: selectedNode.drive?.kind === "rotate" ? selectedNode.drive.speed : 90,
                           },
-                        })
-                      }
+                        });
+                        setRunning(true);
+                      }}
                     >
                       旋转驱动
                     </ToolButton>
                     <ToolButton
                       active={selectedNode.drive?.kind === "linear"}
-                      onClick={() =>
+                      onClick={() => {
                         updateNode(selectedNode.id, {
                           drive: {
                             kind: "linear",
                             speed: selectedNode.drive?.kind === "linear" ? selectedNode.drive.speed : 30,
                           },
-                        })
-                      }
+                        });
+                        setRunning(true);
+                      }}
                     >
                       平移驱动
                     </ToolButton>
@@ -2157,7 +2182,7 @@ export default function MechAssemblyPage() {
                     {selectedMotionText}
                   </p>
                   <p className="toolbar-muted" style={{ margin: "6px 0 0", lineHeight: 1.6, fontSize: 11 }}>
-                    旋转绕本地 Y 轴，平移沿本地 X 轴；点顶部「运行运动」开始，固定后若仍有驱动或配对带动会标红报冲突。
+                    旋转绕本地 Y 轴，平移沿本地 X 轴；点驱动后自动开始运动（顶部可暂停），固定后若仍有驱动或配对带动会标红报冲突。
                   </p>
                 </div>
               ) : null}

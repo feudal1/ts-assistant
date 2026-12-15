@@ -32,19 +32,26 @@ try {
   await page.waitForTimeout(400);
   assert.match(await inspector.innerText(), /直齿轮 1 ↔ 齿条 1 · 齿轮–齿条/, "应显示齿轮-齿条配对");
 
-  // 给齿轮旋转驱动，运行后齿轮自转并把运动传给齿条
-  await rows.nth(0).click();
-  await page.getByRole("button", { name: "旋转驱动", exact: true }).click();
-  await page.waitForTimeout(300);
-  assert.match(await inspector.innerText(), /旋转速度 °\/s/, "应出现旋转速度输入");
-  const gearRotBefore = await readNumber(4);
+  // 先记录初始值，再给齿轮旋转驱动（加驱动后会自动开始运动）
   await rows.nth(1).click();
   await page.waitForTimeout(200);
   const rackXBefore = await readNumber(0);
-  await page.getByRole("button", { name: "运行运动", exact: true }).click();
+  await rows.nth(0).click();
+  await page.waitForTimeout(200);
+  const gearRotBefore = await readNumber(4);
+  await page.getByRole("button", { name: "旋转驱动", exact: true }).click();
+  await page.waitForTimeout(300);
+  assert.match(await inspector.innerText(), /旋转速度 °\/s/, "应出现旋转速度输入");
+  assert.equal(
+    await page.getByRole("button", { name: "暂停运动", exact: true }).count(),
+    1,
+    "加驱动后应自动开始运动",
+  );
   await page.waitForTimeout(1200);
   await page.getByRole("button", { name: "暂停运动", exact: true }).click();
   await page.waitForTimeout(400);
+  await rows.nth(1).click();
+  await page.waitForTimeout(200);
   assert.match(await inspector.innerText(), /实际运动：平移/, "齿条应显示由配对传递来的平移运动");
   const rackXAfter = await readNumber(0);
   assert.ok(rackXAfter > rackXBefore + 2, `齿条应被齿轮带动（${rackXBefore} → ${rackXAfter}）`);
@@ -96,7 +103,8 @@ try {
   await page.waitForTimeout(400);
   assert.equal(await page.getByRole("alert").count(), 0, "反向同速后应一致无冲突");
 
-  // 刷新后配对、驱动都保留
+  // 暂停后刷新（自动运行中也要能保存设置）
+  await page.getByRole("button", { name: "暂停运动", exact: true }).click();
   await page.waitForTimeout(500);
   await page.reload({ waitUntil: "networkidle" });
   await page.waitForTimeout(1000);
