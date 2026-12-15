@@ -85,7 +85,7 @@ test("手写批改先要求逐字转写、潦草处标（？）、不得从字�
   assert.match(String(system), /纸上没写的步骤一律算未作答/);
 });
 
-test("零基础讲解要求：草稿写疑问或不会时要正面回答并从定义推出每个公式", async () => {
+test("零基础讲解要求：不管草稿写没写疑问都要讲清，公式从定义推出", async () => {
   calls.length = 0;
   const { checkKaoyanWork } = await import("../server/kaoyanQuiz.mjs");
   await checkKaoyanWork({
@@ -98,7 +98,8 @@ test("零基础讲解要求：草稿写疑问或不会时要正面回答并从�
   const body = JSON.parse(calls[0].init.body);
   const system = body.messages.find((m) => m.role === "system")?.content ?? "";
   assert.match(String(system), /零基础/);
-  assert.match(String(system), /先正面回答草稿里的疑问/);
+  assert.match(String(system), /无论草稿写了什么/);
+  assert.match(String(system), /即使学生做对了/);
   assert.match(String(system), /禁止只写「由某某公式得」/);
   assert.match(String(system), /期望线性性/);
 });
