@@ -1,0 +1,99 @@
+{
+  "capturedAt": "2026-12-15T01:42:46.733Z",
+  "note": "四足 12 路舵机实机 0 位快照：偏航 1-4 前后方向；第二级髋 5/7/9/11 放平；第三级膝 6/8/10/12 中位 120°、连杆内角 120°",
+  "servo": {
+    "layoutId": "quad",
+    "center": 120,
+    "channels": [
+      {
+        "id": 1,
+        "dir": 1,
+        "center": 120,
+        "legIndex": 0
+      },
+      {
+        "id": 5,
+        "dir": 1,
+        "center": 120,
+        "legIndex": 0
+      },
+      {
+        "id": 6,
+        "dir": 1,
+        "center": 120,
+        "legIndex": 0
+      },
+      {
+        "id": 2,
+        "dir": 1,
+        "center": 120,
+        "legIndex": 1
+      },
+      {
+        "id": 7,
+        "dir": 1,
+        "center": 120,
+        "legIndex": 1
+      },
+      {
+        "id": 8,
+        "dir": 1,
+        "center": 120,
+        "legIndex": 1
+      },
+      {
+        "id": 3,
+        "dir": 1,
+        "center": 120,
+        "legIndex": 2
+      },
+      {
+        "id": 9,
+        "dir": 1,
+        "center": 120,
+        "legIndex": 2
+      },
+      {
+        "id": 10,
+        "dir": 1,
+        "center": 120,
+        "legIndex": 2
+      },
+      {
+        "id": 4,
+        "dir": 1,
+        "center": 120,
+        "legIndex": 3
+      },
+      {
+        "id": 11,
+        "dir": 1,
+        "center": 120,
+        "legIndex": 3
+      },
+      {
+        "id": 12,
+        "dir": 1,
+        "center": 120,
+        "legIndex": 3
+      }
+    ],
+    "zeroPoses": {
+      "quad": [
+        0.7854,
+        0.3,
+        -0.1522,
+        -0.7854,
+        0.3,
+        -0.1522,
+        -0.7854,
+        0.3,
+        -0.1522,
+        0.7854,
+        0.3,
+        -0.1522
+      ]
+    }
+  },
+  "positionsNote": "保存时树莓派离线，未抓到实机实时位置；0 位以 servo 配置为准"
+}

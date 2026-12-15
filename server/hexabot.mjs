@@ -13,6 +13,7 @@ import { fileURLToPath } from "node:url";
 
 const PROJECT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const CONFIG_PATH = path.join(PROJECT_ROOT, ".local", "hexabot-pi.json");
+const DEFAULT_PROFILE_PATH = path.join(PROJECT_ROOT, "firmware", "hexabot", "default-profile.json");
 const DEFAULT_PI_PORT = 8770;
 const AGENT_TIMEOUT_MS = 5000;
 
@@ -64,6 +65,15 @@ function validPort(value) {
   return Number.isInteger(port) && port > 0 && port < 65536 ? port : DEFAULT_PI_PORT;
 }
 
+async function loadDefaultServoProfile() {
+  try {
+    const raw = JSON.parse(await fs.readFile(DEFAULT_PROFILE_PATH, "utf8"));
+    return raw?.servo && typeof raw.servo === "object" ? raw.servo : null;
+  } catch {
+    return null;
+  }
+}
+
 export async function readHexabotConfig() {
   if (cachedConfig) return cachedConfig;
   try {
@@ -71,10 +81,10 @@ export async function readHexabotConfig() {
     cachedConfig = {
       host: validHost(raw.host) || "",
       port: validPort(raw.port),
-      servo: raw.servo && typeof raw.servo === "object" ? raw.servo : null,
+      servo: raw.servo && typeof raw.servo === "object" ? raw.servo : await loadDefaultServoProfile(),
     };
   } catch {
-    cachedConfig = { host: "", port: DEFAULT_PI_PORT, servo: null };
+    cachedConfig = { host: "", port: DEFAULT_PI_PORT, servo: await loadDefaultServoProfile() };
   }
   return cachedConfig;
 }
