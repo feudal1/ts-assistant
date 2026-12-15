@@ -161,14 +161,14 @@ export function jointAngles(layoutId: HexabotLayoutId, channels: ServoChannel[],
   return values;
 }
 
-/** 默认 0 位：四足按实机照片的站立姿势（髋 0°、膝 +40°）作为模型零位；
+/** 默认 0 位：四足按实机零位（偏航前后、髋/膝连杆放平）作为模型零位；
  *  在页面上「当前姿态设为 0」会用实机当前姿势覆盖它。 */
 export const DEFAULT_ZERO_POSES: Partial<Record<HexabotLayoutId, number[]>> = {
   quad: [
-    [(45 * Math.PI) / 180, 0, (40 * Math.PI) / 180],   // 左前：偏航向前，膝下折
-    [(-45 * Math.PI) / 180, 0, (40 * Math.PI) / 180],  // 右前
-    [(-45 * Math.PI) / 180, 0, (40 * Math.PI) / 180],  // 左后
-    [(45 * Math.PI) / 180, 0, (40 * Math.PI) / 180],   // 右后
+    [0.7854, -0.3, 0.8994],   // 左前：偏航向前，髋/膝连杆放平
+    [-0.7854, -0.3, 0.8994],  // 右前
+    [-0.7854, -0.3, 0.8994],  // 左后
+    [0.7854, -0.3, 0.8994],   // 右后
   ].flat(),
 };
 

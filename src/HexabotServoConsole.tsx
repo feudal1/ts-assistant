@@ -24,7 +24,7 @@ import {
   type ServoPose,
 } from "./hexabotServo";
 
-const STORAGE_KEY = "hexabot-servo-v2";
+const STORAGE_KEY = "hexabot-servo-v3";
 const DEFAULT_PI_HOST = "192.168.1.15";
 const DEFAULT_PI_PORT = 8770;
 const POLL_MS = 3000;
