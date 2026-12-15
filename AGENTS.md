@@ -26,6 +26,7 @@
 
 - 菜单「DeepSeek Harness」= 本机 `dsh web`，入口固定 `http://127.0.0.1:3080/`。拉起统一走 `server/dshWebGateway.mjs`（菜单接口 `POST /api/dsh-web` 的 `ensureDshWeb` 和开机脚本都调它）：网关自己起 `dsh web --host 127.0.0.1 --port 3081 --public-url http://127.0.0.1:3080/`（对每个网卡 IP 传 `--trusted-host <ip>:3080`），再在 `0.0.0.0:3080` 做反代。
 - 为什么要反代：dsh 的启动 token 每个进程随机，且拒绝绑 0.0.0.0（防止把 RCE 暴露到全网）。反代对「无 cookie 访问 `/`」302 到本次 token 链接，由 dsh 换 cookie（签名 secret 持久化在 Harness home，dsh 重启不掉）；cookie 失效的导航 401 也会自动再跳一次。所以手机/平板存 `http://<本机IP>:3080/`（本机 192.168.1.230）每次开机都能直接进，不用换链接。WebSocket `/api/remote.mux` 按原握手透传，`/api` 的 Host/Origin 不改写（靠 `--trusted-host` 过 dsh 的浏览器信任围栏）。
+- 从外站（如 `https://feudal.ifree.page/` 的按钮）点进来时，「token → cookie」的 303 是跨站导航，dsh 的 `SameSite=Strict` cookie 不会被紧跟的 `/` 请求带上，会 302/303 死循环（`ERR_TOO_MANY_REDIRECTS`）。反代把这次 303 换成一个带着 `Set-Cookie` 的同源落地页，再由页面 `location.replace("/")` 自跳，cookie 就是同站带上；token 本身过期时给一个 1.5 秒后自动重进的提示页，不再循环。
 - **安全**：反代后同网段任何人都能操作这个 AI（2026-12-14 用户明确选择免 token 直开），不可信网络里别开着。
 - 开机：`start-on-boot.ps1` 的 `Start-DshWeb` 起网关（走完 302→303→200 才算 ready，写 `boot-status.log` 的「dsh-web ready at …」）；网关守护 dsh，崩了 3 秒重启，3080 已被占用则不重复起。防火墙规则「dsh-web lan tcp 3080」放行 TCP 3080。
 - 日志：`.local/dsh-web-gateway.log`（网关、重启、trusted-host 列表）、`%USERPROFILE%\Documents\Default Project\deepseek-harness\dsh-web.log`（dsh 本体输出与 token 行）。手动起/重启：`node server\dshWebGateway.mjs`。

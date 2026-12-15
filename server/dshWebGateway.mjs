@@ -231,6 +231,7 @@ const server = http.createServer((req, res) => {
   const host = req.headers.host || `127.0.0.1:${PUBLIC_PORT}`;
   const url = new URL(req.url || "/", `http://${host}`);
   const hasCookie = /(?:^|;\s*)dsh-auth-/.test(req.headers.cookie || "");
+  const isRootTokenRequest = req.method === "GET" && url.pathname === "/" && url.searchParams.has("token");
   // 第一次（或 cookie 失效后）进站：先去换本次进程的 token，再回 cookie 会话。
   if (req.method === "GET" && url.pathname === "/" && !url.searchParams.has("token") && !hasCookie) {
     redirectToToken(res);
@@ -242,7 +243,30 @@ const server = http.createServer((req, res) => {
       // cookie 是上一进程的 → dsh 回 401；导航请求换成 token 跳转。
       if (up.statusCode === 401 && isHtmlNavigation(req)) {
         up.resume();
+        if (isRootTokenRequest) {
+          // token 本身也失效（dsh 刚重启换了新 token）——别重定向成死循环，给个能自己刷新的提示页。
+          res.writeHead(401, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" });
+          res.end(
+            '<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>DeepSeek Harness</title></head><body style="font-family:system-ui;padding:24px"><p>登录链接已过期（DeepSeek Harness 刚重启）。</p><p><a href="/">点这里重新进入</a></p><script>setTimeout(function(){location.replace("/");},1500)</script></body></html>',
+          );
+          return;
+        }
         redirectToToken(res);
+        return;
+      }
+      // 从外站（如 https://feudal.ifree.page/ 的按钮）点进来时，「token → cookie」的 303 属于
+      // 跨站导航，dsh 的 SameSite=Strict cookie 不会被紧跟着的 "/" 请求带上 → 302/303 死循环
+      // （浏览器报 ERR_TOO_MANY_REDIRECTS）。这里把这次 303 改成同源小页（带着 Set-Cookie 返回），
+      // 再由页面自己 location.replace("/")：这次跳转是同站发起的，cookie 正常带上。
+      if (isRootTokenRequest && up.statusCode === 303) {
+        const setCookie = up.headers["set-cookie"];
+        up.resume();
+        const headers = { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" };
+        if (setCookie) headers["set-cookie"] = setCookie;
+        res.writeHead(200, headers);
+        res.end(
+          '<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta http-equiv="refresh" content="0;url=/"><title>DeepSeek Harness</title></head><body><script>location.replace("/")</script><noscript><a href="/">打开 DeepSeek Harness</a></noscript></body></html>',
+        );
         return;
       }
       res.writeHead(up.statusCode || 502, up.headers);
