@@ -14,6 +14,7 @@ export const PAGE_ICON_FILE_BY_TAB: Record<RootTab, string> = {
   modelingWorkflow: "chr_1005.png", // 富士奇迹
   chili3d: "chr_1006.png", // 小栗帽
   feudal3d: "chr_1008.png", // 伏特加
+  mechAssembly: "chr_1008.png", // 伏特加（复用：机械组合建模）
   simpleRobot: "chr_1009.png", // 大和赤骥
   radarTeach: "chr_1010.png", // 大树快车
   kancolleFleet: "kancolle-anchor.svg", // 舰C锚图标

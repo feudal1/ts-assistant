@@ -63,6 +63,7 @@ const ModelingWorkflowPage = lazy(() => import("./ModelingWorkflowPage"));
 const InsertMachinePage = lazy(() => import("./InsertMachinePage"));
 const Chili3dPage = lazy(() => import("./Chili3dPage"));
 const Feudal3dPage = lazy(() => import("./Feudal3dPage"));
+const MechAssemblyPage = lazy(() => import("./MechAssemblyPage"));
 const SimpleRobotPage = lazy(() => import("./SimpleRobotPage"));
 const RadarTeachPage = lazy(() => import("./RadarTeachPage"));
 const KancolleFleetPage = lazy(() => import("./KancolleFleetPage"));
@@ -436,6 +437,7 @@ export default function App() {
   const isFeudal3dTab = tab === "feudal3d";
   const isRadarTeachTab = tab === "radarTeach";
   const isHexabotTab = tab === "hexabot";
+  const isMechAssemblyTab = tab === "mechAssembly";
   const isFeudalWorldTab = tab === "feudalworld";
   const isSketchTab = tab === "sketch";
   const isKagurataisenTab = tab === "kagurataisen";
@@ -534,6 +536,8 @@ export default function App() {
           ? "root-main root-main--radar-teach-tab"
           : isHexabotTab
             ? "root-main root-main--hexabot-tab"
+          : isMechAssemblyTab
+            ? "root-main root-main--mech-assembly-tab"
           : isFeudalWorldTab
             ? "root-main root-main--endfield-tab"
             : isSketchTab
@@ -581,6 +585,8 @@ export default function App() {
       <Chili3dPage />
     ) : tab === "feudal3d" ? (
       <Feudal3dPage />
+    ) : tab === "mechAssembly" ? (
+      <MechAssemblyPage />
     ) : tab === "simpleRobot" ? (
       <SimpleRobotPage />
     ) : tab === "radarTeach" ? (
