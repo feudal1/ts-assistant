@@ -11,17 +11,34 @@ import {
 import { Canvas, type ThreeEvent } from "@react-three/fiber";
 import { GizmoHelper, GizmoViewport, Grid, OrbitControls, TransformControls } from "@react-three/drei";
 import * as THREE from "three";
-import { STLExporter } from "three-stdlib";
+import { mergeBufferGeometries, STLExporter } from "three-stdlib";
 import { readScopedLocal, writeScopedLocal } from "./instanceScope";
 
 /**
- * 机械组合建模：用基础零件拼装装配体。
+ * 机械组合建模：用机械基础零件（紧固件、传动件、支承导向件等）拼装装配体。
  * 零件位置单位为毫米，Y 轴向上，地面网格在 y=0 平面。
  */
 
 type Vec3 = [number, number, number];
 
-type PartType = "box" | "cylinder" | "sphere" | "cone" | "torus" | "gear" | "shaft" | "washer" | "bracket";
+type PartType =
+  | "hexBolt"
+  | "hexNut"
+  | "washer"
+  | "spurGear"
+  | "rack"
+  | "pulley"
+  | "coupling"
+  | "shaft"
+  | "parallelKey"
+  | "dowelPin"
+  | "bearing"
+  | "linearRail"
+  | "linearCarriage"
+  | "flange"
+  | "bracket"
+  | "spring"
+  | "motor";
 type NodeKind = "part" | "group";
 type TransformMode = "translate" | "rotate" | "scale";
 
@@ -47,23 +64,121 @@ const STORAGE_KEY = "mech-assembly-scene-v1";
 const SCENE_KIND = "mech-assembly.scene";
 const ROTATION_SNAP_DEG = 15;
 
-const PART_ORDER: PartType[] = ["box", "cylinder", "sphere", "cone", "torus", "gear", "shaft", "washer", "bracket"];
+const PART_ORDER: PartType[] = [
+  "hexBolt",
+  "hexNut",
+  "washer",
+  "spurGear",
+  "rack",
+  "pulley",
+  "coupling",
+  "shaft",
+  "parallelKey",
+  "dowelPin",
+  "bearing",
+  "linearRail",
+  "linearCarriage",
+  "flange",
+  "bracket",
+  "spring",
+  "motor",
+];
 
-const PART_META: Record<PartType, { label: string; color: string }> = {
-  box: { label: "方块", color: "#8ea3b9" },
-  cylinder: { label: "圆柱", color: "#93a8bd" },
-  sphere: { label: "球", color: "#8aa6c4" },
-  cone: { label: "圆锥", color: "#9aacbd" },
-  torus: { label: "圆环", color: "#b5a06a" },
-  gear: { label: "齿轮", color: "#c2a65c" },
-  shaft: { label: "轴", color: "#b3bfca" },
-  washer: { label: "垫片", color: "#b5a06a" },
-  bracket: { label: "L 型支架", color: "#8b9bab" },
+const PART_META: Record<PartType, { label: string; spec: string; color: string }> = {
+  hexBolt: { label: "六角螺栓", spec: "M10×30", color: "#98a7b6" },
+  hexNut: { label: "六角螺母", spec: "M10", color: "#8b9aaa" },
+  washer: { label: "平垫圈", spec: "M10", color: "#b5a06a" },
+  spurGear: { label: "直齿轮", spec: "m2 · z14", color: "#c2a65c" },
+  rack: { label: "齿条", spec: "m2 · 60", color: "#b59f63" },
+  pulley: { label: "带轮", spec: "Ø50 · V 带", color: "#c7a85e" },
+  coupling: { label: "联轴器", spec: "Ø44 法兰式", color: "#8fa0b1" },
+  shaft: { label: "传动轴", spec: "Ø10×70", color: "#b3bfca" },
+  parallelKey: { label: "平键", spec: "8×7×36", color: "#a28f5e" },
+  dowelPin: { label: "圆柱销", spec: "Ø6×24", color: "#a7b4c0" },
+  bearing: { label: "深沟球轴承", spec: "6204 近似", color: "#a9b6c4" },
+  linearRail: { label: "直线导轨", spec: "120×24", color: "#9aa8b6" },
+  linearCarriage: { label: "滑块", spec: "46×54", color: "#8395a5" },
+  flange: { label: "法兰盘", spec: "Ø60 · 6 孔", color: "#94a3b2" },
+  bracket: { label: "L 型支架", spec: "30×25×18", color: "#8b9bab" },
+  spring: { label: "压缩弹簧", spec: "Ø24×44", color: "#7f8fa0" },
+  motor: { label: "电机", spec: "Ø44 机身", color: "#7d92a5" },
+};
+
+/** 旧版几何零件（方块/圆柱/球…）场景的兼容映射。 */
+const LEGACY_PART_TYPES: Record<string, PartType> = {
+  box: "flange",
+  cylinder: "shaft",
+  sphere: "bearing",
+  cone: "dowelPin",
+  torus: "washer",
+  gear: "spurGear",
 };
 
 const TAU = Math.PI * 2;
 
-function makeGearGeometry(): THREE.BufferGeometry {
+function mergePartGeometries(parts: THREE.BufferGeometry[]): THREE.BufferGeometry {
+  const prepared = parts.map((part) => (part.index ? part.toNonIndexed() : part));
+  const merged = mergeBufferGeometries(prepared);
+  if (!merged) throw new Error("机械零件几何体合并失败");
+  return merged;
+}
+
+/** 2D 轮廓沿厚度方向挤出成沿 Y 轴的实体（机械零件的常见朝向）。 */
+function extrudeAlongY(shape: THREE.Shape, thickness: number): THREE.BufferGeometry {
+  const geometry = new THREE.ExtrudeGeometry(shape, {
+    depth: thickness,
+    bevelEnabled: false,
+    curveSegments: 40,
+  });
+  geometry.translate(0, 0, -thickness / 2);
+  geometry.rotateX(-Math.PI / 2);
+  return geometry;
+}
+
+function makeRingGeometry(outer: number, inner: number, thickness: number): THREE.BufferGeometry {
+  const shape = new THREE.Shape();
+  shape.absarc(0, 0, outer, 0, TAU, false);
+  const hole = new THREE.Path();
+  hole.absarc(0, 0, inner, 0, TAU, true);
+  shape.holes.push(hole);
+  return extrudeAlongY(shape, thickness);
+}
+
+function makeHexBoltGeometry(): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [];
+  const head = new THREE.CylinderGeometry(9.3, 9.3, 6, 6);
+  head.translate(0, 15, 0);
+  parts.push(head);
+  const shank = new THREE.CylinderGeometry(5, 5, 30, 28);
+  shank.translate(0, -3, 0);
+  parts.push(shank);
+  // 螺纹段：几圈略大的细圆盘，看起来有牙纹
+  for (let i = 0; i < 6; i += 1) {
+    const ridge = new THREE.CylinderGeometry(5.55, 5.55, 1.1, 20);
+    ridge.translate(0, -16.5 + i * 2.2, 0);
+    parts.push(ridge);
+  }
+  return mergePartGeometries(parts);
+}
+
+function makeHexNutGeometry(): THREE.BufferGeometry {
+  const shape = new THREE.Shape();
+  const radius = 9.3;
+  for (let i = 0; i < 6; i += 1) {
+    const angle = (i / 6) * TAU + Math.PI / 6;
+    const x = Math.cos(angle) * radius;
+    const y = Math.sin(angle) * radius;
+    if (i === 0) shape.moveTo(x, y);
+    else shape.lineTo(x, y);
+  }
+  shape.closePath();
+  const hole = new THREE.Path();
+  hole.absarc(0, 0, 5.2, 0, TAU, true);
+  shape.holes.push(hole);
+  return extrudeAlongY(shape, 8.2);
+}
+
+function makeSpurGearGeometry(): THREE.BufferGeometry {
   const teeth = 14;
   const rootR = 13;
   const tipR = 17;
@@ -88,30 +203,136 @@ function makeGearGeometry(): THREE.BufferGeometry {
   const hole = new THREE.Path();
   hole.absarc(0, 0, bore, 0, TAU, true);
   shape.holes.push(hole);
-  const geometry = new THREE.ExtrudeGeometry(shape, {
-    depth: thickness,
-    bevelEnabled: false,
-    curveSegments: 24,
-  });
-  geometry.translate(0, 0, -thickness / 2);
-  geometry.rotateX(-Math.PI / 2);
+  const body = extrudeAlongY(shape, thickness);
+  const hub = makeRingGeometry(9.5, bore, 11);
+  return mergePartGeometries([body, hub]);
+}
+
+function makeRackGeometry(): THREE.BufferGeometry {
+  const halfLength = 30;
+  const baseY = 7;
+  const toothHeight = 5;
+  const shape = new THREE.Shape();
+  shape.moveTo(-halfLength, 0);
+  shape.lineTo(halfLength, 0);
+  shape.lineTo(halfLength, baseY);
+  const centers = [-24, -16, -8, 0, 8, 16, 24];
+  for (let i = centers.length - 1; i >= 0; i -= 1) {
+    const center = centers[i];
+    shape.lineTo(center + 3, baseY);
+    shape.lineTo(center + 2, baseY + toothHeight);
+    shape.lineTo(center - 2, baseY + toothHeight);
+    shape.lineTo(center - 3, baseY);
+  }
+  shape.lineTo(-halfLength, baseY);
+  shape.closePath();
+  const geometry = new THREE.ExtrudeGeometry(shape, { depth: 12, bevelEnabled: false });
+  geometry.translate(0, 0, -6);
   return geometry;
 }
 
-function makeRingGeometry(outer: number, inner: number, thickness: number): THREE.BufferGeometry {
+function makePulleyGeometry(): THREE.BufferGeometry {
+  const profile: Array<[number, number]> = [
+    [6, -10],
+    [12, -10],
+    [12, -8],
+    [25, -8],
+    [25, -4],
+    [21, 0],
+    [25, 4],
+    [25, 8],
+    [12, 8],
+    [12, 10],
+    [6, 10],
+    [6, -10],
+  ];
+  const points = profile.map(([radius, y]) => new THREE.Vector2(radius, y));
+  return new THREE.LatheGeometry(points, 48);
+}
+
+function makeCouplingGeometry(): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [];
+  for (const side of [-1, 1]) {
+    const flange = new THREE.CylinderGeometry(22, 22, 8, 40);
+    flange.translate(0, side * 4, 0);
+    parts.push(flange);
+    const hub = new THREE.CylinderGeometry(11, 11, 22, 32);
+    hub.translate(0, side * 17, 0);
+    parts.push(hub);
+  }
+  for (let i = 0; i < 6; i += 1) {
+    const angle = (i / 6) * TAU;
+    const bolt = new THREE.CylinderGeometry(2.6, 2.6, 26, 12);
+    bolt.translate(Math.cos(angle) * 16, 0, Math.sin(angle) * 16);
+    parts.push(bolt);
+  }
+  return mergePartGeometries(parts);
+}
+
+function makeBearingGeometry(): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [makeRingGeometry(22, 17, 7), makeRingGeometry(11, 5, 7)];
+  for (let i = 0; i < 8; i += 1) {
+    const angle = (i / 8) * TAU;
+    const ball = new THREE.SphereGeometry(3, 16, 12);
+    ball.translate(Math.cos(angle) * 14, 0, Math.sin(angle) * 14);
+    parts.push(ball);
+  }
+  return mergePartGeometries(parts);
+}
+
+function makeLinearRailGeometry(): THREE.BufferGeometry {
+  const base = new THREE.BoxGeometry(120, 8, 24);
+  base.translate(0, -3, 0);
+  const ridge = new THREE.BoxGeometry(120, 6, 12);
+  ridge.translate(0, 4, 0);
+  return mergePartGeometries([base, ridge]);
+}
+
+function makeLinearCarriageGeometry(): THREE.BufferGeometry {
+  const body = new THREE.BoxGeometry(36, 20, 44);
+  body.translate(0, -3, 0);
+  const top = new THREE.BoxGeometry(46, 6, 54);
+  top.translate(0, 10, 0);
+  return mergePartGeometries([body, top]);
+}
+
+function makeFlangeGeometry(): THREE.BufferGeometry {
   const shape = new THREE.Shape();
-  shape.absarc(0, 0, outer, 0, TAU, false);
-  const hole = new THREE.Path();
-  hole.absarc(0, 0, inner, 0, TAU, true);
-  shape.holes.push(hole);
-  const geometry = new THREE.ExtrudeGeometry(shape, {
-    depth: thickness,
-    bevelEnabled: false,
-    curveSegments: 40,
-  });
-  geometry.translate(0, 0, -thickness / 2);
-  geometry.rotateX(-Math.PI / 2);
-  return geometry;
+  shape.absarc(0, 0, 30, 0, TAU, false);
+  const bore = new THREE.Path();
+  bore.absarc(0, 0, 12, 0, TAU, true);
+  shape.holes.push(bore);
+  for (let i = 0; i < 6; i += 1) {
+    const angle = (i / 6) * TAU;
+    const hole = new THREE.Path();
+    hole.absarc(Math.cos(angle) * 22, Math.sin(angle) * 22, 3.5, 0, TAU, true);
+    shape.holes.push(hole);
+  }
+  return extrudeAlongY(shape, 8);
+}
+
+function makeMotorGeometry(): THREE.BufferGeometry {
+  const body = new THREE.CylinderGeometry(22, 22, 50, 40);
+  const shaft = new THREE.CylinderGeometry(4.5, 4.5, 20, 20);
+  shaft.translate(0, 35, 0);
+  const base = new THREE.BoxGeometry(52, 8, 48);
+  base.translate(0, -29, 0);
+  return mergePartGeometries([body, shaft, base]);
+}
+
+class HelixCurve extends THREE.Curve<THREE.Vector3> {
+  constructor(private readonly radius: number, private readonly turns: number, private readonly height: number) {
+    super();
+  }
+
+  getPoint(t: number, target = new THREE.Vector3()): THREE.Vector3 {
+    const angle = t * this.turns * TAU;
+    return target.set(Math.cos(angle) * this.radius, (t - 0.5) * this.height, Math.sin(angle) * this.radius);
+  }
+}
+
+function makeSpringGeometry(): THREE.BufferGeometry {
+  return new THREE.TubeGeometry(new HelixCurve(12, 5, 44), 280, 1.6, 8, false);
 }
 
 function makeBracketGeometry(): THREE.BufferGeometry {
@@ -127,33 +348,45 @@ function makeBracketGeometry(): THREE.BufferGeometry {
     depth: 18,
     bevelEnabled: false,
   });
-  geometry.center();
   return geometry;
 }
 
 function makePartGeometry(type: PartType): THREE.BufferGeometry {
   switch (type) {
-    case "box":
-      return new THREE.BoxGeometry(26, 26, 26);
-    case "cylinder":
-      return new THREE.CylinderGeometry(13, 13, 26, 36);
-    case "sphere":
-      return new THREE.SphereGeometry(15, 26, 16);
-    case "cone":
-      return new THREE.ConeGeometry(13, 26, 36);
-    case "torus": {
-      const geometry = new THREE.TorusGeometry(15, 4.5, 14, 32);
-      geometry.rotateX(Math.PI / 2);
-      return geometry;
-    }
-    case "gear":
-      return makeGearGeometry();
-    case "shaft":
-      return new THREE.CylinderGeometry(4, 4, 64, 24);
+    case "hexBolt":
+      return makeHexBoltGeometry();
+    case "hexNut":
+      return makeHexNutGeometry();
     case "washer":
       return makeRingGeometry(10, 5, 2.6);
+    case "spurGear":
+      return makeSpurGearGeometry();
+    case "rack":
+      return makeRackGeometry();
+    case "pulley":
+      return makePulleyGeometry();
+    case "coupling":
+      return makeCouplingGeometry();
+    case "shaft":
+      return new THREE.CylinderGeometry(5, 5, 70, 28);
+    case "parallelKey":
+      return new THREE.BoxGeometry(36, 7, 9);
+    case "dowelPin":
+      return new THREE.CylinderGeometry(3, 3, 24, 24);
+    case "bearing":
+      return makeBearingGeometry();
+    case "linearRail":
+      return makeLinearRailGeometry();
+    case "linearCarriage":
+      return makeLinearCarriageGeometry();
+    case "flange":
+      return makeFlangeGeometry();
     case "bracket":
       return makeBracketGeometry();
+    case "spring":
+      return makeSpringGeometry();
+    case "motor":
+      return makeMotorGeometry();
   }
 }
 
@@ -163,6 +396,7 @@ function partGeometry(type: PartType): THREE.BufferGeometry {
   let geometry = geometryCache.get(type);
   if (!geometry) {
     geometry = makePartGeometry(type);
+    geometry.center();
     geometry.computeBoundingBox();
     geometryCache.set(type, geometry);
   }
@@ -223,12 +457,13 @@ function sanitizeNodes(raw: unknown): SceneNode[] | null {
     const id = typeof record.id === "string" && record.id.length > 0 ? record.id : newId();
     if (seenIds.has(id)) continue;
     seenIds.add(id);
-    const type: PartType | undefined =
-      kind === "part"
-        ? typeof record.type === "string" && record.type in PART_META
-          ? (record.type as PartType)
-          : "box"
-        : undefined;
+    let type: PartType | undefined;
+    if (kind === "part") {
+      const rawType = typeof record.type === "string" ? record.type : "";
+      if (rawType in PART_META) type = rawType as PartType;
+      else if (rawType in LEGACY_PART_TYPES) type = LEGACY_PART_TYPES[rawType];
+      else type = "hexBolt";
+    }
     nodes.push({
       id,
       kind,
@@ -270,6 +505,11 @@ function sanitizeNodes(raw: unknown): SceneNode[] | null {
       }
       current = parent;
     }
+  }
+  const usedNames = new Set<string>();
+  for (const node of nodes) {
+    if (usedNames.has(node.name)) node.name = uniqueName(usedNames, node.kind, node.type);
+    else usedNames.add(node.name);
   }
   return nodes;
 }
@@ -318,6 +558,67 @@ function decomposeMatrix(matrix: THREE.Matrix4): { position: Vec3; rotation: Vec
   };
 }
 
+/** 节点子树在世界坐标下的包围盒（含装配组变换）。 */
+function nodeWorldBox(node: SceneNode, nodes: SceneNode[], parentMatrix = new THREE.Matrix4()): THREE.Box3 | null {
+  const matrix = parentMatrix.clone().multiply(localMatrix(node));
+  const box = new THREE.Box3();
+  let hasGeometry = false;
+  if (node.kind === "part" && node.type) {
+    const geometry = partGeometry(node.type);
+    if (!geometry.boundingBox) geometry.computeBoundingBox();
+    if (geometry.boundingBox) {
+      box.union(geometry.boundingBox.clone().applyMatrix4(matrix));
+      hasGeometry = true;
+    }
+  }
+  for (const child of nodes) {
+    if (child.parentId !== node.id) continue;
+    const childBox = nodeWorldBox(child, nodes, matrix);
+    if (childBox) {
+      box.union(childBox);
+      hasGeometry = true;
+    }
+  }
+  return hasGeometry ? box : null;
+}
+
+/** 找一块避开已有根节点的空地放置新零件（按到原点的远近逐圈试）。 */
+function findFreePlacement(type: PartType, nodes: SceneNode[]): Vec3 {
+  const geometry = partGeometry(type);
+  if (!geometry.boundingBox) geometry.computeBoundingBox();
+  const bounds = geometry.boundingBox;
+  const halfX = bounds ? (bounds.max.x - bounds.min.x) / 2 : 15;
+  const halfZ = bounds ? (bounds.max.z - bounds.min.z) / 2 : 15;
+  const restY = bounds ? -bounds.min.y : 15;
+  const obstacles: Array<{ minX: number; maxX: number; minZ: number; maxZ: number }> = [];
+  for (const node of nodes) {
+    if (node.parentId !== null) continue;
+    const box = nodeWorldBox(node, nodes);
+    if (box) obstacles.push({ minX: box.min.x, maxX: box.max.x, minZ: box.min.z, maxZ: box.max.z });
+  }
+  const margin = 8;
+  const step = 100;
+  const isFree = (x: number, z: number) =>
+    obstacles.every(
+      (box) =>
+        x + halfX + margin <= box.minX ||
+        x - halfX - margin >= box.maxX ||
+        z + halfZ + margin <= box.minZ ||
+        z - halfZ - margin >= box.maxZ,
+    );
+  for (let ring = 0; ring < 40; ring += 1) {
+    for (let dz = -ring; dz <= ring; dz += 1) {
+      for (let dx = -ring; dx <= ring; dx += 1) {
+        if (Math.max(Math.abs(dx), Math.abs(dz)) !== ring) continue;
+        const x = dx * step;
+        const z = dz * step;
+        if (isFree(x, z)) return [x, round(restY), z];
+      }
+    }
+  }
+  return [0, round(restY), 0];
+}
+
 /** 左侧场景树用的递归行渲染数据 */
 interface SceneTreeProps {
   childrenByParent: Map<string | null, SceneNode[]>;
@@ -333,7 +634,7 @@ interface SceneNodeViewProps extends SceneTreeProps {
 }
 
 function SceneNodeView({ node, childrenByParent, highlightIds, registerObject, isGizmoBusy, onSelect, onHoverPart }: SceneNodeViewProps) {
-  const part = node.kind === "part" ? node.type ?? "box" : null;
+  const part = node.kind === "part" ? node.type ?? "hexBolt" : null;
   const highlight = highlightIds.has(node.id);
   const children = childrenByParent.get(node.id) ?? [];
   const setObjectRef = useCallback(
@@ -569,10 +870,6 @@ export default function MechAssemblyPage() {
   };
 
   const addPart = (type: PartType) => {
-    const geometry = partGeometry(type);
-    const bounds = geometry.boundingBox;
-    const bottom = bounds ? bounds.min.y : -13;
-    const rootCount = childrenByParent.get(null)?.length ?? 0;
     const id = newId();
     const used = new Set(nodes.map((node) => node.name));
     const node: SceneNode = {
@@ -580,7 +877,7 @@ export default function MechAssemblyPage() {
       kind: "part",
       type,
       name: uniqueName(used, "part", type),
-      position: [((rootCount % 4) - 1.5) * 38, -bottom, Math.floor(rootCount / 4) * 38],
+      position: findFreePlacement(type, nodes),
       rotation: [0, 0, 0],
       scale: [1, 1, 1],
       parentId: null,
@@ -959,7 +1256,14 @@ export default function MechAssemblyPage() {
           <h3 style={panelTitleStyle}>零件库（点击添加）</h3>
           <div style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: 6 }}>
             {PART_ORDER.map((type) => (
-              <button key={type} type="button" className="mech-part-button" onClick={() => addPart(type)} style={partButtonStyle}>
+              <button
+                key={type}
+                type="button"
+                className="mech-part-button"
+                title={`${PART_META[type].label} · ${PART_META[type].spec}`}
+                onClick={() => addPart(type)}
+                style={partButtonStyle}
+              >
                 <span
                   style={{
                     width: 12,
@@ -1091,7 +1395,11 @@ export default function MechAssemblyPage() {
                 />
                 <strong style={{ fontSize: 13, color: "#1d2129" }}>{selectedNode.name}</strong>
                 <span className="toolbar-muted" style={{ fontSize: 11 }}>
-                  {selectedNode.kind === "group" ? "装配组" : selectedNode.type ? PART_META[selectedNode.type].label : ""}
+                  {selectedNode.kind === "group"
+                    ? "装配组"
+                    : selectedNode.type
+                      ? `${PART_META[selectedNode.type].label} · ${PART_META[selectedNode.type].spec}`
+                      : ""}
                 </span>
               </div>
               <Vec3Fields

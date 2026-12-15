@@ -13,7 +13,10 @@ try {
 
   await page.goto(`${origin}/mech-assembly`, { waitUntil: "networkidle" });
   await page.getByRole("button", { name: "移动", exact: true }).waitFor({ timeout: 15000 });
-  assert.equal(await page.locator(".mech-part-button").count(), 9, "零件库应有 9 种基础零件");
+  assert.equal(await page.locator(".mech-part-button").count(), 17, "零件库应有 17 种机械基础零件");
+  for (const label of ["六角螺栓", "六角螺母", "深沟球轴承", "直齿轮", "联轴器", "直线导轨", "滑块", "压缩弹簧", "电机"]) {
+    assert.ok(await page.getByRole("button", { name: label, exact: true }).count(), `零件库缺少机械零件「${label}」`);
+  }
 
   const addPart = async (label) => {
     await page.getByRole("button", { name: label, exact: true }).first().click();
@@ -22,10 +25,14 @@ try {
   const rows = page.locator(".mech-scene-row");
   const inspectorInputs = page.locator("aside").last().locator("input");
 
-  await addPart("方块");
-  await addPart("圆柱");
-  await addPart("齿轮");
-  assert.deepEqual(await rows.allInnerTexts(), ["方块 1", "圆柱 1", "齿轮 1"], "添加的零件应出现在场景列表");
+  await addPart("六角螺栓");
+  await addPart("六角螺母");
+  await addPart("直齿轮");
+  assert.deepEqual(
+    await rows.allInnerTexts(),
+    ["六角螺栓 1", "六角螺母 1", "直齿轮 1"],
+    "添加的机械零件应出现在场景列表",
+  );
 
   // 选中齿轮，数值改位置
   await rows.nth(2).click();
@@ -40,7 +47,11 @@ try {
   // 自动保存后刷新仍在
   await page.reload({ waitUntil: "networkidle" });
   await page.waitForTimeout(1000);
-  assert.deepEqual(await rows.allInnerTexts(), ["方块 1", "圆柱 1", "齿轮 1"], "刷新后场景应自动恢复");
+  assert.deepEqual(
+    await rows.allInnerTexts(),
+    ["六角螺栓 1", "六角螺母 1", "直齿轮 1"],
+    "刷新后场景应自动恢复",
+  );
   await rows.nth(2).click();
   await page.waitForTimeout(300);
   assert.equal(await inspectorInputs.nth(0).inputValue(), "60", "修改过的位置应自动保存");
@@ -48,10 +59,18 @@ try {
   // Ctrl+D 复制，Delete 删除选中副本
   await page.keyboard.press("Control+d");
   await page.waitForTimeout(400);
-  assert.deepEqual(await rows.allInnerTexts(), ["方块 1", "圆柱 1", "齿轮 1", "齿轮 2"], "Ctrl+D 应复制选中零件");
+  assert.deepEqual(
+    await rows.allInnerTexts(),
+    ["六角螺栓 1", "六角螺母 1", "直齿轮 1", "直齿轮 2"],
+    "Ctrl+D 应复制选中零件",
+  );
   await page.keyboard.press("Delete");
   await page.waitForTimeout(400);
-  assert.deepEqual(await rows.allInnerTexts(), ["方块 1", "圆柱 1", "齿轮 1"], "Delete 应删除选中零件");
+  assert.deepEqual(
+    await rows.allInnerTexts(),
+    ["六角螺栓 1", "六角螺母 1", "直齿轮 1"],
+    "Delete 应删除选中零件",
+  );
 
   // 多选打组、解组
   await rows.nth(0).click();
@@ -60,7 +79,10 @@ try {
   await page.waitForTimeout(500);
   const grouped = await rows.allInnerTexts();
   assert.ok(grouped.includes("装配组 1"), "多选后应能打组");
-  assert.ok(grouped.includes("方块 1") && grouped.includes("圆柱 1"), "组内零件仍应显示在树里");
+  assert.ok(
+    grouped.includes("六角螺栓 1") && grouped.includes("六角螺母 1"),
+    "组内零件仍应显示在树里",
+  );
   await page.getByRole("button", { name: "解组", exact: true }).click();
   await page.waitForTimeout(500);
   assert.ok(!(await rows.allInnerTexts()).includes("装配组 1"), "解组后装配组行应消失");
@@ -91,7 +113,11 @@ try {
   assert.equal(await rows.count(), 0, "清空后场景应为空");
   await page.locator('input[type="file"]').setInputFiles(jsonPath);
   await page.waitForTimeout(600);
-  assert.deepEqual(await rows.allInnerTexts(), ["方块 1", "圆柱 1", "齿轮 1"], "导入 JSON 应恢复场景");
+  assert.deepEqual(
+    await rows.allInnerTexts(),
+    ["六角螺栓 1", "六角螺母 1", "直齿轮 1"],
+    "导入 JSON 应恢复场景",
+  );
 
   // 导出 STL
   const [stlDownload] = await Promise.all([
@@ -108,7 +134,7 @@ try {
   await mkdir(".local", { recursive: true });
   await page.screenshot({ path: ".local/mech-assembly-check.png" });
   assert.deepEqual(errors, [], "页面不应有运行时异常");
-  console.log(`mech assembly ui ok: parts=9, triangles=${triangles}`);
+  console.log(`mech assembly ui ok: parts=17, triangles=${triangles}`);
 } finally {
   await browser.close();
 }
