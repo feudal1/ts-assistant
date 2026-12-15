@@ -9,8 +9,21 @@ import { toPng, getFontEmbedCSS } from "html-to-image";
 import MathText from "./MathText";
 import KaoyanInkCanvas, { INK_COLOR, type InkDoc, type InkImage, type InkStroke } from "./KaoyanInkCanvas";
 import { fetchChatApi, isCapacitorNative, nativeProbeTimeout, nativeServerReachable } from "./chatProxyUrl";
-import { directCheckKaoyanWork, hasDirectConfig } from "./kaoyanDirectGenerate";
+import {
+  directAnnotateKaoyanPaper,
+  directCheckKaoyanWork,
+  directExplainKaoyanWork,
+  hasDirectConfig,
+} from "./kaoyanDirectGenerate";
 import { resolveChoiceKey } from "./kaoyanChoice";
+import {
+  mapAnnotationsToPaper,
+  normalizeAiAnnotations,
+  sanitizeStoredPaperAnnotations,
+  type AiPaperAnnotation,
+  type InkImageMeta,
+  type PaperAnnotation,
+} from "./kaoyanPaperAnnotations";
 
 export type DraftBlock = { id: string; text: string };
 
@@ -33,6 +46,16 @@ function localImgKey(id: string): string {
 /** AI 批改结果的 localStorage 留底键（服务器 reviews/ 目录的兜底） */
 function reviewLocalKey(id: string): string {
   return `kaoyan-review-${id}`;
+}
+
+/** AI 红笔批注（已换算成纸面坐标）的 localStorage 兜底键 */
+function annotationLocalKey(id: string): string {
+  return `kaoyan-annotations-${id}`;
+}
+
+/** 「针对手写部分进一步讲解」的 localStorage 兜底键 */
+function explainLocalKey(id: string): string {
+  return `kaoyan-explain-${id}`;
 }
 
 /** 批改时间显示成「M-DD HH:mm」；解析失败返回空串 */
@@ -132,8 +155,12 @@ async function fitPastedImage(src: string, maxW: number): Promise<{ src: string;
   return { src: outSrc, w: Math.max(12, w), h: Math.max(12, h) };
 }
 
-/** 手写笔迹 + 纸上贴图按内容裁剪渲染成一张 JPEG（发给 AI 批改用）；空白返回 null */
-export async function inkDocToJpeg(doc: InkDoc): Promise<string | null> {
+/** 手写笔迹 + 纸上贴图按内容裁剪渲染成一张 JPEG；opts.grid=true 时叠 0~100 百分比坐标网格
+ *  （AI 在纸上写批注时用网格报位置），返回的 meta 是截图覆盖的纸面矩形（换算回纸面坐标用）。空白返回 null */
+export async function inkDocToJpegWithMeta(
+  doc: InkDoc,
+  opts: { grid?: boolean } = {},
+): Promise<{ dataUrl: string; meta: InkImageMeta } | null> {
   let minX = Infinity;
   let minY = Infinity;
   let maxX = -Infinity;
@@ -187,7 +214,42 @@ export async function inkDocToJpeg(doc: InkDoc): Promise<string | null> {
     for (let i = 1; i < s.pts.length; i++) ctx.lineTo(s.pts[i][0], s.pts[i][1]);
     ctx.stroke();
   }
-  return canvas.toDataURL("image/jpeg", 0.9);
+  if (opts.grid) {
+    // 网格按纸面坐标画：x0/y0 + w/h 与 meta 完全一致，模型报的百分比数可直接换算
+    const x0 = minX - pad;
+    const y0 = minY - pad;
+    ctx.strokeStyle = "rgba(59,91,219,0.22)";
+    ctx.lineWidth = 1.2 / scale;
+    ctx.font = `${Math.max(4, 12 / scale)}px system-ui,sans-serif`;
+    ctx.textBaseline = "top";
+    for (let i = 0; i <= 10; i++) {
+      const gx = x0 + (w * i) / 10;
+      const gy = y0 + (h * i) / 10;
+      ctx.beginPath();
+      ctx.moveTo(gx, y0);
+      ctx.lineTo(gx, y0 + h);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(x0, gy);
+      ctx.lineTo(x0 + w, gy);
+      ctx.stroke();
+      if (i < 10) {
+        ctx.fillStyle = "rgba(59,91,219,0.6)";
+        ctx.fillText(String(i * 10), gx + 2 / scale, y0 + 2 / scale);
+        ctx.fillText(String(i * 10), x0 + 2 / scale, gy + 2 / scale);
+      }
+    }
+  }
+  return {
+    dataUrl: canvas.toDataURL("image/jpeg", 0.9),
+    meta: { x: minX - pad, y: minY - pad, w, h },
+  };
+}
+
+/** 手写笔迹 + 纸上贴图按内容裁剪渲染成一张 JPEG（发给 AI 批改用）；空白返回 null */
+export async function inkDocToJpeg(doc: InkDoc): Promise<string | null> {
+  const rendered = await inkDocToJpegWithMeta(doc);
+  return rendered?.dataUrl ?? null;
 }
 
 function newBlockId(): string {
@@ -363,6 +425,17 @@ export default function KaoyanScratchPaper({
   const [reviewModel, setReviewModel] = useState("");
   const [reviewAt, setReviewAt] = useState("");
   const [reviewError, setReviewError] = useState("");
+  /** AI 红笔批注（纸面坐标）：批改完成后自动生成，画在草稿纸上 */
+  const [annotations, setAnnotations] = useState<PaperAnnotation[]>([]);
+  const [annotating, setAnnotating] = useState(false);
+  const [annotateError, setAnnotateError] = useState("");
+  const [showAnnotations, setShowAnnotations] = useState(true);
+  /** 「针对手写部分进一步讲解」的结果（点批改卡里的按钮才会有） */
+  const [explanation, setExplanation] = useState("");
+  const [explainModel, setExplainModel] = useState("");
+  const [explainAt, setExplainAt] = useState("");
+  const [explaining, setExplaining] = useState(false);
+  const [explainError, setExplainError] = useState("");
   const [imageWarn, setImageWarn] = useState("");
   /** 「下一题」生成中：换题前禁用按钮防连点 */
   const [nextBusy, setNextBusy] = useState(false);
@@ -394,6 +467,9 @@ export default function KaoyanScratchPaper({
   modeRef.current = mode;
   const blocksRef = useRef(blocks);
   blocksRef.current = blocks;
+  /** 批注 / 讲解请求序号：新一次批改或重复请求时作废在途结果，防旧响应盖掉新状态 */
+  const annotateSeq = useRef(0);
+  const explainSeq = useRef(0);
   /** 粘贴失败的顶栏提示，几秒后自己消失 */
   const [pasteHint, setPasteHint] = useState("");
   const pasteTimer = useRef<number | null>(null);
@@ -570,11 +646,20 @@ export default function KaoyanScratchPaper({
     };
   }, [questionId]);
 
-  // 重开草稿纸时找回上次的 AI 批改结果：服务器优先，localStorage 兜底
+  // 重开草稿纸时找回上次的 AI 批改结果（含纸上红笔批注、进一步讲解）：服务器优先，localStorage 兜底
   useEffect(() => {
     let alive = true;
     void (async () => {
-      let cached: { review?: string; model?: string; checkedAt?: string } | null = null;
+      let cached: {
+        review?: string;
+        model?: string;
+        checkedAt?: string;
+        annotations?: unknown;
+        annotationMeta?: unknown;
+        explanation?: string;
+        explanationModel?: string;
+        explanationAt?: string;
+      } | null = null;
       try {
         const res = await fetchChatApi(`/api/kaoyan/review?id=${encodeURIComponent(questionId)}`, nativeProbeTimeout(8000));
         const data = (await res.json()) as {
@@ -582,9 +667,23 @@ export default function KaoyanScratchPaper({
           review?: string | null;
           model?: string;
           checkedAt?: string;
+          annotations?: unknown;
+          annotationMeta?: unknown;
+          explanation?: string;
+          explanationModel?: string;
+          explanationAt?: string;
         };
         if (res.ok && data.ok && data.review) {
-          cached = { review: data.review, model: data.model, checkedAt: data.checkedAt };
+          cached = {
+            review: data.review,
+            model: data.model,
+            checkedAt: data.checkedAt,
+            annotations: data.annotations,
+            annotationMeta: data.annotationMeta,
+            explanation: data.explanation,
+            explanationModel: data.explanationModel,
+            explanationAt: data.explanationAt,
+          };
         }
       } catch {
         // 服务器不可达时走本地兜底
@@ -601,10 +700,62 @@ export default function KaoyanScratchPaper({
           // 本地也没有就算了
         }
       }
-      if (!alive || !cached?.review) return;
-      setReview(cached.review);
-      setReviewModel(String(cached.model || ""));
-      setReviewAt(String(cached.checkedAt || ""));
+      if (!alive) return;
+      // 纸面批注：服务器存的是 0~100 百分比 + 截图 meta，重开时按 meta 重新换算；本地兜底存纸面坐标
+      let restored: PaperAnnotation[] = [];
+      const serverMeta = cached?.annotationMeta as Partial<InkImageMeta> | null | undefined;
+      if (
+        serverMeta &&
+        Number.isFinite(Number(serverMeta.w)) &&
+        Number(serverMeta.w) > 0 &&
+        Number.isFinite(Number(serverMeta.h)) &&
+        Number(serverMeta.h) > 0
+      ) {
+        const meta: InkImageMeta = {
+          x: Number(serverMeta.x) || 0,
+          y: Number(serverMeta.y) || 0,
+          w: Number(serverMeta.w),
+          h: Number(serverMeta.h),
+        };
+        restored = mapAnnotationsToPaper(normalizeAiAnnotations(cached?.annotations), meta);
+      }
+      if (!restored.length) {
+        try {
+          const raw = window.localStorage.getItem(annotationLocalKey(questionId));
+          if (raw) restored = sanitizeStoredPaperAnnotations(JSON.parse(raw));
+        } catch {
+          // 本地批注损坏就忽略
+        }
+      }
+      setAnnotations(restored);
+      let expText = String(cached?.explanation || "");
+      let expModel = String(cached?.explanationModel || "");
+      let expAt = String(cached?.explanationAt || "");
+      if (!expText) {
+        try {
+          const raw = window.localStorage.getItem(explainLocalKey(questionId));
+          const parsed = raw
+            ? (JSON.parse(raw) as { explanation?: string; model?: string; at?: string })
+            : null;
+          if (parsed?.explanation) {
+            expText = parsed.explanation;
+            expModel = String(parsed.model || "");
+            expAt = String(parsed.at || "");
+          }
+        } catch {
+          // 本地讲解损坏就忽略
+        }
+      }
+      if (expText) {
+        setExplanation(expText);
+        setExplainModel(expModel);
+        setExplainAt(expAt);
+      }
+      if (cached?.review) {
+        setReview(cached.review);
+        setReviewModel(String(cached.model || ""));
+        setReviewAt(String(cached.checkedAt || ""));
+      }
     })();
     return () => {
       alive = false;
@@ -916,6 +1067,23 @@ export default function KaoyanScratchPaper({
     setReview(null);
     setReviewAt("");
     setReviewError("");
+    // 作废在途的批注 / 讲解请求，避免旧响应回写到这次新批改上
+    annotateSeq.current += 1;
+    explainSeq.current += 1;
+    setAnnotating(false);
+    setExplaining(false);
+    setAnnotations([]);
+    setAnnotateError("");
+    setExplanation("");
+    setExplainModel("");
+    setExplainAt("");
+    setExplainError("");
+    try {
+      window.localStorage.removeItem(annotationLocalKey(questionId));
+      window.localStorage.removeItem(explainLocalKey(questionId));
+    } catch {
+      // 清不掉旧留底也不影响本次批改
+    }
     // 直连失败原因先记下：电脑接口也失败时两段错误一起报，方便定位
     let directErr = "";
     try {
@@ -998,12 +1166,221 @@ export default function KaoyanScratchPaper({
           model: reviewModelName,
         }),
       }).catch(() => {});
+      // 批改完自动用红笔把手写草稿标一遍（只有纸上有手写笔迹才需要）
+      if (!blank && inkDocRef.current.strokes.length) {
+        void annotatePaper(reviewText);
+      }
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
       setReviewError(directErr ? `直连批改失败：${directErr}；电脑接口：${msg}` : msg);
     } finally {
       setChecking(false);
     }
+  }
+
+  /** 让 AI 用红笔在草稿纸上写批注（圈 / 叉 / 勾 / 箭线 / 红字）：批改完自动调用，也可在批改卡里重试 */
+  async function annotatePaper(reviewTextArg?: string) {
+    const rv = String(reviewTextArg ?? review ?? "").trim();
+    if (!question || annotating || !rv) return;
+    if (!inkDocRef.current.strokes.length) {
+      setAnnotateError("纸面上还没有手写笔迹，AI 没法在上面写批注");
+      return;
+    }
+    const seq = ++annotateSeq.current;
+    setAnnotating(true);
+    setAnnotateError("");
+    let directErr = "";
+    try {
+      // 带坐标网格的截图：AI 按 0~100 百分比报位置，再按 meta 换算回纸面
+      const rendered = await inkDocToJpegWithMeta(inkDocRef.current, { grid: true });
+      if (!rendered) throw new Error("手写截图生成失败，稍后再试");
+      const draft = blocksRef.current
+        .filter((b) => b.text.trim())
+        .map((b) => b.text.trim())
+        .join("\n\n");
+      let result: { annotations: AiPaperAnnotation[]; model?: string } | null = null;
+      // APK 直连：手动配置的 OpenAI 兼容视觉 API，失败回落电脑接口
+      if (isCapacitorNative() && hasDirectConfig()) {
+        try {
+          const dr = await directAnnotateKaoyanPaper({
+            subject,
+            stem: question.stem,
+            answer: question.answer,
+            analysis: question.analysis,
+            draft,
+            draftImage: rendered.dataUrl,
+            review: rv,
+          });
+          result = { annotations: dr.annotations, model: dr.model };
+        } catch (e) {
+          directErr = e instanceof Error ? e.message : String(e);
+        }
+      }
+      if (!result) {
+        if (isCapacitorNative() && !(await nativeServerReachable(4000))) {
+          throw new Error("连不上电脑接口，且直连批注未配置/失败——点「API设置」填地址/Key/模型（需视觉模型）");
+        }
+        const res = await fetchChatApi("/api/kaoyan/annotate", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            id: questionId,
+            subject,
+            stem: question.stem,
+            answer: question.answer,
+            analysis: question.analysis,
+            draft,
+            draftImage: rendered.dataUrl,
+            draftMeta: rendered.meta,
+            review: rv,
+          }),
+          ...nativeProbeTimeout(90000),
+        });
+        const data = (await res.json()) as {
+          ok?: boolean;
+          message?: string;
+          annotations?: unknown;
+          model?: string;
+        };
+        if (!res.ok || !data.ok) throw new Error(data.message || "纸上批注失败");
+        result = { annotations: normalizeAiAnnotations(data.annotations), model: data.model };
+      }
+      const mapped = mapAnnotationsToPaper(result.annotations, rendered.meta);
+      if (seq !== annotateSeq.current) return;
+      setAnnotations(mapped);
+      try {
+        window.localStorage.setItem(annotationLocalKey(questionId), JSON.stringify(mapped));
+      } catch {
+        // 存不进去就算了
+      }
+      if (!mapped.length) {
+        setAnnotateError("AI 没有找到可以标在纸上的位置，上面的文字批改仍可参考");
+      }
+    } catch (e) {
+      if (seq !== annotateSeq.current) return;
+      const msg = e instanceof Error ? e.message : String(e);
+      setAnnotateError(directErr ? `直连批注失败：${directErr}；${msg}` : msg);
+    } finally {
+      if (seq === annotateSeq.current) setAnnotating(false);
+    }
+  }
+
+  /** 「针对手写部分进一步讲解」：把手写截图、批改意见和纸上批注再交给 AI 细讲每一步 */
+  async function explainWork() {
+    if (!question || explaining) return;
+    const rv = String(review || "").trim();
+    if (!rv) {
+      setExplainError("先让 AI 批改一次，再针对手写部分进一步讲解");
+      return;
+    }
+    const seq = ++explainSeq.current;
+    setExplaining(true);
+    setExplainError("");
+    let directErr = "";
+    try {
+      const draft = blocksRef.current
+        .filter((b) => b.text.trim())
+        .map((b) => b.text.trim())
+        .join("\n\n");
+      let draftImage: string | null = null;
+      if (inkDocRef.current.strokes.length) {
+        try {
+          draftImage = await inkDocToJpeg(inkDocRef.current);
+        } catch {
+          // 截图失败就只发文字
+        }
+      }
+      const at = new Date().toISOString();
+      let text = "";
+      let model = "";
+      if (isCapacitorNative() && hasDirectConfig()) {
+        try {
+          const dr = await directExplainKaoyanWork({
+            subject,
+            stem: question.stem,
+            answer: question.answer,
+            analysis: question.analysis,
+            draft,
+            draftImage,
+            review: rv,
+            annotations,
+          });
+          text = dr.explanation;
+          model = dr.model;
+        } catch (e) {
+          directErr = e instanceof Error ? e.message : String(e);
+        }
+      }
+      if (!text) {
+        if (isCapacitorNative() && !(await nativeServerReachable(4000))) {
+          throw new Error("连不上电脑接口，且直连讲解未配置/失败——点「API设置」填地址/Key/模型（需视觉模型）");
+        }
+        const res = await fetchChatApi("/api/kaoyan/explain", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            id: questionId,
+            subject,
+            stem: question.stem,
+            answer: question.answer,
+            analysis: question.analysis,
+            draft,
+            ...(draftImage ? { draftImage } : {}),
+            review: rv,
+            annotations,
+          }),
+          ...nativeProbeTimeout(90000),
+        });
+        const data = (await res.json()) as {
+          ok?: boolean;
+          message?: string;
+          explanation?: string;
+          model?: string;
+        };
+        if (!res.ok || !data.ok || !data.explanation) {
+          throw new Error(data.message || "进一步讲解失败");
+        }
+        text = data.explanation;
+        model = data.model || "";
+      }
+      if (seq !== explainSeq.current) return;
+      setExplanation(text);
+      setExplainModel(model);
+      setExplainAt(at);
+      try {
+        window.localStorage.setItem(
+          explainLocalKey(questionId),
+          JSON.stringify({ explanation: text, model, at }),
+        );
+      } catch {
+        // 存不进去就算了
+      }
+    } catch (e) {
+      if (seq !== explainSeq.current) return;
+      const msg = e instanceof Error ? e.message : String(e);
+      setExplainError(directErr ? `直连讲解失败：${directErr}；${msg}` : msg);
+    } finally {
+      if (seq === explainSeq.current) setExplaining(false);
+    }
+  }
+
+  /** 清除纸上的 AI 红笔批注（本地 + 批改缓存），批改正文保留 */
+  function clearAnnotations() {
+    annotateSeq.current += 1;
+    setAnnotating(false);
+    setAnnotateError("");
+    setAnnotations([]);
+    try {
+      window.localStorage.removeItem(annotationLocalKey(questionId));
+    } catch {
+      // 清不掉本地留底也不影响页面先清掉
+    }
+    void fetchChatApi("/api/kaoyan/annotate", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ clear: true, id: questionId }),
+      ...nativeProbeTimeout(8000),
+    }).catch(() => {});
   }
 
   /** 把当前题面交给 Devin 出片窗口（有头，phil_video 管线，约半小时）；本页只下发不等结果 */
@@ -1439,7 +1816,7 @@ export default function KaoyanScratchPaper({
           ) : null}
           {review || reviewError ? (
             <div style={reviewCardStyle}>
-              <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 8 }}>
+              <div style={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: 8, marginBottom: 8 }}>
                 <span
                   style={{
                     fontWeight: 650,
@@ -1455,6 +1832,52 @@ export default function KaoyanScratchPaper({
                   </span>
                 ) : null}
                 <span style={{ flex: 1 }} />
+                {review && hasQuestion ? (
+                  <button
+                    type="button"
+                    onClick={() => void annotatePaper(review)}
+                    disabled={annotating || !inkDoc.strokes.length}
+                    style={toolBtn}
+                    title={
+                      inkDoc.strokes.length
+                        ? "让 AI 用红笔在草稿纸上圈错、打勾、画箭头并写简短批注（批改完会自动标一次）"
+                        : "纸面上还没有手写笔迹：切到手写模式写一点，AI 才能在纸上写批注"
+                    }
+                  >
+                    {annotating ? "纸上批注中…" : annotations.length ? "重新在纸上批注" : "让 AI 在纸上写批注"}
+                  </button>
+                ) : null}
+                {review && annotations.length ? (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => setShowAnnotations((v) => !v)}
+                      style={toolBtn}
+                      title="显示或隐藏画在草稿纸上的 AI 红笔批注"
+                    >
+                      {showAnnotations ? "隐藏 AI 批注" : "显示 AI 批注"}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={clearAnnotations}
+                      style={toolBtn}
+                      title="清除草稿纸上的 AI 红笔批注（文字批改保留）"
+                    >
+                      清除批注
+                    </button>
+                  </>
+                ) : null}
+                {review && hasQuestion ? (
+                  <button
+                    type="button"
+                    onClick={() => void explainWork()}
+                    disabled={explaining}
+                    style={toolBtn}
+                    title="把手写内容、批改意见和纸上的红笔批注再交给 AI，针对你写的每一步进一步讲解"
+                  >
+                    {explaining ? "进一步讲解中…" : "针对手写部分进一步讲解"}
+                  </button>
+                ) : null}
                 <button
                   type="button"
                   onClick={() => {
@@ -1475,10 +1898,51 @@ export default function KaoyanScratchPaper({
                   <MathText text={review || ""} />
                 </div>
               )}
+              {annotateError ? (
+                <div style={{ color: "#9b2c2c", fontSize: "0.8rem", marginTop: 8 }}>{annotateError}</div>
+              ) : null}
+              {explanation || explainError ? (
+                <div
+                  style={{
+                    marginTop: 12,
+                    paddingTop: 10,
+                    borderTop: "1px dashed #cfe4d6",
+                  }}
+                >
+                  <div style={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: 8, marginBottom: 6 }}>
+                    <span style={{ fontWeight: 650, fontSize: "0.88rem", color: "#1f5c3a" }}>
+                      针对手写部分的进一步讲解{explainModel ? `（${explainModel}）` : ""}
+                    </span>
+                    {explainAt ? (
+                      <span style={{ color: "#8a94a4", fontSize: "0.75rem" }}>
+                        {formatReviewTime(explainAt)}
+                      </span>
+                    ) : null}
+                  </div>
+                  {explainError ? (
+                    <div style={{ color: "#9b2c2c" }}>{explainError}</div>
+                  ) : (
+                    <div
+                      style={{
+                        whiteSpace: "pre-wrap",
+                        font: "0.92rem/1.75 system-ui,sans-serif",
+                        color: "#33413a",
+                      }}
+                    >
+                      <MathText text={explanation} />
+                    </div>
+                  )}
+                </div>
+              ) : null}
             </div>
           ) : null}
           {mode === "ink" ? (
-            <KaoyanInkCanvas doc={inkDoc} onChange={handleInkChange} toolbarHost={inkToolbarHostRef} />
+            <KaoyanInkCanvas
+              doc={inkDoc}
+              onChange={handleInkChange}
+              toolbarHost={inkToolbarHostRef}
+              annotations={showAnnotations ? annotations : []}
+            />
           ) : (
             <>
               {blocks.map((b, i) => (

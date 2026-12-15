@@ -469,6 +469,48 @@ export async function writeKaoyanReview({ id, subject, model, review }) {
   return { ok: true, checkedAt: clean.checkedAt };
 }
 
+/** 批改完成后补写纸上红笔批注 / 进一步讲解：不动 review 正文、不重复记 review-events。
+ *  annotations 存模型给的 0~100 百分比批注 + 截图对应的纸面矩形 meta，重开时按 meta 换算回纸面。 */
+export async function updateKaoyanReviewExtras(id, patch = {}) {
+  const cleanId = String(id || "");
+  if (!DRAFT_ID_RE.test(cleanId)) return { ok: false, reason: "批改缓存 id 不合法" };
+  const read = await readKaoyanReview(cleanId);
+  if (!read.ok) return read;
+  if (!read.record) return { ok: false, reason: "还没有批改结果" };
+  const next = { ...read.record };
+  const now = new Date().toISOString();
+  if (patch.annotations !== undefined) {
+    next.annotations = Array.isArray(patch.annotations) ? patch.annotations.slice(0, 60) : [];
+    const m = patch.annotationMeta;
+    next.annotationMeta =
+      m && typeof m === "object"
+        ? {
+            x: Number.isFinite(Number(m.x)) ? Number(m.x) : 0,
+            y: Number.isFinite(Number(m.y)) ? Number(m.y) : 0,
+            w: Number.isFinite(Number(m.w)) && Number(m.w) > 0 ? Number(m.w) : 1,
+            h: Number.isFinite(Number(m.h)) && Number(m.h) > 0 ? Number(m.h) : 1,
+          }
+        : null;
+    next.annotatedAt = now;
+  }
+  if (patch.explanation !== undefined) {
+    const text = String(patch.explanation || "").slice(0, 200_000);
+    if (text.trim()) {
+      next.explanation = {
+        text,
+        model: String(patch.explanationModel || "").slice(0, 120),
+        at: now,
+      };
+    } else {
+      delete next.explanation;
+    }
+  }
+  const filePath = await reviewPath(cleanId);
+  await fs.promises.mkdir(path.dirname(filePath), { recursive: true });
+  await fs.promises.writeFile(filePath, `${JSON.stringify(next, null, 2)}\n`, "utf8");
+  return { ok: true, updatedAt: now };
+}
+
 /* ---------- 教学视频任务：草稿纸按钮下发，<my_data>/kaoyan_quiz/video-tasks/<题目id>-<时间戳>.json ---------- */
 
 /** 草稿纸「AI 出教学视频」落底：每次下发一条，留任务单供排查；题面快照跟批改缓存同一套 id 校验 */

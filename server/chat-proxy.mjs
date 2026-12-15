@@ -8298,6 +8298,93 @@ const server = createServer(async (req, res) => {
     return;
   }
 
+  if (req.method === "POST" && pathname === "/api/kaoyan/annotate") {
+    try {
+      const body = await readJsonBody(req);
+      // 清除纸面批注：只删缓存里的批注，不动批改正文
+      if (body?.clear === true) {
+        if (body?.id) {
+          try {
+            const { updateKaoyanReviewExtras } = await import("./kaoyanQuizStore.mjs");
+            await updateKaoyanReviewExtras(body.id, { annotations: [], annotationMeta: null });
+          } catch {
+            // 清缓存失败不影响页面先清掉
+          }
+        }
+        json(res, 200, { ok: true, annotations: [] });
+        return;
+      }
+      const { annotateKaoyanPaper } = await import("./kaoyanQuiz.mjs");
+      const result = await annotateKaoyanPaper({
+        subject: body?.subject,
+        stem: body?.stem,
+        answer: body?.answer,
+        analysis: body?.analysis,
+        draft: body?.draft,
+        draftImage: body?.draftImage,
+        review: body?.review,
+      });
+      // 批注落进同一份批改缓存（重开草稿纸还在）；失败不影响本次返回
+      let cacheInfo = null;
+      if (body?.id) {
+        try {
+          const { updateKaoyanReviewExtras } = await import("./kaoyanQuizStore.mjs");
+          const saved = await updateKaoyanReviewExtras(body.id, {
+            annotations: result.annotations,
+            annotationMeta: body?.draftMeta,
+          });
+          cacheInfo = saved.ok ? { savedAt: saved.updatedAt } : { error: saved.reason };
+        } catch (cacheErr) {
+          cacheInfo = { error: cacheErr instanceof Error ? cacheErr.message : String(cacheErr) };
+        }
+      }
+      json(res, 200, { ok: true, model: result.model, annotations: result.annotations, cache: cacheInfo });
+    } catch (err) {
+      json(res, 500, {
+        ok: false,
+        message: err instanceof Error ? err.message : String(err),
+      });
+    }
+    return;
+  }
+
+  if (req.method === "POST" && pathname === "/api/kaoyan/explain") {
+    try {
+      const body = await readJsonBody(req);
+      const { explainKaoyanWork } = await import("./kaoyanQuiz.mjs");
+      const result = await explainKaoyanWork({
+        subject: body?.subject,
+        stem: body?.stem,
+        answer: body?.answer,
+        analysis: body?.analysis,
+        draft: body?.draft,
+        draftImage: body?.draftImage,
+        review: body?.review,
+        annotations: body?.annotations,
+      });
+      let cacheInfo = null;
+      if (body?.id) {
+        try {
+          const { updateKaoyanReviewExtras } = await import("./kaoyanQuizStore.mjs");
+          const saved = await updateKaoyanReviewExtras(body.id, {
+            explanation: result.explanation,
+            explanationModel: result.model,
+          });
+          cacheInfo = saved.ok ? { savedAt: saved.updatedAt } : { error: saved.reason };
+        } catch (cacheErr) {
+          cacheInfo = { error: cacheErr instanceof Error ? cacheErr.message : String(cacheErr) };
+        }
+      }
+      json(res, 200, { ok: true, model: result.model, explanation: result.explanation, cache: cacheInfo });
+    } catch (err) {
+      json(res, 500, {
+        ok: false,
+        message: err instanceof Error ? err.message : String(err),
+      });
+    }
+    return;
+  }
+
   if (req.method === "GET" && pathname === "/api/kaoyan/review") {
     try {
       const requestUrl = new URL(req.url || "", "http://127.0.0.1");
@@ -8312,6 +8399,11 @@ const server = createServer(async (req, res) => {
         review: result.record?.review ?? null,
         model: result.record?.model || "",
         checkedAt: result.record?.checkedAt || "",
+        annotations: result.record?.annotations ?? [],
+        annotationMeta: result.record?.annotationMeta ?? null,
+        explanation: result.record?.explanation?.text || "",
+        explanationModel: result.record?.explanation?.model || "",
+        explanationAt: result.record?.explanation?.at || "",
       });
     } catch (err) {
       json(res, 500, {

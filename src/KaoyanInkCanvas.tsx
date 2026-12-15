@@ -10,6 +10,7 @@ import {
   type RefObject,
 } from "react";
 import { createPortal } from "react-dom";
+import type { PaperAnnotation } from "./kaoyanPaperAnnotations";
 
 export type InkStroke = { id: string; w: number; pts: number[][] };
 /** 贴在纸上的图片对象（题目截图等），与笔迹一样可框选/移动/复制/缩放 */
@@ -59,6 +60,109 @@ const StrokePath = memo(function StrokePath({
       transform={xform}
       opacity={sel ? 0.9 : 1}
     />
+  );
+});
+
+const ANNOTATION_COLOR = "#c0392b";
+
+function wrapAnnotationText(text: string, perLine = 12): string[] {
+  const chars = Array.from(text);
+  const lines: string[] = [];
+  for (let i = 0; i < chars.length; i += perLine) lines.push(chars.slice(i, i + perLine).join(""));
+  return lines;
+}
+
+/** AI 红笔批注：圈 / 叉 / 勾 / 下划线 / 箭头 / 红字（纸面坐标，只显示，不参与编辑和框选） */
+const AnnotationMark = memo(function AnnotationMark({ a }: { a: PaperAnnotation }) {
+  const tip = a.note ? <title>{a.note}</title> : null;
+  const strokeProps = {
+    stroke: ANNOTATION_COLOR,
+    fill: "none",
+    strokeLinecap: "round" as const,
+    strokeLinejoin: "round" as const,
+  };
+  if (a.kind === "text") {
+    const lines = wrapAnnotationText(a.text);
+    return (
+      <g>
+        {tip}
+        <text
+          x={a.x}
+          y={a.y}
+          fill={ANNOTATION_COLOR}
+          fontSize={a.size}
+          fontWeight={650}
+          fontFamily="system-ui,sans-serif"
+        >
+          {lines.map((line, i) => (
+            <tspan key={i} x={a.x} dy={i === 0 ? a.size : a.size * 1.3}>
+              {line}
+            </tspan>
+          ))}
+        </text>
+      </g>
+    );
+  }
+  if (a.kind === "circle") {
+    return (
+      <g>
+        {tip}
+        <ellipse
+          cx={a.x}
+          cy={a.y}
+          rx={a.r}
+          ry={Math.max(8, a.r * 0.72)}
+          {...strokeProps}
+          strokeWidth={3}
+        />
+      </g>
+    );
+  }
+  if (a.kind === "cross") {
+    const s = a.size;
+    return (
+      <g>
+        {tip}
+        <line x1={a.x - s} y1={a.y - s} x2={a.x + s} y2={a.y + s} {...strokeProps} strokeWidth={3} />
+        <line x1={a.x - s} y1={a.y + s} x2={a.x + s} y2={a.y - s} {...strokeProps} strokeWidth={3} />
+      </g>
+    );
+  }
+  if (a.kind === "check") {
+    const s = a.size;
+    const d = `M${a.x - s} ${a.y} L${a.x - s * 0.2} ${a.y + s * 0.75} L${a.x + s} ${a.y - s * 0.8}`;
+    return (
+      <g>
+        {tip}
+        <path d={d} {...strokeProps} strokeWidth={3.2} />
+      </g>
+    );
+  }
+  if (a.kind === "underline") {
+    return (
+      <g>
+        {tip}
+        <line x1={a.x1} y1={a.y1} x2={a.x2} y2={a.y2} {...strokeProps} strokeWidth={2.6} />
+      </g>
+    );
+  }
+  // arrow：线 + 箭头
+  const dx = a.x2 - a.x1;
+  const dy = a.y2 - a.y1;
+  const len = Math.hypot(dx, dy) || 1;
+  const ux = dx / len;
+  const uy = dy / len;
+  const head = Math.min(18, Math.max(9, len * 0.22));
+  const perpX = -uy;
+  const perpY = ux;
+  const p1 = `${a.x2 - ux * head + perpX * head * 0.55} ${a.y2 - uy * head + perpY * head * 0.55}`;
+  const p2 = `${a.x2 - ux * head - perpX * head * 0.55} ${a.y2 - uy * head - perpY * head * 0.55}`;
+  return (
+    <g>
+      {tip}
+      <line x1={a.x1} y1={a.y1} x2={a.x2} y2={a.y2} {...strokeProps} strokeWidth={2.6} />
+      <polygon points={`${a.x2} ${a.y2} ${p1} ${p2}`} fill={ANNOTATION_COLOR} />
+    </g>
   );
 });
 
@@ -263,11 +367,14 @@ export default function KaoyanInkCanvas({
   doc,
   onChange,
   toolbarHost,
+  annotations,
 }: {
   doc: InkDoc;
   onChange: (next: InkDoc) => void;
   /** 工具条渲染进这个容器（草稿纸把它放在固定顶栏区），不传就画在纸上方原位 */
   toolbarHost?: RefObject<HTMLDivElement | null>;
+  /** AI 红笔批注（纸面坐标）：只画在纸上，不参与编辑和框选 */
+  annotations?: PaperAnnotation[];
 }) {
   const { strokes, images } = doc;
   const [tool, setTool] = useState<"pen" | "select" | "eraser">("pen");
@@ -763,6 +870,9 @@ export default function KaoyanInkCanvas({
             const sel = selIds.includes(s.id);
             return <StrokePath key={s.id} s={s} sel={sel} xform={sel ? xform : undefined} />;
           })}
+          {(annotations ?? []).map((a) => (
+            <AnnotationMark key={a.id} a={a} />
+          ))}
           {selBox ? (
             <g transform={xform}>
               <rect

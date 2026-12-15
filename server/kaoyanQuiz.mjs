@@ -856,6 +856,241 @@ export async function checkKaoyanWork({ subject, stem, answer, analysis, draft, 
   return { subject: kind, model, review: repairMathDelims(String(content).trim()) };
 }
 
+/* ---------- 草稿纸 AI 红笔批注（把批语/记号写回纸上） ---------- */
+
+const PAPER_ANNOTATION_SYSTEM =
+  "输入是一张学生草稿纸截图：图上画了 0~100 的百分比坐标网格（横向 x、纵向 y，左上角 (0,0)，右下角 (100,100)），" +
+  "网格只是给你标位置用的，不要批注网格本身。请用老师红笔批改的方式，只标最关键的 1~8 处：\n" +
+  "- circle：圈出写错或要重点讲的一个式子/一行字（x,y 是圈心，r 是半径）；\n" +
+  "- cross：在明显错误处打叉；check：在正确的关键步骤打勾；\n" +
+  "- text：在旁边空白处写一句简短红字（不超过 18 字），如「这里漏了方差」「先算 E(X)」；\n" +
+  "- underline：在关键式子下面画线；arrow：画箭头指向要说明的位置（给 x1,y1,x2,y2）。\n" +
+  "所有坐标都是 0~100 的百分比（x 按图片宽度、y 按图片高度）。位置必须对得上图上真实存在的内容，" +
+  "不要压住原字，拿不准就不标，不要编造。\n" +
+  "只返回一个 JSON 对象，不要 markdown 代码块、不要解释。格式：" +
+  '{"annotations":[{"type":"circle","x":40,"y":30,"r":8},{"type":"cross","x":25,"y":12},{"type":"check","x":70,"y":20},{"type":"text","x":55,"y":45,"text":"这里漏了方差"},{"type":"underline","x1":20,"y1":35,"x2":60,"y2":35},{"type":"arrow","x1":55,"y1":40,"x2":45,"y2":32}]}' +
+  "。没有可标的位置就返回 {\"annotations\":[]}。";
+
+const MAX_PAPER_ANNOTATIONS = 12;
+
+function annNum(v) {
+  const n = typeof v === "string" ? Number(v.replace(/%/g, "").trim()) : Number(v);
+  return Number.isFinite(n) ? n : null;
+}
+
+function annClamp(n, lo, hi) {
+  return Math.max(lo, Math.min(hi, n));
+}
+
+function annType(v) {
+  const t = String(v ?? "").trim().toLowerCase();
+  if (t === "circle" || t === "ellipse" || t === "圈" || t === "○") return "circle";
+  if (t === "cross" || t === "x" || t === "✗" || t === "叉" || t === "×") return "cross";
+  if (t === "check" || t === "tick" || t === "✓" || t === "√" || t === "对勾" || t === "勾") return "check";
+  if (t === "text" || t === "note" || t === "label" || t === "字") return "text";
+  if (t === "underline" || t === "line" || t === "下划线") return "underline";
+  if (t === "arrow" || t === "箭头") return "arrow";
+  return null;
+}
+
+/** 宽松归一化模型给的任意形态批注数据 → 0~100 百分比坐标（与 src/kaoyanPaperAnnotations.ts 同规则） */
+export function normalizePaperAnnotations(raw) {
+  let list = raw;
+  if (raw && typeof raw === "object" && !Array.isArray(raw)) {
+    list = raw.annotations ?? raw.marks ?? raw.items ?? [];
+  }
+  if (!Array.isArray(list)) return [];
+  let maxVal = 0;
+  for (const item of list) {
+    if (!item || typeof item !== "object") continue;
+    for (const k of ["x", "y", "r", "size", "x1", "y1", "x2", "y2", "w", "h"]) {
+      const n = annNum(item[k]);
+      if (n != null) maxVal = Math.max(maxVal, Math.abs(n));
+    }
+  }
+  // 0~1 小数 → 百分比；明显是 0~1000 的（≥200 且 ≤1000）→ 除以 10；其余（含轻微超界如 105）按百分比截断
+  const scale =
+    maxVal <= 1.5 && maxVal > 0
+      ? 100
+      : maxVal <= 100
+        ? 1
+        : maxVal >= 200 && maxVal <= 1000
+          ? 0.1
+          : 1;
+  const out = [];
+  for (const item of list) {
+    if (out.length >= MAX_PAPER_ANNOTATIONS) break;
+    if (!item || typeof item !== "object") continue;
+    const type = annType(item.type ?? item.t ?? item.kind ?? item.shape);
+    if (!type) continue;
+    const noteRaw = typeof item.note === "string" ? item.note.trim() : typeof item.desc === "string" ? item.desc.trim() : "";
+    const note = noteRaw ? noteRaw.slice(0, 80) : undefined;
+    const cv = (v) => {
+      const n = annNum(v);
+      return n == null ? null : annClamp(n * scale, 0, 100);
+    };
+    if (type === "text") {
+      const x = cv(item.x);
+      const y = cv(item.y);
+      const text = String(item.text ?? item.label ?? item.content ?? "").trim().slice(0, 30);
+      if (x == null || y == null || !text) continue;
+      out.push({ type, x, y, text, ...(note ? { note } : {}) });
+    } else if (type === "circle") {
+      const x = cv(item.x);
+      const y = cv(item.y);
+      const r = cv(item.r ?? item.radius) ?? 6;
+      if (x == null || y == null) continue;
+      out.push({ type, x, y, r: annClamp(r, 1, 60), ...(note ? { note } : {}) });
+    } else if (type === "underline" || type === "arrow") {
+      const x1 = cv(item.x1);
+      const y1 = cv(item.y1);
+      const x2 = cv(item.x2);
+      const y2 = cv(item.y2);
+      if (x1 == null || y1 == null || x2 == null || y2 == null) continue;
+      out.push({ type, x1, y1, x2, y2, ...(note ? { note } : {}) });
+    } else {
+      const x = cv(item.x);
+      const y = cv(item.y);
+      if (x == null || y == null) continue;
+      const size = cv(item.size ?? item.r) ?? 3;
+      out.push({ type, x, y, size: annClamp(size, 1, 20), ...(note ? { note } : {}) });
+    }
+  }
+  return out;
+}
+
+/** 解析模型返回的整段文本里的批注 JSON；解析不出返回空数组 */
+export function parsePaperAnnotations(text) {
+  let s = String(text || "").trim();
+  const fence = s.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  if (fence) s = fence[1].trim();
+  const candidates = [s];
+  const start = s.indexOf("{");
+  const end = s.lastIndexOf("}");
+  if (start >= 0 && end > start) candidates.push(s.slice(start, end + 1));
+  for (const cand of candidates) {
+    try {
+      return normalizePaperAnnotations(parseLoose(cand));
+    } catch {
+      // 继续尝试
+    }
+  }
+  return [];
+}
+
+/** 让 AI 在草稿纸上写红笔批注：输入带 0~100 坐标网格的手写截图 + 刚才的批改意见 */
+export async function annotateKaoyanPaper({
+  subject,
+  stem,
+  answer,
+  analysis,
+  draft,
+  draftImage,
+  review,
+  modelSel = null,
+}) {
+  const kind = subject === "english" || subject === "mechanical" ? subject : "math";
+  const stemText = String(stem || "").trim();
+  if (!stemText) throw new Error("缺少题干");
+  const di = String(draftImage || "");
+  if (!/^data:image\/(png|jpe?g);base64,/.test(di)) throw new Error("手写截图格式不对");
+  if (di.length > 8000000) throw new Error("手写截图太大");
+  const user =
+    `【题目】\n${stemText}\n\n【参考答案】\n${String(answer || "").trim() || "（无）"}\n` +
+    `${String(analysis || "").trim()}\n\n【学生草稿（文字）】\n${String(draft || "").trim() || "（无）"}\n` +
+    `\n【你刚才的批改意见】\n${String(review || "").trim() || "（无）"}\n` +
+    "\n附图是学生手写草稿纸（带 0~100 坐标网格）。请用红笔在图上做批注，只返回 JSON。";
+  const { content, model } = await chatWithFallback({
+    system: `你是${CHECK_SUBJECT[kind]}辅导老师，负责用红笔批改学生草稿。` + PAPER_ANNOTATION_SYSTEM,
+    user,
+    images: [di],
+    modelSel: modelSel ?? (await resolveSelection("check")),
+  });
+  return { subject: kind, model, annotations: parsePaperAnnotations(content) };
+}
+
+/* ---------- 针对手写部分的进一步讲解 ---------- */
+
+function explainAnnotationBrief(annotations) {
+  // 客户端可能传模型原始百分比批注（type），也可能传已换算纸面坐标的批注（kind）；只取类型/红字/说明
+  const list = Array.isArray(annotations)
+    ? annotations
+    : annotations && Array.isArray(annotations.annotations)
+      ? annotations.annotations
+      : [];
+  if (!list.length) return "（无纸上批注）";
+  const lines = list
+    .map((a) => {
+      const type = annType(a?.type ?? a?.kind) ?? "";
+      const text = String(a?.text ?? "").trim();
+      const note = String(a?.note ?? "").trim();
+      const what =
+        type === "text"
+          ? `红字「${text}」`
+          : type === "circle"
+            ? "红圈"
+            : type === "cross"
+              ? "红叉"
+              : type === "check"
+                ? "红勾"
+                : type === "underline"
+                  ? "红下划线"
+                  : type === "arrow"
+                    ? "红箭头"
+                    : "";
+      if (!what) return "";
+      return `- ${what}${note ? `：${note}` : ""}`;
+    })
+    .filter(Boolean)
+    .join("\n");
+  return lines || "（无纸上批注）";
+}
+
+const EXPLAIN_SYSTEM =
+  "你刚才批改过学生的这道题草稿（批改意见见下），学生现在要求针对草稿纸上的手写部分做进一步讲解。要求：" +
+  "1) 对着手写截图，把学生写的每一步逐条讲清楚：这一步在算什么、为什么这么写、对的为什么对、错的错在哪、应该怎么改；" +
+  "2) 对你在纸上写的红笔批注（见批注列表）逐条解释为什么这样标；" +
+  "3) 学生基础薄弱：把用到的记号、公式先用一句话讲直觉，再从定义或简单展开把推导写出来，" +
+  "禁止只写「由某某公式得」；即使学生做对了也要讲清为什么；" +
+  "4) 输出简体中文，数学公式一律用 \\(...\\) 定界，条理清晰，不要客套。" +
+  "这是把批改意见换一种更细致的方式重讲，重点讲手写内容和纸上批注，不要只重复抄一遍批改意见。";
+
+export async function explainKaoyanWork({
+  subject,
+  stem,
+  answer,
+  analysis,
+  draft,
+  draftImage,
+  review,
+  annotations,
+  modelSel = null,
+}) {
+  const kind = subject === "english" || subject === "mechanical" ? subject : "math";
+  const stemText = String(stem || "").trim();
+  if (!stemText) throw new Error("缺少题干");
+  const images = [];
+  const di = String(draftImage || "");
+  if (di) {
+    if (!/^data:image\/(png|jpe?g);base64,/.test(di)) throw new Error("手写截图格式不对");
+    if (di.length > 8000000) throw new Error("手写截图太大");
+    images.push(di);
+  }
+  const user =
+    `【题目】\n${stemText}\n\n【参考答案】\n${String(answer || "").trim() || "（无）"}\n` +
+    `${String(analysis || "").trim()}\n\n【学生草稿（文字）】\n${String(draft || "").trim() || "（无）"}\n` +
+    `\n【你刚才的批改意见】\n${String(review || "").trim() || "（无）"}\n` +
+    `\n【你在纸上写的红笔批注】\n${explainAnnotationBrief(annotations)}\n` +
+    "\n请针对学生手写的内容和你的纸上批注进一步讲解。";
+  const { content, model } = await chatWithFallback({
+    system: `你是${CHECK_SUBJECT[kind]}辅导老师。` + EXPLAIN_SYSTEM,
+    user,
+    images,
+    modelSel: modelSel ?? (await resolveSelection("check")),
+  });
+  return { subject: kind, model, explanation: repairMathDelims(String(content).trim()) };
+}
+
 /* ---------- MD 导入拆题：把 markdown 题库资料交给 AI 按题拆开 ---------- */
 
 const SPLIT_SYSTEM =

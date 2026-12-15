@@ -9,6 +9,10 @@
  */
 import { repairMathDelims } from "./mathRepair";
 import { resolveDirectConfigs, type DirectLlmConfig } from "./kaoyanDirectConfig";
+import {
+  parsePaperAnnotations,
+  type AiPaperAnnotation,
+} from "./kaoyanPaperAnnotations";
 
 export function hasDirectConfig(): boolean {
   return resolveDirectConfigs().length > 0;
@@ -568,6 +572,126 @@ export async function directCheckKaoyanWork(opts: {
     `${String(opts.analysis || "").trim()}\n\n【学生草稿】\n${blank ? "（白卷：学生没有作答）" : draftText || "（手写草稿，见附图）"}\n\n请批改。`;
   const r = await chatOnce(system, user, { images });
   return { review: repairMathDelims(r.content.trim()), model: r.config.model };
+}
+
+/* ---------- 草稿纸 AI 红笔批注 / 针对手写部分的进一步讲解（与 server/kaoyanQuiz.mjs 同步） ---------- */
+
+const PAPER_ANNOTATION_SYSTEM =
+  "输入是一张学生草稿纸截图：图上画了 0~100 的百分比坐标网格（横向 x、纵向 y，左上角 (0,0)，右下角 (100,100)），" +
+  "网格只是给你标位置用的，不要批注网格本身。请用老师红笔批改的方式，只标最关键的 1~8 处：\n" +
+  "- circle：圈出写错或要重点讲的一个式子/一行字（x,y 是圈心，r 是半径）；\n" +
+  "- cross：在明显错误处打叉；check：在正确的关键步骤打勾；\n" +
+  "- text：在旁边空白处写一句简短红字（不超过 18 字），如「这里漏了方差」「先算 E(X)」；\n" +
+  "- underline：在关键式子下面画线；arrow：画箭头指向要说明的位置（给 x1,y1,x2,y2）。\n" +
+  "所有坐标都是 0~100 的百分比（x 按图片宽度、y 按图片高度）。位置必须对得上图上真实存在的内容，" +
+  "不要压住原字，拿不准就不标，不要编造。\n" +
+  "只返回一个 JSON 对象，不要 markdown 代码块、不要解释。格式：" +
+  '{"annotations":[{"type":"circle","x":40,"y":30,"r":8},{"type":"cross","x":25,"y":12},{"type":"check","x":70,"y":20},{"type":"text","x":55,"y":45,"text":"这里漏了方差"},{"type":"underline","x1":20,"y1":35,"x2":60,"y2":35},{"type":"arrow","x1":55,"y1":40,"x2":45,"y2":32}]}' +
+  "。没有可标的位置就返回 {\"annotations\":[]}。";
+
+export async function directAnnotateKaoyanPaper(opts: {
+  subject: string;
+  stem: string;
+  answer: string;
+  analysis: string;
+  draft: string;
+  draftImage: string;
+  review: string;
+}): Promise<{ annotations: AiPaperAnnotation[]; model: string }> {
+  if (!resolveDirectConfigs().length) throw new Error("未配置直连 API");
+  const kind = opts.subject === "english" || opts.subject === "mechanical" ? opts.subject : "math";
+  const stemText = String(opts.stem || "").trim();
+  if (!stemText) throw new Error("缺少题干");
+  const di = String(opts.draftImage || "");
+  if (!/^data:image\/(png|jpe?g);base64,/.test(di)) throw new Error("手写截图格式不对");
+  if (di.length > 8000000) throw new Error("手写截图太大");
+  const user =
+    `【题目】\n${stemText}\n\n【参考答案】\n${String(opts.answer || "").trim() || "（无）"}\n` +
+    `${String(opts.analysis || "").trim()}\n\n【学生草稿（文字）】\n${String(opts.draft || "").trim() || "（无）"}\n` +
+    `\n【你刚才的批改意见】\n${String(opts.review || "").trim() || "（无）"}\n` +
+    "\n附图是学生手写草稿纸（带 0~100 坐标网格）。请用红笔在图上做批注，只返回 JSON。";
+  const r = await chatOnce(
+    `你是${CHECK_SUBJECT[kind]}辅导老师，负责用红笔批改学生草稿。` + PAPER_ANNOTATION_SYSTEM,
+    user,
+    { images: [di] },
+  );
+  return { annotations: parsePaperAnnotations(r.content), model: r.config.model };
+}
+
+function explainAnnotationBrief(annotations: unknown): string {
+  // 客户端可能传模型原始百分比批注（type），也可能传已换算纸面坐标的批注（kind）；只取类型/红字/说明
+  const list = Array.isArray(annotations)
+    ? annotations
+    : annotations && Array.isArray((annotations as { annotations?: unknown[] }).annotations)
+      ? ((annotations as { annotations: unknown[] }).annotations)
+      : [];
+  if (!list.length) return "（无纸上批注）";
+  const lines = list
+    .map((a) => {
+      const item = (a ?? {}) as { type?: unknown; kind?: unknown; text?: unknown; note?: unknown };
+      const type = String(item.type ?? item.kind ?? "").trim().toLowerCase();
+      const text = String(item.text ?? "").trim();
+      const note = String(item.note ?? "").trim();
+      const what =
+        type === "text"
+          ? `红字「${text}」`
+          : type === "circle"
+            ? "红圈"
+            : type === "cross"
+              ? "红叉"
+              : type === "check"
+                ? "红勾"
+                : type === "underline"
+                  ? "红下划线"
+                  : type === "arrow"
+                    ? "红箭头"
+                    : "";
+      if (!what) return "";
+      return `- ${what}${note ? `：${note}` : ""}`;
+    })
+    .filter(Boolean)
+    .join("\n");
+  return lines || "（无纸上批注）";
+}
+
+const EXPLAIN_SYSTEM =
+  "你刚才批改过学生的这道题草稿（批改意见见下），学生现在要求针对草稿纸上的手写部分做进一步讲解。要求：" +
+  "1) 对着手写截图，把学生写的每一步逐条讲清楚：这一步在算什么、为什么这么写、对的为什么对、错的错在哪、应该怎么改；" +
+  "2) 对你在纸上写的红笔批注（见批注列表）逐条解释为什么这样标；" +
+  "3) 学生基础薄弱：把用到的记号、公式先用一句话讲直觉，再从定义或简单展开把推导写出来，" +
+  "禁止只写「由某某公式得」；即使学生做对了也要讲清为什么；" +
+  "4) 输出简体中文，数学公式一律用 \\(...\\) 定界，条理清晰，不要客套。" +
+  "这是把批改意见换一种更细致的方式重讲，重点讲手写内容和纸上批注，不要只重复抄一遍批改意见。";
+
+export async function directExplainKaoyanWork(opts: {
+  subject: string;
+  stem: string;
+  answer: string;
+  analysis: string;
+  draft: string;
+  draftImage?: string | null;
+  review: string;
+  annotations?: unknown;
+}): Promise<{ explanation: string; model: string }> {
+  if (!resolveDirectConfigs().length) throw new Error("未配置直连 API");
+  const kind = opts.subject === "english" || opts.subject === "mechanical" ? opts.subject : "math";
+  const stemText = String(opts.stem || "").trim();
+  if (!stemText) throw new Error("缺少题干");
+  const images: string[] = [];
+  const di = String(opts.draftImage || "");
+  if (di) {
+    if (!/^data:image\/(png|jpe?g);base64,/.test(di)) throw new Error("手写截图格式不对");
+    if (di.length > 8000000) throw new Error("手写截图太大");
+    images.push(di);
+  }
+  const user =
+    `【题目】\n${stemText}\n\n【参考答案】\n${String(opts.answer || "").trim() || "（无）"}\n` +
+    `${String(opts.analysis || "").trim()}\n\n【学生草稿（文字）】\n${String(opts.draft || "").trim() || "（无）"}\n` +
+    `\n【你刚才的批改意见】\n${String(opts.review || "").trim() || "（无）"}\n` +
+    `\n【你在纸上写的红笔批注】\n${explainAnnotationBrief(opts.annotations)}\n` +
+    "\n请针对学生手写的内容和你的纸上批注进一步讲解。";
+  const r = await chatOnce(`你是${CHECK_SUBJECT[kind]}辅导老师。` + EXPLAIN_SYSTEM, user, { images });
+  return { explanation: repairMathDelims(r.content.trim()), model: r.config.model };
 }
 
 /** 「API 设置」里测试连接：用传入（未保存）的配置发一条最小请求 */
