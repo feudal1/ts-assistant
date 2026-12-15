@@ -17,6 +17,14 @@ try {
   for (const label of ["六角螺栓", "六角螺母", "深沟球轴承", "直齿轮", "联轴器", "直线导轨", "滑块", "压缩弹簧", "电机"]) {
     assert.ok(await page.getByRole("button", { name: label, exact: true }).count(), `零件库缺少机械零件「${label}」`);
   }
+  await page.waitForFunction(
+    () => {
+      const images = [...document.querySelectorAll(".mech-part-button img")];
+      return images.length === 17 && images.every((image) => image.complete && image.naturalWidth > 0);
+    },
+    null,
+    { timeout: 20000 },
+  );
 
   const addPart = async (label) => {
     await page.getByRole("button", { name: label, exact: true }).first().click();

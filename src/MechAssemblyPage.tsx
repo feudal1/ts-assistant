@@ -403,6 +403,67 @@ function partGeometry(type: PartType): THREE.BufferGeometry {
   return geometry;
 }
 
+const thumbCache = new Map<PartType, string>();
+const THUMB_SIZE = 128;
+
+/** 用离屏 WebGL 给每种机械零件拍一张等轴测缩略图（透明底 PNG data URL）。 */
+function renderPartThumbnails(): Partial<Record<PartType, string>> {
+  const canvas = document.createElement("canvas");
+  canvas.width = THUMB_SIZE;
+  canvas.height = THUMB_SIZE;
+  const renderer = new THREE.WebGLRenderer({ canvas, alpha: true, antialias: true, preserveDrawingBuffer: true });
+  renderer.setPixelRatio(1);
+  renderer.setSize(THUMB_SIZE, THUMB_SIZE, false);
+  renderer.setClearColor(0x000000, 0);
+
+  const scene = new THREE.Scene();
+  scene.add(new THREE.HemisphereLight(0xffffff, 0x8795a5, 2.0));
+  const keyLight = new THREE.DirectionalLight(0xffffff, 2.4);
+  keyLight.position.set(4, 6, 5);
+  scene.add(keyLight);
+  const fillLight = new THREE.DirectionalLight(0xdbe6f2, 0.9);
+  fillLight.position.set(-5, 1, -4);
+  scene.add(fillLight);
+
+  const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 4000);
+  const viewDirection = new THREE.Vector3(1, 0.78, 1.25).normalize();
+  const result: Partial<Record<PartType, string>> = {};
+
+  for (const type of PART_ORDER) {
+    const geometry = partGeometry(type);
+    if (!geometry.boundingBox) geometry.computeBoundingBox();
+    const bounds = geometry.boundingBox;
+    const maxSize = bounds
+      ? Math.max(bounds.max.x - bounds.min.x, bounds.max.y - bounds.min.y, bounds.max.z - bounds.min.z)
+      : 40;
+    const extent = Math.max(maxSize * 0.56, 1);
+    camera.left = -extent;
+    camera.right = extent;
+    camera.top = extent;
+    camera.bottom = -extent;
+    camera.position.copy(viewDirection).multiplyScalar(extent * 6 + 80);
+    camera.lookAt(0, 0, 0);
+    camera.near = 0.1;
+    camera.far = camera.position.length() * 2 + 100;
+    camera.updateProjectionMatrix();
+
+    const material = new THREE.MeshStandardMaterial({
+      color: PART_META[type].color,
+      metalness: 0.35,
+      roughness: 0.45,
+    });
+    const mesh = new THREE.Mesh(geometry, material);
+    scene.add(mesh);
+    renderer.render(scene, camera);
+    result[type] = canvas.toDataURL("image/png");
+    scene.remove(mesh);
+    material.dispose();
+  }
+
+  renderer.dispose();
+  return result;
+}
+
 function newId(): string {
   try {
     return crypto.randomUUID();
@@ -771,6 +832,30 @@ export default function MechAssemblyPage() {
   const [saveState, setSaveState] = useState<"saved" | "saving" | "error">("saved");
   const [notice, setNotice] = useState<string | null>(null);
   const [selectedObject, setSelectedObject] = useState<THREE.Object3D | null>(null);
+  const [thumbnails, setThumbnails] = useState<Partial<Record<PartType, string>>>(() => {
+    const initial: Partial<Record<PartType, string>> = {};
+    for (const [type, url] of thumbCache) initial[type] = url;
+    return initial;
+  });
+
+  useEffect(() => {
+    if (PART_ORDER.every((type) => thumbCache.has(type))) return undefined;
+    const timer = window.setTimeout(() => {
+      try {
+        const generated = renderPartThumbnails();
+        for (const type of PART_ORDER) {
+          const url = generated[type];
+          if (url) thumbCache.set(type, url);
+        }
+        const next: Partial<Record<PartType, string>> = {};
+        for (const [type, url] of thumbCache) next[type] = url;
+        setThumbnails(next);
+      } catch {
+        // WebGL 不可用时零件按钮继续用色块占位。
+      }
+    }, 30);
+    return () => window.clearTimeout(timer);
+  }, []);
 
   const objectsRef = useRef(new Map<string, THREE.Object3D>());
   const gizmoBusyRef = useRef(false);
@@ -1177,18 +1262,28 @@ export default function MechAssemblyPage() {
             paddingLeft: 6 + depth * 14,
             background: selectedSet.has(node.id) ? "#fff3d6" : "transparent",
           }}
-          title={node.kind === "group" ? "装配组（点选后可整体移动）" : "零件"}
+          title={
+            node.kind === "group"
+              ? "装配组（点选后可整体移动）"
+              : node.type
+                ? `${PART_META[node.type].label} · ${PART_META[node.type].spec}`
+                : "零件"
+          }
         >
-          <span
-            style={{
-              width: 10,
-              height: 10,
-              borderRadius: node.kind === "group" ? 2 : "50%",
-              background: node.kind === "part" && node.type ? PART_META[node.type].color : "#4e5969",
-              border: node.kind === "group" ? "1px solid #4e5969" : "none",
-              flex: "0 0 auto",
-            }}
-          />
+          {node.kind === "part" && node.type && thumbnails[node.type] ? (
+            <img src={thumbnails[node.type]} alt="" draggable={false} style={sceneRowThumbStyle} />
+          ) : (
+            <span
+              style={{
+                width: 10,
+                height: 10,
+                borderRadius: node.kind === "group" ? 2 : "50%",
+                background: node.kind === "part" && node.type ? PART_META[node.type].color : "#4e5969",
+                border: node.kind === "group" ? "1px solid #4e5969" : "none",
+                flex: "0 0 auto",
+              }}
+            />
+          )}
           <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{node.name}</span>
         </button>
         {renderRows(node.id, depth + 1)}
@@ -1254,7 +1349,7 @@ export default function MechAssemblyPage() {
       <div style={mainStyle}>
         <aside style={{ ...panelStyle, width: 236, flex: "0 0 236px" }}>
           <h3 style={panelTitleStyle}>零件库（点击添加）</h3>
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: 6 }}>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gap: 6 }}>
             {PART_ORDER.map((type) => (
               <button
                 key={type}
@@ -1264,16 +1359,27 @@ export default function MechAssemblyPage() {
                 onClick={() => addPart(type)}
                 style={partButtonStyle}
               >
-                <span
-                  style={{
-                    width: 12,
-                    height: 12,
-                    borderRadius: 3,
-                    background: PART_META[type].color,
-                    flex: "0 0 auto",
-                  }}
-                />
-                <span>{PART_META[type].label}</span>
+                <span style={thumbFrameStyle}>
+                  {thumbnails[type] ? (
+                    <img
+                      className="mech-part-thumb"
+                      src={thumbnails[type]}
+                      alt=""
+                      draggable={false}
+                      style={thumbImageStyle}
+                    />
+                  ) : (
+                    <span
+                      style={{
+                        width: 14,
+                        height: 14,
+                        borderRadius: 3,
+                        background: PART_META[type].color,
+                      }}
+                    />
+                  )}
+                </span>
+                <span style={partButtonLabelStyle}>{PART_META[type].label}</span>
               </button>
             ))}
           </div>
@@ -1608,16 +1714,56 @@ const actionRowStyle: CSSProperties = {
 
 const partButtonStyle: CSSProperties = {
   display: "flex",
+  flexDirection: "column",
   alignItems: "center",
-  gap: 6,
-  padding: "7px 8px",
-  fontSize: 12,
+  justifyContent: "flex-start",
+  gap: 4,
+  padding: "6px 4px",
+  minWidth: 0,
+  fontSize: 11,
   border: "1px solid #dfe5ec",
   background: "#f7f9fb",
   color: "#1d2129",
   borderRadius: 6,
   cursor: "pointer",
-  textAlign: "left",
+  textAlign: "center",
+};
+
+const thumbFrameStyle: CSSProperties = {
+  width: 48,
+  height: 48,
+  display: "flex",
+  alignItems: "center",
+  justifyContent: "center",
+  borderRadius: 6,
+  background: "#eef2f7",
+  overflow: "hidden",
+  flex: "0 0 auto",
+};
+
+const thumbImageStyle: CSSProperties = {
+  width: "100%",
+  height: "100%",
+  objectFit: "contain",
+  display: "block",
+  pointerEvents: "none",
+};
+
+const partButtonLabelStyle: CSSProperties = {
+  width: "100%",
+  overflow: "hidden",
+  textOverflow: "ellipsis",
+  whiteSpace: "nowrap",
+};
+
+const sceneRowThumbStyle: CSSProperties = {
+  width: 20,
+  height: 20,
+  borderRadius: 4,
+  background: "#eef2f7",
+  objectFit: "contain",
+  flex: "0 0 auto",
+  display: "block",
 };
 
 const sceneRowStyle: CSSProperties = {
