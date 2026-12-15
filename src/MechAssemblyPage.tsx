@@ -2708,6 +2708,30 @@ export default function MechAssemblyPage() {
                       >
                         {partA?.name ?? "?"} ↔ {partB?.name ?? "?"} · {mateTypeLabel(mate.type)}
                       </span>
+                      {partA && partB ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const patches = computeMateRepair(mate.type, partA, partB);
+                            if (!patches || patches.size === 0) {
+                              setNotice("这个配对暂时不能自动对正（零件不在同一层级、被固定或类型不符）。");
+                              return;
+                            }
+                            setNodes((previous) =>
+                              previous.map((node) => {
+                                const patch = patches.get(node.id);
+                                return patch ? { ...node, ...patch } : node;
+                              }),
+                            );
+                            for (const partId of patches.keys()) cycleStateRef.current.delete(partId);
+                            setNotice("已按机械啮合位置对正。");
+                          }}
+                          style={smallButtonStyle}
+                          title="重新摆正这一对零件的啮合位置"
+                        >
+                          对正
+                        </button>
+                      ) : null}
                       <button type="button" onClick={() => removeMate(mate.id)} style={smallButtonStyle}>
                         删除
                       </button>

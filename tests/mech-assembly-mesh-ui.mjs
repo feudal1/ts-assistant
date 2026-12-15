@@ -120,6 +120,22 @@ try {
     Math.min(phaseDiffDeg, (toothStep * 180) / Math.PI - phaseDiffDeg) < 0.2,
     `两齿轮齿相应错开半个齿距（相位差 ${phaseDiffDeg}°）`,
   );
+
+  // 手动挪开后再点配对列表里的「对正」，应重新回到啮合位置
+  await inputs.nth(0).fill("50");
+  await inputs.nth(0).press("Enter");
+  await page.waitForTimeout(300);
+  await page.getByRole("button", { name: "对正", exact: true }).click();
+  await page.waitForTimeout(400);
+  assert.match(await page.getByRole("status").innerText(), /已按机械啮合位置对正/, "「对正」按钮应重排到啮合位置");
+  const repairedBPos = await readVec(0);
+  await rows.nth(0).click();
+  await page.waitForTimeout(200);
+  const repairedAPos = await readVec(0);
+  assert.ok(
+    Math.abs(Math.abs(repairedBPos[0] - repairedAPos[0]) - 28) < 0.05,
+    `「对正」后两齿轮中心距应恢复 28mm（${repairedAPos[0]} vs ${repairedBPos[0]}）`,
+  );
   await page.screenshot({ path: ".local/mech-gear-gear-mesh.png" });
 
   await mkdir(".local", { recursive: true });
