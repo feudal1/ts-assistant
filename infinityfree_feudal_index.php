@@ -659,6 +659,72 @@ function showDirectHome(): void
         ],
     ];
 
+    // ---------- 本地菜单同步（ifree-menu.json + ifree-menu-status.json） ----------
+    // 由本机 scripts/sync-lan-gist.mjs 每分钟生成/上传：菜单来自 src/rootTabs.ts，状态来自端口探测。
+    // 本机离线或某个服务没开时，依赖它的按钮自动隐藏；没有同步文件时退回上面的静态清单。
+    $hiddenLocalButtons = 0;
+    $menuFile = __DIR__ . '/ifree-menu.json';
+    $statusFile = __DIR__ . '/ifree-menu-status.json';
+    if (is_file($menuFile)) {
+        $menuData = json_decode((string) file_get_contents($menuFile), true);
+        $statusData = is_file($statusFile) ? json_decode((string) file_get_contents($statusFile), true) : null;
+        $statusFresh = is_array($statusData)
+            && isset($statusData['updatedAt'])
+            && (int) $statusData['updatedAt'] > 0
+            && (time() - (int) $statusData['updatedAt']) <= 300;
+        $hubOnline = $statusFresh && !empty($statusData['hub']);
+        $portsOnline = $statusFresh && isset($statusData['ports']) && is_array($statusData['ports'])
+            ? $statusData['ports']
+            : [];
+        if (is_array($menuData) && isset($menuData['sections']) && is_array($menuData['sections'])) {
+            $syncedSections = [];
+            foreach ($menuData['sections'] as $menuSec) {
+                if (!is_array($menuSec) || !isset($menuSec['items']) || !is_array($menuSec['items'])) {
+                    continue;
+                }
+                $syncedItems = [];
+                foreach ($menuSec['items'] as $menuItem) {
+                    if (!is_array($menuItem)) {
+                        continue;
+                    }
+                    $mKind = isset($menuItem['kind']) && is_string($menuItem['kind']) ? $menuItem['kind'] : 'public';
+                    $mSpec = isset($menuItem['spec']) && is_string($menuItem['spec']) ? $menuItem['spec'] : '';
+                    $mPort = isset($menuItem['port']) ? (string) $menuItem['port'] : '';
+                    if ($mKind === 'mesh-tab' && !$hubOnline) {
+                        $hiddenLocalButtons++;
+                        continue;
+                    }
+                    if ($mKind === 'mesh-svc') {
+                        if ($mPort === '' && str_starts_with($mSpec, 'svc:')) {
+                            $svcParts = explode(':', substr($mSpec, 4), 2);
+                            $mPort = isset($svcParts[0]) ? $svcParts[0] : '';
+                        }
+                        if (!($statusFresh && !empty($portsOnline[$mPort]))) {
+                            $hiddenLocalButtons++;
+                            continue;
+                        }
+                    }
+                    $syncedItems[] = [
+                        isset($menuItem['label']) && is_string($menuItem['label']) ? $menuItem['label'] : '',
+                        $mSpec,
+                        isset($menuItem['icon']) && is_string($menuItem['icon']) ? $menuItem['icon'] : '',
+                        isset($menuItem['title']) && is_string($menuItem['title']) ? $menuItem['title'] : '',
+                        $mKind,
+                    ];
+                }
+                if (count($syncedItems) > 0) {
+                    $syncedSections[] = [
+                        'label' => isset($menuSec['label']) && is_string($menuSec['label']) ? $menuSec['label'] : '',
+                        'items' => $syncedItems,
+                    ];
+                }
+            }
+            if (count($syncedSections) > 0) {
+                $sections = $syncedSections;
+            }
+        }
+    }
+
     echo '<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">';
     echo '<meta name="viewport" content="width=device-width,initial-scale=1">';
     echo '<title>' . htmlspecialchars($pageTitle, ENT_QUOTES, 'UTF-8') . '</title>';
@@ -738,6 +804,9 @@ html,body{margin:0;min-height:100dvh;background:#f0f2f5}
     echo '<button type="submit" class="menu-home-search-btn">搜索</button>';
     echo '</div></form>';
     echo '<p class="menu-home-hint">用本地网络打开。本机页面和端口服务默认使用服务器同步的当前局域网 IP；同步失败时才回退组网地址。</p>';
+    if ($hiddenLocalButtons > 0) {
+        echo '<p class="menu-home-hint">本机有 ' . (int) $hiddenLocalButtons . ' 个入口当前不可用（服务未启动或电脑离线），已暂时隐藏。</p>';
+    }
     echo '<div class="menu-home-sections">';
     echo '<section class="menu-home-section menu-home-section--schedule" id="menuHomeTodaySchedule">';
     echo '<h2 class="menu-home-head"><span>今日日程</span>';

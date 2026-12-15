@@ -14,8 +14,9 @@
  * Tokens may also come from bom-tunnel.config.json and .local/ifree-todo.json.
  */
 import os from "node:os";
+import net from "node:net";
 import { createHash } from "node:crypto";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -148,7 +149,18 @@ async function writeGistLatest(token, gistId, data) {
 }
 
 function ftpArgs(ifree, extra) {
-  return ["-sS", "--connect-timeout", "25", "-u", `${ifree.user}:${ifree.pass}`, ...extra];
+  // --max-time 防止 FTP 抽风把整轮同步（含状态心跳）卡死；--ftp-pasv 显式被动模式。
+  return [
+    "-sS",
+    "--ftp-pasv",
+    "--connect-timeout",
+    "25",
+    "--max-time",
+    "120",
+    "-u",
+    `${ifree.user}:${ifree.pass}`,
+    ...extra,
+  ];
 }
 
 function downloadIfreeLatest(ifree) {
@@ -219,6 +231,155 @@ async function syncTodaySchedule(ifree) {
   return true;
 }
 
+/** 生成 source hash（菜单状态对比用）。 */
+function sha256(text) {
+  return createHash("sha256").update(text).digest("hex");
+}
+
+/**
+ * 从 src/rootTabs.ts 重新生成 InfinityFree 主页菜单（tsx 子进程，约 0.5s）。
+ * 每分钟都重算，但只有内容变化才上传；本地改「我的常用/置顶/直连…」后一分钟内自动同步。
+ */
+function buildMenuFromSource() {
+  const tsxCli = join(root, "node_modules", "tsx", "dist", "cli.mjs");
+  const res = spawnSync(process.execPath, [tsxCli, join(root, "scripts", "ifree-menu.mts")], {
+    cwd: root,
+    encoding: "utf8",
+    windowsHide: true,
+    timeout: 60_000,
+    maxBuffer: 4 * 1024 * 1024,
+  });
+  if (res.status !== 0) {
+    throw new Error(`menu build failed: ${(res.stderr || res.stdout || "").trim().slice(0, 300)}`);
+  }
+  const menu = JSON.parse(res.stdout || "{}");
+  if (!menu || !Array.isArray(menu.sections)) throw new Error("menu build returned invalid JSON");
+  return menu;
+}
+
+function uploadIfreeFile(ifree, fileName, data) {
+  if (!ifree.user || !ifree.pass) throw new Error("missing IFREE_FTP_USER / IFREE_FTP_PASS");
+  const dir = join(root, ".local");
+  mkdirSync(dir, { recursive: true });
+  const tmp = join(dir, `ifree-upload-${fileName}`);
+  writeFileSync(tmp, JSON.stringify(data), "utf8");
+  execFileSync(
+    "curl",
+    ftpArgs(ifree, ["-T", tmp, `ftp://${ifree.host}/feudal.ifree.page/htdocs/${fileName}`]),
+    { stdio: ["ignore", "ignore", "pipe"] },
+  );
+}
+
+function probePort(port, timeoutMs = 800) {
+  return new Promise((resolve) => {
+    const socket = net.connect({ host: "127.0.0.1", port: Number(port) });
+    let settled = false;
+    const finish = (ok) => {
+      if (settled) return;
+      settled = true;
+      socket.destroy();
+      resolve(ok);
+    };
+    socket.setTimeout(timeoutMs, () => finish(false));
+    socket.once("connect", () => finish(true));
+    socket.once("error", () => finish(false));
+  });
+}
+
+/** 本机服务在线状态：hub = 工作助手(5173)+chat-proxy(8787) 都在；ports = 菜单里各本机端口。 */
+async function buildMenuStatus(ports) {
+  const result = {};
+  for (const port of ports) result[String(port)] = await probePort(port);
+  const hub = (await probePort(5173)) && (await probePort(8787));
+  return { updatedAt: Math.floor(Date.now() / 1000), hub, ports: result };
+}
+
+function listRemoteIcons(ifree) {
+  try {
+    const out = execFileSync(
+      "curl",
+      ftpArgs(ifree, [`ftp://${ifree.host}/feudal.ifree.page/htdocs/page-icons/`]),
+      { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] },
+    );
+    return new Set(
+      out
+        .split(/\r?\n/)
+        .map((line) => line.trim().split(/\s+/).pop() || "")
+        .filter((name) => name && name !== "." && name !== ".."),
+    );
+  } catch {
+    return new Set();
+  }
+}
+
+/** 菜单引用了但远端还没有的图标，从 public/page-icons 补传。 */
+function syncIfreeIcons(ifree, menu) {
+  const names = new Set();
+  for (const sec of menu.sections || []) {
+    for (const item of sec.items || []) {
+      const m = /^\/page-icons\/([A-Za-z0-9._-]+)$/.exec(String(item.icon || ""));
+      if (m) names.add(m[1]);
+    }
+  }
+  if (!names.size) return 0;
+  const remote = listRemoteIcons(ifree);
+  const localDir = join(root, "public", "page-icons");
+  let uploaded = 0;
+  for (const name of names) {
+    if (remote.has(name)) continue;
+    const local = join(localDir, name);
+    if (!existsSync(local)) {
+      console.warn(`[sync-lan-gist] menu icon missing locally: ${name}`);
+      continue;
+    }
+    execFileSync(
+      "curl",
+      ftpArgs(ifree, [
+        "--ftp-create-dirs",
+        "-T",
+        local,
+        `ftp://${ifree.host}/feudal.ifree.page/htdocs/page-icons/${name}`,
+      ]),
+      { stdio: ["ignore", "ignore", "pipe"] },
+    );
+    uploaded++;
+  }
+  return uploaded;
+}
+
+/**
+ * 菜单结构（本地改了才传）+ 状态心跳（每分钟传：更新时间戳，PHP 超过 5 分钟没收到就当本机离线，
+ * 自动把依赖本机的按钮藏起来）。
+ */
+async function syncIfreeMenu(ifree) {
+  if (!ifree.user || !ifree.pass) return [];
+  const writes = [];
+  const menu = buildMenuFromSource();
+  const statePath = join(root, ".local", "ifree-menu-state.json");
+  const prev = loadJsonFile(statePath);
+  const menuHash = sha256(JSON.stringify({ sections: menu.sections, ports: menu.ports }));
+  if (prev.menuHash !== menuHash) {
+    uploadIfreeFile(ifree, "ifree-menu.json", {
+      version: 1,
+      generatedAt: Math.floor(Date.now() / 1000),
+      source: "src/rootTabs.ts",
+      sections: menu.sections,
+      ports: menu.ports,
+    });
+    writes.push("menu");
+    try {
+      const uploaded = syncIfreeIcons(ifree, menu);
+      if (uploaded) writes.push(`icons:${uploaded}`);
+    } catch (err) {
+      console.error(`[sync-lan-gist] menu icons: ${err?.message || err}`);
+    }
+    writeFileSync(statePath, JSON.stringify({ menuHash, uploadedAt: Math.floor(Date.now() / 1000) }), "utf8");
+  }
+  const status = await buildMenuStatus(menu.ports || []);
+  uploadIfreeFile(ifree, "ifree-menu-status.json", status);
+  return writes;
+}
+
 function sameLanEntry(data, lanUrl, device) {
   return data.lanUrl === lanUrl && data.lanDevice === device;
 }
@@ -264,6 +425,12 @@ async function syncOnce() {
     if (await syncTodaySchedule(ifree)) writes.push("schedule");
   } catch (err) {
     console.error(`[sync-lan-gist] schedule: ${err?.message || err}`);
+  }
+
+  try {
+    writes.push(...(await syncIfreeMenu(ifree)));
+  } catch (err) {
+    console.error(`[sync-lan-gist] menu: ${err?.message || err}`);
   }
 
   if (!writes.length) {
