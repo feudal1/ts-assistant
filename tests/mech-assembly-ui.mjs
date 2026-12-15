@@ -31,7 +31,7 @@ try {
     await page.waitForTimeout(300);
   };
   const rows = page.locator(".mech-scene-row");
-  const inspectorInputs = page.locator("aside").last().locator("input");
+  const inspectorInputs = page.locator("aside").last().locator('input[type="number"]');
 
   await addPart("六角螺栓");
   await addPart("六角螺母");

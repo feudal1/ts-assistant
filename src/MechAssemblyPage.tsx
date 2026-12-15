@@ -41,6 +41,26 @@ type PartType =
   | "motor";
 type NodeKind = "part" | "group";
 type TransformMode = "translate" | "rotate" | "scale";
+type DriveKind = "rotate" | "linear";
+type MateType = "gearGear" | "gearRack";
+
+interface PartDrive {
+  kind: DriveKind;
+  /** 旋转：°/s；平移：mm/s。可正可负。 */
+  speed: number;
+}
+
+interface Mate {
+  id: string;
+  type: MateType;
+  a: string;
+  b: string;
+}
+
+interface SceneState {
+  nodes: SceneNode[];
+  mates: Mate[];
+}
 
 interface SceneNode {
   id: string;
@@ -52,17 +72,28 @@ interface SceneNode {
   rotation: Vec3;
   scale: Vec3;
   parentId: string | null;
+  /** 固定的零件不参与运动，也不允许手动移动。 */
+  fixed?: boolean;
+  /** 零件自带的驱动（旋转绕本地 Y 轴，平移沿本地 X 轴）。 */
+  drive?: PartDrive;
 }
 
 interface SceneFile {
   kind: string;
   version: number;
   nodes: SceneNode[];
+  mates?: Mate[];
 }
 
 const STORAGE_KEY = "mech-assembly-scene-v1";
 const SCENE_KIND = "mech-assembly.scene";
 const ROTATION_SNAP_DEG = 15;
+/** 直齿轮 m2·z14 的节圆半径（mm）；齿条 m2 与之相配。 */
+const GEAR_PITCH_RADIUS_MM = 14;
+/** 齿轮转 1° 对应的齿条平移量（mm）。 */
+const GEAR_ROT_TO_RACK_MM_PER_DEG = (Math.PI * GEAR_PITCH_RADIUS_MM) / 180;
+/** 两个同规格直齿轮外啮合，转向相反。 */
+const GEAR_GEAR_RATIO = -1;
 
 const PART_ORDER: PartType[] = [
   "hexBolt",
@@ -497,6 +528,10 @@ function baseName(kind: NodeKind, type?: PartType): string {
   return kind === "part" && type ? PART_META[type].label : "装配组";
 }
 
+function mateTypeLabel(type: MateType): string {
+  return type === "gearGear" ? "齿轮–齿轮" : "齿轮–齿条";
+}
+
 function uniqueName(used: Set<string>, kind: NodeKind, type?: PartType): string {
   const label = baseName(kind, type);
   let index = 1;
@@ -525,6 +560,13 @@ function sanitizeNodes(raw: unknown): SceneNode[] | null {
       else if (rawType in LEGACY_PART_TYPES) type = LEGACY_PART_TYPES[rawType];
       else type = "hexBolt";
     }
+    let drive: PartDrive | undefined;
+    if (kind === "part" && record.drive && typeof record.drive === "object") {
+      const rawDrive = record.drive as Record<string, unknown>;
+      const driveKind = rawDrive.kind === "rotate" || rawDrive.kind === "linear" ? rawDrive.kind : null;
+      const speed = typeof rawDrive.speed === "number" && Number.isFinite(rawDrive.speed) ? rawDrive.speed : 0;
+      if (driveKind) drive = { kind: driveKind, speed };
+    }
     nodes.push({
       id,
       kind,
@@ -543,6 +585,8 @@ function sanitizeNodes(raw: unknown): SceneNode[] | null {
           ]
         : [1, 1, 1],
       parentId: typeof record.parentId === "string" && record.parentId.length > 0 ? record.parentId : null,
+      fixed: kind === "part" ? record.fixed === true : undefined,
+      drive,
     });
   }
   // 清理指向不存在父节点的引用与父链环
@@ -575,14 +619,53 @@ function sanitizeNodes(raw: unknown): SceneNode[] | null {
   return nodes;
 }
 
-function loadNodes(): SceneNode[] {
+function sanitizeMates(raw: unknown, nodes: SceneNode[]): Mate[] {
+  if (!Array.isArray(raw)) return [];
+  const partById = new Map<string, SceneNode>();
+  for (const node of nodes) {
+    if (node.kind === "part") partById.set(node.id, node);
+  }
+  const mates: Mate[] = [];
+  const seenIds = new Set<string>();
+  const seenPairs = new Set<string>();
+  for (const item of raw) {
+    if (!item || typeof item !== "object") continue;
+    const record = item as Record<string, unknown>;
+    const type: MateType | null =
+      record.type === "gearGear" || record.type === "gearRack" ? record.type : null;
+    const a = typeof record.a === "string" ? record.a : "";
+    const b = typeof record.b === "string" ? record.b : "";
+    if (!type || !a || !b || a === b) continue;
+    const partA = partById.get(a);
+    const partB = partById.get(b);
+    if (!partA || !partB) continue;
+    if (type === "gearGear" && !(partA.type === "spurGear" && partB.type === "spurGear")) continue;
+    if (type === "gearRack") {
+      const oneGearOneRack =
+        (partA.type === "spurGear" && partB.type === "rack") ||
+        (partA.type === "rack" && partB.type === "spurGear");
+      if (!oneGearOneRack) continue;
+    }
+    const pairKey = `${type}:${[a, b].sort().join("|")}`;
+    if (seenPairs.has(pairKey)) continue;
+    seenPairs.add(pairKey);
+    let id = typeof record.id === "string" && record.id.length > 0 ? record.id : newId();
+    if (seenIds.has(id)) id = newId();
+    seenIds.add(id);
+    mates.push({ id, type, a, b });
+  }
+  return mates;
+}
+
+function loadScene(): SceneState {
   try {
     const raw = readScopedLocal(STORAGE_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw) as { nodes?: unknown };
-    return sanitizeNodes(parsed?.nodes) ?? [];
+    if (!raw) return { nodes: [], mates: [] };
+    const parsed = JSON.parse(raw) as { nodes?: unknown; mates?: unknown };
+    const nodes = sanitizeNodes(parsed?.nodes) ?? [];
+    return { nodes, mates: sanitizeMates(parsed?.mates, nodes) };
   } catch {
-    return [];
+    return { nodes: [], mates: [] };
   }
 }
 
@@ -680,11 +763,281 @@ function findFreePlacement(type: PartType, nodes: SceneNode[]): Vec3 {
   return [0, round(restY), 0];
 }
 
+interface KinematicSource {
+  key: string;
+  value: number;
+  partId: string;
+  kind: "drive-rotate" | "drive-linear" | "fixed";
+}
+
+interface KinematicEdge {
+  to: string;
+  factor: number;
+}
+
+interface MotionConflict {
+  partId: string;
+  message: string;
+}
+
+interface MotionAnalysis {
+  rotSpeed: Record<string, number>;
+  linSpeed: Record<string, number>;
+  /** 发生冲突的整个运动分量都会冻结，不允许任何零件继续动。 */
+  frozenIds: Set<string>;
+  conflicts: MotionConflict[];
+  conflictById: Map<string, string>;
+}
+
+function formatSigned(value: number, digits = 2): string {
+  const factor = 10 ** digits;
+  const rounded = Math.round(value * factor) / factor;
+  return `${rounded > 0 ? "+" : ""}${rounded}`;
+}
+
+/**
+ * 运动求解与冲突检查：
+ * - 齿轮—齿轮外啮合：θb = -θa（同规格 1:1 反向）
+ * - 齿轮—齿条：齿条平移量 = 齿轮转角 × 节圆半径
+ * - 零件的旋转驱动（°/s）落在本地 Y 轴，平移驱动（mm/s）落在本地 X 轴
+ * - 固定零件同时约束两轴速度为 0
+ * 约束矛盾时，把该连通的运动分量冻结，并给冲突的驱动/固定所在零件标红。
+ */
+function analyzeKinematics(nodes: SceneNode[], mates: Mate[]): MotionAnalysis {
+  const parts = new Map<string, SceneNode>();
+  for (const node of nodes) {
+    if (node.kind === "part" && node.type) parts.set(node.id, node);
+  }
+  const adjacency = new Map<string, KinematicEdge[]>();
+  const addEdge = (from: string, to: string, factor: number) => {
+    const list = adjacency.get(from);
+    if (list) list.push({ to, factor });
+    else adjacency.set(from, [{ to, factor }]);
+  };
+  for (const mate of mates) {
+    const partA = parts.get(mate.a);
+    const partB = parts.get(mate.b);
+    if (!partA || !partB) continue;
+    if (mate.type === "gearGear") {
+      if (partA.type !== "spurGear" || partB.type !== "spurGear") continue;
+      addEdge(`${partA.id}:rot`, `${partB.id}:rot`, GEAR_GEAR_RATIO);
+      addEdge(`${partB.id}:rot`, `${partA.id}:rot`, 1 / GEAR_GEAR_RATIO);
+    } else {
+      let gear: SceneNode;
+      let rack: SceneNode;
+      if (partA.type === "spurGear" && partB.type === "rack") {
+        gear = partA;
+        rack = partB;
+      } else if (partB.type === "spurGear" && partA.type === "rack") {
+        gear = partB;
+        rack = partA;
+      } else {
+        continue;
+      }
+      addEdge(`${gear.id}:rot`, `${rack.id}:lin`, GEAR_ROT_TO_RACK_MM_PER_DEG);
+      addEdge(`${rack.id}:lin`, `${gear.id}:rot`, 1 / GEAR_ROT_TO_RACK_MM_PER_DEG);
+    }
+  }
+
+  const sources: KinematicSource[] = [];
+  for (const part of parts.values()) {
+    if (part.drive) {
+      const isRotate = part.drive.kind === "rotate";
+      sources.push({
+        key: `${part.id}:${isRotate ? "rot" : "lin"}`,
+        value: part.drive.speed,
+        partId: part.id,
+        kind: isRotate ? "drive-rotate" : "drive-linear",
+      });
+    }
+    if (part.fixed) {
+      sources.push({ key: `${part.id}:rot`, value: 0, partId: part.id, kind: "fixed" });
+      sources.push({ key: `${part.id}:lin`, value: 0, partId: part.id, kind: "fixed" });
+    }
+  }
+
+  const keys = new Set<string>();
+  for (const key of adjacency.keys()) keys.add(key);
+  for (const list of adjacency.values()) {
+    for (const edge of list) keys.add(edge.to);
+  }
+  for (const source of sources) keys.add(source.key);
+
+  const componentByKey = new Map<string, number>();
+  const keysByComponent: string[][] = [];
+  for (const start of keys) {
+    if (componentByKey.has(start)) continue;
+    const componentIndex = keysByComponent.length;
+    const componentKeys: string[] = [];
+    const stack = [start];
+    componentByKey.set(start, componentIndex);
+    while (stack.length > 0) {
+      const key = stack.pop() as string;
+      componentKeys.push(key);
+      for (const edge of adjacency.get(key) ?? []) {
+        if (!componentByKey.has(edge.to)) {
+          componentByKey.set(edge.to, componentIndex);
+          stack.push(edge.to);
+        }
+      }
+    }
+    keysByComponent.push(componentKeys);
+  }
+  const sourcesByComponent: KinematicSource[][] = keysByComponent.map(() => []);
+  for (const source of sources) {
+    const componentIndex = componentByKey.get(source.key);
+    if (componentIndex !== undefined) sourcesByComponent[componentIndex].push(source);
+  }
+
+  const propagate = (componentSources: KinematicSource[]) => {
+    const values = new Map<string, number>();
+    const queue: string[] = [];
+    let consistent = true;
+    for (const source of componentSources) {
+      const existing = values.get(source.key);
+      if (existing !== undefined) {
+        if (Math.abs(existing - source.value) > 1e-6) consistent = false;
+      } else {
+        values.set(source.key, source.value);
+        queue.push(source.key);
+      }
+    }
+    for (let head = 0; head < queue.length; head += 1) {
+      const key = queue[head];
+      const value = values.get(key) as number;
+      for (const edge of adjacency.get(key) ?? []) {
+        const nextValue = value * edge.factor;
+        const existing = values.get(edge.to);
+        if (existing === undefined) {
+          values.set(edge.to, nextValue);
+          queue.push(edge.to);
+        } else if (Math.abs(existing - nextValue) > 1e-6) {
+          consistent = false;
+        }
+      }
+    }
+    return { values, consistent };
+  };
+
+  const rotSpeed: Record<string, number> = {};
+  const linSpeed: Record<string, number> = {};
+  const frozenIds = new Set<string>();
+  const conflictMessages = new Map<string, Set<string>>();
+  const addConflict = (partId: string, message: string) => {
+    let messages = conflictMessages.get(partId);
+    if (!messages) {
+      messages = new Set<string>();
+      conflictMessages.set(partId, messages);
+    }
+    messages.add(message);
+  };
+
+  for (let componentIndex = 0; componentIndex < keysByComponent.length; componentIndex += 1) {
+    const componentSources = sourcesByComponent[componentIndex];
+    if (componentSources.length === 0) continue;
+    const componentKeys = keysByComponent[componentIndex];
+    const full = propagate(componentSources);
+    if (full.consistent) {
+      for (const key of componentKeys) {
+        const value = full.values.get(key) ?? 0;
+        const partId = key.slice(0, -4);
+        if (key.endsWith(":rot")) rotSpeed[partId] = value;
+        else linSpeed[partId] = value;
+      }
+      continue;
+    }
+    for (const key of componentKeys) frozenIds.add(key.slice(0, -4));
+    let marked = false;
+    for (let sourceIndex = 0; sourceIndex < componentSources.length; sourceIndex += 1) {
+      const source = componentSources[sourceIndex];
+      const rest = componentSources.filter((_, itemIndex) => itemIndex !== sourceIndex);
+      const result = propagate(rest);
+      if (!result.consistent) {
+        addConflict(source.partId, "收到多个互相冲突的运动/固定约束（冲突）");
+        marked = true;
+        continue;
+      }
+      const derived = result.values.get(source.key);
+      if (derived === undefined) continue;
+      if (Math.abs(derived - source.value) <= 1e-6) continue;
+      const unit = source.key.endsWith(":lin") ? "mm/s" : "°/s";
+      if (source.kind === "fixed") {
+        addConflict(source.partId, `已固定，但驱动/配对要求它以 ${formatSigned(derived)} ${unit} 运动（冲突）`);
+      } else if (source.kind === "drive-rotate") {
+        addConflict(
+          source.partId,
+          `旋转驱动 ${formatSigned(source.value)} °/s 与其余约束要求的 ${formatSigned(derived)} °/s 冲突`,
+        );
+      } else {
+        addConflict(
+          source.partId,
+          `平移驱动 ${formatSigned(source.value)} mm/s 与其余约束要求的 ${formatSigned(derived)} mm/s 冲突`,
+        );
+      }
+      marked = true;
+    }
+    if (!marked) {
+      for (const source of componentSources) addConflict(source.partId, "配对传递的运动互相冲突");
+    }
+  }
+
+  for (const partId of frozenIds) {
+    delete rotSpeed[partId];
+    delete linSpeed[partId];
+  }
+  for (const partId of frozenIds) {
+    if (!conflictMessages.has(partId)) addConflict(partId, "所在运动链存在冲突，已冻结");
+  }
+  const conflicts: MotionConflict[] = [];
+  const conflictById = new Map<string, string>();
+  for (const [partId, messages] of conflictMessages) {
+    const message = [...messages].join("；");
+    conflictById.set(partId, message);
+    conflicts.push({ partId, message });
+  }
+  return { rotSpeed, linSpeed, frozenIds, conflicts, conflictById };
+}
+
+/** 按求解出的速度推进一帧；有冲突的分量已在上游冻结。 */
+function applyKinematics(nodes: SceneNode[], analysis: MotionAnalysis, dt: number): SceneNode[] {
+  let changed = false;
+  const next = nodes.map((node) => {
+    if (node.kind !== "part" || analysis.frozenIds.has(node.id)) return node;
+    const rotSpeed = analysis.rotSpeed[node.id] ?? 0;
+    const linSpeed = analysis.linSpeed[node.id] ?? 0;
+    if (rotSpeed === 0 && linSpeed === 0) return node;
+    changed = true;
+    const quaternion = new THREE.Quaternion().setFromEuler(
+      new THREE.Euler(node.rotation[0], node.rotation[1], node.rotation[2], "XYZ"),
+    );
+    const position = new THREE.Vector3(node.position[0], node.position[1], node.position[2]);
+    if (linSpeed !== 0) {
+      const direction = new THREE.Vector3(1, 0, 0).applyQuaternion(quaternion);
+      position.addScaledVector(direction, linSpeed * dt);
+    }
+    if (rotSpeed !== 0) {
+      const delta = new THREE.Quaternion().setFromAxisAngle(
+        new THREE.Vector3(0, 1, 0),
+        THREE.MathUtils.degToRad(rotSpeed * dt),
+      );
+      quaternion.multiply(delta);
+    }
+    const euler = new THREE.Euler().setFromQuaternion(quaternion, "XYZ");
+    return {
+      ...node,
+      position: roundVec([position.x, position.y, position.z], 6),
+      rotation: roundVec([euler.x, euler.y, euler.z], 8),
+    };
+  });
+  return changed ? next : nodes;
+}
+
 /** 左侧场景树用的递归行渲染数据 */
 interface SceneTreeProps {
   childrenByParent: Map<string | null, SceneNode[]>;
   registerObject: (id: string, object: THREE.Object3D | null) => void;
   highlightIds: Set<string>;
+  conflictIds: Set<string>;
   isGizmoBusy: () => boolean;
   onSelect: (id: string, additive: boolean) => void;
   onHoverPart: (hovered: boolean) => void;
@@ -694,9 +1047,19 @@ interface SceneNodeViewProps extends SceneTreeProps {
   node: SceneNode;
 }
 
-function SceneNodeView({ node, childrenByParent, highlightIds, registerObject, isGizmoBusy, onSelect, onHoverPart }: SceneNodeViewProps) {
+function SceneNodeView({
+  node,
+  childrenByParent,
+  highlightIds,
+  conflictIds,
+  registerObject,
+  isGizmoBusy,
+  onSelect,
+  onHoverPart,
+}: SceneNodeViewProps) {
   const part = node.kind === "part" ? node.type ?? "hexBolt" : null;
   const highlight = highlightIds.has(node.id);
+  const conflict = conflictIds.has(node.id);
   const children = childrenByParent.get(node.id) ?? [];
   const setObjectRef = useCallback(
     (object: THREE.Object3D | null) => registerObject(node.id, object),
@@ -725,11 +1088,11 @@ function SceneNodeView({ node, childrenByParent, highlightIds, registerObject, i
           onPointerOut={() => onHoverPart(false)}
         >
           <meshStandardMaterial
-            color={PART_META[part].color}
+            color={conflict ? "#e53935" : PART_META[part].color}
             metalness={0.35}
             roughness={0.42}
-            emissive={highlight ? "#f59e0b" : "#000000"}
-            emissiveIntensity={highlight ? 0.55 : 0}
+            emissive={conflict ? "#8f1d1d" : highlight ? "#f59e0b" : "#000000"}
+            emissiveIntensity={conflict || highlight ? 0.5 : 0}
           />
         </mesh>
       ) : null}
@@ -739,6 +1102,7 @@ function SceneNodeView({ node, childrenByParent, highlightIds, registerObject, i
           node={child}
           childrenByParent={childrenByParent}
           highlightIds={highlightIds}
+          conflictIds={conflictIds}
           registerObject={registerObject}
           isGizmoBusy={isGizmoBusy}
           onSelect={onSelect}
@@ -753,10 +1117,12 @@ function NumField({
   value,
   onChange,
   step,
+  disabled = false,
 }: {
   value: number;
   onChange: (value: number) => void;
   step: number;
+  disabled?: boolean;
 }) {
   const [text, setText] = useState(() => formatNumber(value));
   useEffect(() => {
@@ -772,8 +1138,10 @@ function NumField({
   };
   return (
     <input
+      type="number"
       value={text}
       step={step}
+      disabled={disabled}
       onChange={(event) => setText(event.target.value)}
       onBlur={(event) => commit(event.target.value)}
       onKeyDown={(event) => {
@@ -784,7 +1152,7 @@ function NumField({
           setText(formatNumber(value));
         }
       }}
-      style={inputStyle}
+      style={disabled ? { ...inputStyle, background: "#f5f6f8", color: "#a7b0bc" } : inputStyle}
     />
   );
 }
@@ -794,11 +1162,13 @@ function Vec3Fields({
   values,
   onChange,
   step = 1,
+  disabled = false,
 }: {
   label: string;
   values: Vec3;
   onChange: (values: Vec3) => void;
   step?: number;
+  disabled?: boolean;
 }) {
   return (
     <div style={{ marginTop: 10 }}>
@@ -810,6 +1180,7 @@ function Vec3Fields({
             <NumField
               value={values[index]}
               step={step}
+              disabled={disabled}
               onChange={(next) => {
                 const copy = values.slice() as Vec3;
                 copy[index] = next;
@@ -824,7 +1195,10 @@ function Vec3Fields({
 }
 
 export default function MechAssemblyPage() {
-  const [nodes, setNodes] = useState<SceneNode[]>(() => loadNodes());
+  const [initialScene] = useState<SceneState>(() => loadScene());
+  const [nodes, setNodes] = useState<SceneNode[]>(initialScene.nodes);
+  const [mates, setMates] = useState<Mate[]>(initialScene.mates);
+  const [running, setRunning] = useState(false);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [mode, setMode] = useState<TransformMode>("translate");
   const [snap, setSnap] = useState(true);
@@ -897,6 +1271,14 @@ export default function MechAssemblyPage() {
     () => nodes.filter((node) => selectedIds.includes(node.id)),
     [nodes, selectedIds],
   );
+  const nodeById = useMemo(() => new Map(nodes.map((node) => [node.id, node])), [nodes]);
+  const motion = useMemo(() => analyzeKinematics(nodes, mates), [nodes, mates]);
+  const conflictIdSet = useMemo(
+    () => new Set(motion.conflicts.map((conflict) => conflict.partId)),
+    [motion],
+  );
+  const motionRef = useRef(motion);
+  motionRef.current = motion;
   const singleSelectedId = selectedIds.length === 1 ? selectedIds[0] : null;
   const selectedNode = singleSelectedId ? nodes.find((node) => node.id === singleSelectedId) ?? null : null;
 
@@ -923,10 +1305,11 @@ export default function MechAssemblyPage() {
   }, [selectedNode?.id, nodes.length]);
 
   useEffect(() => {
+    if (running) return undefined;
     setSaveState("saving");
     const timer = window.setTimeout(() => {
       try {
-        const payload: SceneFile = { kind: SCENE_KIND, version: 1, nodes };
+        const payload: SceneFile = { kind: SCENE_KIND, version: 2, nodes, mates };
         writeScopedLocal(STORAGE_KEY, JSON.stringify(payload));
         setSaveState("saved");
       } catch {
@@ -934,7 +1317,21 @@ export default function MechAssemblyPage() {
       }
     }, 250);
     return () => window.clearTimeout(timer);
-  }, [nodes]);
+  }, [nodes, mates, running]);
+
+  useEffect(() => {
+    if (!running) return undefined;
+    let frame = 0;
+    let last = performance.now();
+    const tick = (now: number) => {
+      const dt = Math.min(Math.max((now - last) / 1000, 0), 0.05);
+      last = now;
+      setNodes((previous) => applyKinematics(previous, motionRef.current, dt));
+      frame = window.requestAnimationFrame(tick);
+    };
+    frame = window.requestAnimationFrame(tick);
+    return () => window.cancelAnimationFrame(frame);
+  }, [running]);
 
   useEffect(() => {
     if (!notice) return undefined;
@@ -950,7 +1347,10 @@ export default function MechAssemblyPage() {
     [],
   );
 
-  const updateNode = (id: string, patch: Partial<Pick<SceneNode, "position" | "rotation" | "scale" | "name">>) => {
+  const updateNode = (
+    id: string,
+    patch: Partial<Pick<SceneNode, "position" | "rotation" | "scale" | "name" | "fixed" | "drive">>,
+  ) => {
     setNodes((previous) => previous.map((node) => (node.id === id ? { ...node, ...patch } : node)));
   };
 
@@ -973,18 +1373,17 @@ export default function MechAssemblyPage() {
 
   const deleteSelected = () => {
     if (selectedIds.length === 0) return;
-    setNodes((previous) => {
-      const remove = new Set<string>();
-      const collect = (id: string) => {
-        if (remove.has(id)) return;
-        remove.add(id);
-        for (const node of previous) {
-          if (node.parentId === id) collect(node.id);
-        }
-      };
-      for (const id of selectedIds) collect(id);
-      return previous.filter((node) => !remove.has(node.id));
-    });
+    const remove = new Set<string>();
+    const collect = (id: string) => {
+      if (remove.has(id)) return;
+      remove.add(id);
+      for (const node of nodes) {
+        if (node.parentId === id) collect(node.id);
+      }
+    };
+    for (const id of selectedIds) collect(id);
+    setNodes(nodes.filter((node) => !remove.has(node.id)));
+    setMates(mates.filter((mate) => !remove.has(mate.a) && !remove.has(mate.b)));
     setSelectedIds([]);
   };
 
@@ -1019,11 +1418,39 @@ export default function MechAssemblyPage() {
         parentId,
         position,
         name: uniqueName(used, item.kind, item.type),
+        fixed: false,
+        drive: undefined,
       };
     });
     const cloneRootId = idMap.get(sourceId) as string;
     setNodes([...nodes, ...clones]);
     setSelectedIds([cloneRootId]);
+  };
+
+  const createMate = (type: MateType, partA: SceneNode, partB: SceneNode) => {
+    if (partA.kind !== "part" || partB.kind !== "part") return;
+    let a = partA.id;
+    let b = partB.id;
+    if (type === "gearRack" && partA.type === "rack") {
+      a = partB.id;
+      b = partA.id;
+    }
+    const already = mates.some(
+      (mate) =>
+        mate.type === type && ((mate.a === a && mate.b === b) || (mate.a === b && mate.b === a)),
+    );
+    if (already) {
+      setNotice("这两个零件已经配对过了。");
+      return;
+    }
+    setMates([...mates, { id: newId(), type, a, b }]);
+    setNotice(
+      `已配对：${partA.name} ↔ ${partB.name}（${type === "gearGear" ? "齿轮–齿轮" : "齿轮–齿条"}）`,
+    );
+  };
+
+  const removeMate = (mateId: string) => {
+    setMates((previous) => previous.filter((mate) => mate.id !== mateId));
   };
 
   const groupSelected = () => {
@@ -1091,7 +1518,7 @@ export default function MechAssemblyPage() {
     const ids = new Set(selectedIds);
     setNodes((previous) =>
       previous.map((node) =>
-        ids.has(node.id) ? { ...node, rotation: roundVec(targetRotation, 5) } : node,
+        ids.has(node.id) && !node.fixed ? { ...node, rotation: roundVec(targetRotation, 5) } : node,
       ),
     );
   };
@@ -1099,6 +1526,7 @@ export default function MechAssemblyPage() {
   const dropToGround = () => {
     if (!selectedNode) return;
     if (selectedNode.kind !== "part" || !selectedNode.type) return;
+    if (selectedNode.fixed) return;
     const bounds = partGeometry(selectedNode.type).boundingBox;
     const bottom = bounds ? bounds.min.y : -13;
     updateNode(selectedNode.id, { position: [selectedNode.position[0], round(-bottom * selectedNode.scale[1]), selectedNode.position[2]] });
@@ -1107,7 +1535,7 @@ export default function MechAssemblyPage() {
   const handleGizmoChange = () => {
     const id = selectedIds[0];
     const object = selectedObject;
-    if (!id || !object) return;
+    if (!id || !object || selectedNode?.fixed) return;
     setNodes((previous) =>
       previous.map((node) =>
         node.id === id
@@ -1183,11 +1611,12 @@ export default function MechAssemblyPage() {
     if (nodes.length === 0) return;
     if (!window.confirm("清空当前场景里的全部零件和装配组？")) return;
     setNodes([]);
+    setMates([]);
     setSelectedIds([]);
   };
 
   const exportJson = () => {
-    const payload: SceneFile = { kind: SCENE_KIND, version: 1, nodes };
+    const payload: SceneFile = { kind: SCENE_KIND, version: 2, nodes, mates };
     downloadBlob(
       new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" }),
       "mechanical-assembly.json",
@@ -1231,13 +1660,15 @@ export default function MechAssemblyPage() {
     event.target.value = "";
     if (!file) return;
     try {
-      const parsed = JSON.parse(await file.text()) as { nodes?: unknown };
+      const parsed = JSON.parse(await file.text()) as { nodes?: unknown; mates?: unknown };
       const next = sanitizeNodes(parsed?.nodes);
       if (!next) {
         setNotice("这个文件不是可读取的机械装配场景。");
         return;
       }
       setNodes(next);
+      setMates(sanitizeMates(parsed?.mates, next));
+      setRunning(false);
       setSelectedIds([]);
       setNotice("场景已导入。");
     } catch {
@@ -1247,55 +1678,108 @@ export default function MechAssemblyPage() {
 
   const canGroup =
     selectedNodes.length >= 2 && selectedNodes.every((node) => node.parentId === selectedNodes[0].parentId);
+  const pairParts =
+    selectedNodes.length === 2 && selectedNodes.every((node) => node.kind === "part")
+      ? selectedNodes
+      : null;
+  let pairingType: MateType | null = null;
+  if (pairParts) {
+    const [partA, partB] = pairParts;
+    if (partA.type === "spurGear" && partB.type === "spurGear") pairingType = "gearGear";
+    else if (
+      (partA.type === "spurGear" && partB.type === "rack") ||
+      (partA.type === "rack" && partB.type === "spurGear")
+    ) {
+      pairingType = "gearRack";
+    }
+  }
+  const pairAlreadyMated =
+    Boolean(pairingType && pairParts) &&
+    mates.some(
+      (mate) =>
+        mate.type === pairingType &&
+        pairParts !== null &&
+        ((mate.a === pairParts[0].id && mate.b === pairParts[1].id) ||
+          (mate.a === pairParts[1].id && mate.b === pairParts[0].id)),
+    );
+  const selectedConflictMessage = selectedNode ? motion.conflictById.get(selectedNode.id) ?? null : null;
+  let selectedMotionText = "";
+  if (selectedNode && selectedNode.kind === "part") {
+    if (motion.frozenIds.has(selectedNode.id)) {
+      selectedMotionText = "该零件所在运动链存在冲突，已冻结。";
+    } else {
+      const rot = motion.rotSpeed[selectedNode.id] ?? 0;
+      const lin = motion.linSpeed[selectedNode.id] ?? 0;
+      const segments: string[] = [];
+      if (Math.abs(rot) > 1e-6) segments.push(`旋转 ${formatSigned(rot)} °/s`);
+      if (Math.abs(lin) > 1e-6) segments.push(`平移 ${formatSigned(lin)} mm/s`);
+      selectedMotionText = segments.length > 0 ? `实际运动：${segments.join("，")}` : "实际运动：静止";
+    }
+  }
 
   const roots = childrenByParent.get(null) ?? [];
 
   const renderRows = (parentId: string | null, depth: number): ReactNode[] =>
-    (childrenByParent.get(parentId) ?? []).map((node) => (
-      <div key={node.id}>
-        <button
-          type="button"
-          className="mech-scene-row"
-          onClick={(event) => handleSelect(node.id, event.ctrlKey || event.metaKey || event.shiftKey)}
-          style={{
-            ...sceneRowStyle,
-            paddingLeft: 6 + depth * 14,
-            background: selectedSet.has(node.id) ? "#fff3d6" : "transparent",
-          }}
-          title={
-            node.kind === "group"
-              ? "装配组（点选后可整体移动）"
-              : node.type
-                ? `${PART_META[node.type].label} · ${PART_META[node.type].spec}`
-                : "零件"
-          }
-        >
-          {node.kind === "part" && node.type && thumbnails[node.type] ? (
-            <img src={thumbnails[node.type]} alt="" draggable={false} style={sceneRowThumbStyle} />
-          ) : (
-            <span
-              style={{
-                width: 10,
-                height: 10,
-                borderRadius: node.kind === "group" ? 2 : "50%",
-                background: node.kind === "part" && node.type ? PART_META[node.type].color : "#4e5969",
-                border: node.kind === "group" ? "1px solid #4e5969" : "none",
-                flex: "0 0 auto",
-              }}
-            />
-          )}
-          <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{node.name}</span>
-        </button>
-        {renderRows(node.id, depth + 1)}
-      </div>
-    ));
+    (childrenByParent.get(parentId) ?? []).map((node) => {
+      const conflictMessage = motion.conflictById.get(node.id);
+      return (
+        <div key={node.id}>
+          <button
+            type="button"
+            className="mech-scene-row"
+            onClick={(event) => handleSelect(node.id, event.ctrlKey || event.metaKey || event.shiftKey)}
+            style={{
+              ...sceneRowStyle,
+              paddingLeft: 6 + depth * 14,
+              background: conflictMessage ? "#fde8e8" : selectedSet.has(node.id) ? "#fff3d6" : "transparent",
+              color: conflictMessage ? "#b91c1c" : "#1d2129",
+            }}
+            title={
+              node.kind === "group"
+                ? "装配组（点选后可整体移动）"
+                : conflictMessage
+                  ? `冲突：${conflictMessage}`
+                  : node.type
+                    ? `${PART_META[node.type].label} · ${PART_META[node.type].spec}`
+                    : "零件"
+            }
+          >
+            {node.kind === "part" && node.type && thumbnails[node.type] ? (
+              <img src={thumbnails[node.type]} alt="" draggable={false} style={sceneRowThumbStyle} />
+            ) : (
+              <span
+                style={{
+                  width: 10,
+                  height: 10,
+                  borderRadius: node.kind === "group" ? 2 : "50%",
+                  background: node.kind === "part" && node.type ? PART_META[node.type].color : "#4e5969",
+                  border: node.kind === "group" ? "1px solid #4e5969" : "none",
+                  flex: "0 0 auto",
+                }}
+              />
+            )}
+            <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", flex: 1, minWidth: 0 }}>
+              {node.name}
+            </span>
+            <span style={{ display: "flex", gap: 3, flexShrink: 0 }}>
+              {node.drive ? <span style={badgeStyle}>{node.drive.kind === "rotate" ? "旋" : "移"}</span> : null}
+              {node.fixed ? <span style={badgeStyle}>固</span> : null}
+              {conflictMessage ? (
+                <span style={{ ...badgeStyle, background: "#fee2e2", color: "#b91c1c" }}>冲突</span>
+              ) : null}
+            </span>
+          </button>
+          {renderRows(node.id, depth + 1)}
+        </div>
+      );
+    });
 
   return (
     <div style={pageStyle}>
       <div style={toolbarStyle}>
         <strong style={{ fontSize: 16, color: "#1d2129" }}>机械组合建模</strong>
         <span className="toolbar-muted" style={{ flex: "1 1 260px" }}>
-          点击左侧零件添加；选中后在视口里拖坐标轴移动/旋转/缩放。W 移动 · E 旋转 · R 缩放 · Ctrl+D 复制 · Delete 删除
+          点击左侧零件添加；Ctrl 多选可打组或配对。选中后在视口里拖坐标轴移动/旋转/缩放。
         </span>
         <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
           <ToolButton active={mode === "translate"} onClick={() => setMode("translate")}>
@@ -1326,6 +1810,10 @@ export default function MechAssemblyPage() {
             ))}
           </select>
           <span style={separatorStyle} />
+          <ToolButton active={running} onClick={() => setRunning((value) => !value)}>
+            {running ? "暂停运动" : "运行运动"}
+          </ToolButton>
+          <span style={separatorStyle} />
           <ToolButton onClick={openImportPicker}>导入 JSON</ToolButton>
           <ToolButton onClick={exportJson}>导出 JSON</ToolButton>
           <ToolButton onClick={exportStl}>导出 STL</ToolButton>
@@ -1338,12 +1826,22 @@ export default function MechAssemblyPage() {
           />
         </div>
         <span style={{ fontSize: 12, color: saveState === "error" ? "#d4380d" : "#86909c", whiteSpace: "nowrap" }}>
-          {saveState === "saved" ? "已保存" : saveState === "saving" ? "保存中…" : "未保存"}
+          {running ? "运行中" : saveState === "saved" ? "已保存" : saveState === "saving" ? "保存中…" : "未保存"}
         </span>
       </div>
       {notice ? (
         <div style={noticeStyle} role="status">
           {notice}
+        </div>
+      ) : null}
+      {motion.conflicts.length > 0 ? (
+        <div style={conflictBannerStyle} role="alert">
+          <strong>运动冲突（相关零件已标红并停止）：</strong>
+          {motion.conflicts.map((conflict) => (
+            <div key={conflict.partId}>
+              {nodeById.get(conflict.partId)?.name ?? conflict.partId}：{conflict.message}
+            </div>
+          ))}
         </div>
       ) : null}
       <div style={mainStyle}>
@@ -1391,7 +1889,7 @@ export default function MechAssemblyPage() {
           </div>
           <div style={{ marginTop: 6 }}>{roots.length > 0 ? renderRows(null, 0) : <span className="toolbar-muted">还没有零件，点击上方按钮添加。</span>}</div>
           <div className="toolbar-muted" style={{ marginTop: 12, lineHeight: 1.6, fontSize: 11 }}>
-            按住 Ctrl 点击场景列表或视口里的零件可多选，再点「打组」组成装配组；选中装配组后可以整体移动、旋转、缩放。
+            按住 Ctrl 点击场景列表或视口里的零件可多选，再点「打组」或「配对」；配对支持 直齿轮↔直齿轮、直齿轮↔齿条。选中装配组后可整体变换。
           </div>
         </aside>
         <div style={viewportStyle}>
@@ -1426,6 +1924,7 @@ export default function MechAssemblyPage() {
                 node={node}
                 childrenByParent={childrenByParent}
                 highlightIds={highlightIds}
+                conflictIds={conflictIdSet}
                 registerObject={registerObject}
                 isGizmoBusy={isGizmoBusy}
                 onSelect={handleSelect}
@@ -1434,7 +1933,7 @@ export default function MechAssemblyPage() {
                 }}
               />
             ))}
-            {selectedObject ? (
+            {selectedObject && selectedNode && !selectedNode.fixed ? (
               <TransformControls
                 object={selectedObject}
                 mode={mode}
@@ -1481,8 +1980,37 @@ export default function MechAssemblyPage() {
                 <ToolButton onClick={() => setSelectedIds([])}>取消选择</ToolButton>
               </div>
               <p className="toolbar-muted" style={{ margin: "10px 0 0", lineHeight: 1.6 }}>
-                多选时只显示选中数量；打组后会生成一个可整体变换的装配组。
+                打组后会生成一个可整体变换的装配组。
               </p>
+              {pairParts ? (
+                <div style={{ marginTop: 12 }}>
+                  <div style={{ fontSize: 12, color: "#4e5969", marginBottom: 6 }}>配对</div>
+                  {pairingType ? (
+                    <>
+                      <ToolButton
+                        onClick={() => createMate(pairingType, pairParts[0], pairParts[1])}
+                        disabled={pairAlreadyMated}
+                        title={pairAlreadyMated ? "这两个零件已经配过对了" : "建立运动配对"}
+                      >
+                        {pairAlreadyMated ? `已配对（${mateTypeLabel(pairingType)}）` : `配对（${mateTypeLabel(pairingType)}）`}
+                      </ToolButton>
+                      <p className="toolbar-muted" style={{ margin: "8px 0 0", lineHeight: 1.6, fontSize: 11 }}>
+                        {pairingType === "gearRack"
+                          ? "齿轮旋转会带动齿条平移；齿条平移也会带动齿轮旋转。"
+                          : "两个规格相同的直齿轮按 1:1 反向转动。"}
+                      </p>
+                    </>
+                  ) : (
+                    <p className="toolbar-muted" style={{ margin: 0, lineHeight: 1.6 }}>
+                      当前组合不支持配对：支持 直齿轮↔直齿轮 或 直齿轮↔齿条。
+                    </p>
+                  )}
+                </div>
+              ) : selectedNodes.length === 2 ? (
+                <p className="toolbar-muted" style={{ margin: "10px 0 0", lineHeight: 1.6 }}>
+                  配对只能选两个零件，装配组不参与配对。
+                </p>
+              ) : null}
             </>
           ) : selectedNode ? (
             <>
@@ -1508,10 +2036,12 @@ export default function MechAssemblyPage() {
                       : ""}
                 </span>
               </div>
+              {selectedConflictMessage ? <p style={conflictTextStyle}>{selectedConflictMessage}</p> : null}
               <Vec3Fields
                 label="位置（mm）"
                 values={selectedNode.position.map((value) => round(value, 3)) as Vec3}
                 onChange={(values) => updateNode(selectedNode.id, { position: roundVec(values) })}
+                disabled={selectedNode.fixed === true}
               />
               <Vec3Fields
                 label="旋转（°）"
@@ -1524,6 +2054,7 @@ export default function MechAssemblyPage() {
                     ),
                   })
                 }
+                disabled={selectedNode.fixed === true}
               />
               <Vec3Fields
                 label="缩放"
@@ -1534,27 +2065,140 @@ export default function MechAssemblyPage() {
                   })
                 }
                 step={0.1}
+                disabled={selectedNode.fixed === true}
               />
               <div style={{ marginTop: 12, fontSize: 12, color: "#4e5969" }}>轴向对齐</div>
               <div style={{ ...actionRowStyle, marginTop: 6 }}>
-                <ToolButton onClick={() => alignAxis("x")}>X 轴</ToolButton>
-                <ToolButton onClick={() => alignAxis("y")}>Y 轴</ToolButton>
-                <ToolButton onClick={() => alignAxis("z")}>Z 轴</ToolButton>
+                <ToolButton onClick={() => alignAxis("x")} disabled={selectedNode.fixed === true}>X 轴</ToolButton>
+                <ToolButton onClick={() => alignAxis("y")} disabled={selectedNode.fixed === true}>Y 轴</ToolButton>
+                <ToolButton onClick={() => alignAxis("z")} disabled={selectedNode.fixed === true}>Z 轴</ToolButton>
               </div>
               <div style={{ ...actionRowStyle, marginTop: 12 }}>
                 <ToolButton onClick={duplicateSelected}>复制</ToolButton>
                 {selectedNode.kind === "group" ? (
                   <ToolButton onClick={ungroupSelected}>解组</ToolButton>
                 ) : (
-                  <ToolButton onClick={dropToGround}>贴地</ToolButton>
+                  <ToolButton onClick={dropToGround} disabled={selectedNode.fixed === true}>贴地</ToolButton>
                 )}
                 <ToolButton onClick={deleteSelected}>删除</ToolButton>
               </div>
+              {selectedNode.kind === "part" ? (
+                <div style={{ marginTop: 14 }}>
+                  <div style={{ fontSize: 12, color: "#4e5969", marginBottom: 6 }}>运动</div>
+                  <label style={{ ...checkStyle, marginBottom: 8 }}>
+                    <input
+                      type="checkbox"
+                      checked={selectedNode.fixed === true}
+                      onChange={(event) => updateNode(selectedNode.id, { fixed: event.target.checked })}
+                    />
+                    固定这个零件（不参与运动，也不能拖动）
+                  </label>
+                  <div style={actionRowStyle}>
+                    <ToolButton
+                      active={selectedNode.drive?.kind === "rotate"}
+                      onClick={() =>
+                        updateNode(selectedNode.id, {
+                          drive: {
+                            kind: "rotate",
+                            speed: selectedNode.drive?.kind === "rotate" ? selectedNode.drive.speed : 90,
+                          },
+                        })
+                      }
+                    >
+                      旋转驱动
+                    </ToolButton>
+                    <ToolButton
+                      active={selectedNode.drive?.kind === "linear"}
+                      onClick={() =>
+                        updateNode(selectedNode.id, {
+                          drive: {
+                            kind: "linear",
+                            speed: selectedNode.drive?.kind === "linear" ? selectedNode.drive.speed : 30,
+                          },
+                        })
+                      }
+                    >
+                      平移驱动
+                    </ToolButton>
+                    {selectedNode.drive ? (
+                      <ToolButton onClick={() => updateNode(selectedNode.id, { drive: undefined })}>取消驱动</ToolButton>
+                    ) : null}
+                  </div>
+                  {selectedNode.drive ? (
+                    <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 8 }}>
+                      <span style={{ fontSize: 12, color: "#4e5969", whiteSpace: "nowrap" }}>
+                        {selectedNode.drive.kind === "rotate" ? "旋转速度 °/s" : "平移速度 mm/s"}
+                      </span>
+                      <div style={{ width: 90 }}>
+                        <NumField
+                          value={round(selectedNode.drive.speed, 2)}
+                          step={10}
+                          onChange={(speed) => {
+                            if (!selectedNode.drive) return;
+                            updateNode(selectedNode.id, {
+                              drive: { kind: selectedNode.drive.kind, speed },
+                            });
+                          }}
+                        />
+                      </div>
+                      <ToolButton
+                        onClick={() => {
+                          if (!selectedNode.drive) return;
+                          updateNode(selectedNode.id, {
+                            drive: { kind: selectedNode.drive.kind, speed: -selectedNode.drive.speed },
+                          });
+                        }}
+                      >
+                        反向
+                      </ToolButton>
+                    </div>
+                  ) : null}
+                  <p className="toolbar-muted" style={{ margin: "8px 0 0", lineHeight: 1.6, fontSize: 11 }}>
+                    {selectedMotionText}
+                  </p>
+                  <p className="toolbar-muted" style={{ margin: "6px 0 0", lineHeight: 1.6, fontSize: 11 }}>
+                    旋转绕本地 Y 轴，平移沿本地 X 轴；点顶部「运行运动」开始，固定后若仍有驱动或配对带动会标红报冲突。
+                  </p>
+                </div>
+              ) : null}
               <p className="toolbar-muted" style={{ margin: "12px 0 0", lineHeight: 1.6, fontSize: 11 }}>
                 装配组的位置、旋转、缩放会作用到组内全部零件；选中组内单个零件后也可以单独调整。
               </p>
             </>
           ) : null}
+          <div style={{ marginTop: 18, borderTop: "1px solid #e5e6eb", paddingTop: 12 }}>
+            <h3 style={panelTitleStyle}>配对（{mates.length}）</h3>
+            {mates.length === 0 ? (
+              <p className="toolbar-muted" style={{ margin: 0, lineHeight: 1.6 }}>
+                按住 Ctrl 选中 直齿轮 + 直齿轮，或 直齿轮 + 齿条，然后在上方点「配对」。
+              </p>
+            ) : (
+              <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                {mates.map((mate) => {
+                  const partA = nodeById.get(mate.a);
+                  const partB = nodeById.get(mate.b);
+                  return (
+                    <div key={mate.id} style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12 }}>
+                      <span
+                        style={{
+                          flex: 1,
+                          minWidth: 0,
+                          overflow: "hidden",
+                          textOverflow: "ellipsis",
+                          whiteSpace: "nowrap",
+                        }}
+                      >
+                        {partA?.name ?? "?"} ↔ {partB?.name ?? "?"} · {mateTypeLabel(mate.type)}
+                      </span>
+                      <button type="button" onClick={() => removeMate(mate.id)} style={smallButtonStyle}>
+                        删除
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
         </aside>
       </div>
     </div>
@@ -1668,6 +2312,36 @@ const noticeStyle: CSSProperties = {
   border: "1px solid #ffd591",
   color: "#874d00",
   fontSize: 12,
+};
+
+const conflictBannerStyle: CSSProperties = {
+  padding: "8px 12px",
+  borderRadius: 6,
+  background: "#fff1f0",
+  border: "1px solid #ffa39e",
+  color: "#b91c1c",
+  fontSize: 12,
+  lineHeight: 1.6,
+};
+
+const conflictTextStyle: CSSProperties = {
+  margin: "0 0 8px",
+  padding: "6px 8px",
+  borderRadius: 5,
+  background: "#fff1f0",
+  color: "#b91c1c",
+  fontSize: 12,
+  lineHeight: 1.5,
+};
+
+const badgeStyle: CSSProperties = {
+  fontSize: 10,
+  lineHeight: "16px",
+  padding: "0 4px",
+  borderRadius: 4,
+  background: "#eef2f7",
+  color: "#4e5969",
+  flex: "0 0 auto",
 };
 
 const separatorStyle: CSSProperties = {
