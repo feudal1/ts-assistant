@@ -103,12 +103,25 @@ interface SceneFile {
 const STORAGE_KEY = "mech-assembly-scene-v1";
 const SCENE_KIND = "mech-assembly.scene";
 const ROTATION_SNAP_DEG = 15;
+const GEAR_TEETH = 14;
 /** 直齿轮 m2·z14 的节圆半径（mm）；齿条 m2 与之相配。 */
 const GEAR_PITCH_RADIUS_MM = 14;
+const GEAR_ROOT_RADIUS_MM = 11.5;
+const GEAR_TIP_RADIUS_MM = 16;
+/** 齿轮一个齿的中心相对多边形起点的角度偏移（齿形按 0.16/0.34 对称在 0.25 处）。 */
+const GEAR_TOOTH_CENTER_OFFSET = ((Math.PI * 2) / GEAR_TEETH) * 0.25;
 /** 齿轮转 1° 对应的齿条平移量（mm）。 */
 const GEAR_ROT_TO_RACK_MM_PER_DEG = (Math.PI * GEAR_PITCH_RADIUS_MM) / 180;
 /** 两个同规格直齿轮外啮合，转向相反。 */
 const GEAR_GEAR_RATIO = -1;
+const RACK_TEETH = 9;
+const RACK_PITCH_MM = Math.PI * 2;
+const RACK_BASE_HEIGHT_MM = 7;
+const RACK_TOOTH_HEIGHT_MM = 5;
+const RACK_DEPTH_MM = 12;
+const RACK_LENGTH_MM = 60;
+/** 齿条几何居中后，节线在本地 Y 上的高度。 */
+const RACK_PITCH_LINE_LOCAL_Y = RACK_BASE_HEIGHT_MM / 2;
 
 const PART_ORDER: PartType[] = [
   "hexBolt",
@@ -225,9 +238,9 @@ function makeHexNutGeometry(): THREE.BufferGeometry {
 }
 
 function makeSpurGearGeometry(): THREE.BufferGeometry {
-  const teeth = 14;
-  const rootR = 13;
-  const tipR = 17;
+  const teeth = GEAR_TEETH;
+  const rootR = GEAR_ROOT_RADIUS_MM;
+  const tipR = GEAR_TIP_RADIUS_MM;
   const bore = 5.5;
   const thickness = 7;
   const shape = new THREE.Shape();
@@ -236,8 +249,8 @@ function makeSpurGearGeometry(): THREE.BufferGeometry {
     const a = i * step;
     const points: Array<[number, number]> = [
       [Math.cos(a) * rootR, Math.sin(a) * rootR],
-      [Math.cos(a + step * 0.18) * tipR, Math.sin(a + step * 0.18) * tipR],
-      [Math.cos(a + step * 0.36) * tipR, Math.sin(a + step * 0.36) * tipR],
+      [Math.cos(a + step * 0.16) * tipR, Math.sin(a + step * 0.16) * tipR],
+      [Math.cos(a + step * 0.34) * tipR, Math.sin(a + step * 0.34) * tipR],
       [Math.cos(a + step * 0.5) * rootR, Math.sin(a + step * 0.5) * rootR],
     ];
     points.forEach(([x, y], index) => {
@@ -255,25 +268,31 @@ function makeSpurGearGeometry(): THREE.BufferGeometry {
 }
 
 function makeRackGeometry(): THREE.BufferGeometry {
-  const halfLength = 30;
-  const baseY = 7;
-  const toothHeight = 5;
+  const halfLength = RACK_LENGTH_MM / 2;
+  const baseY = RACK_BASE_HEIGHT_MM;
+  const toothHeight = RACK_TOOTH_HEIGHT_MM;
+  const pitch = RACK_PITCH_MM;
+  const rootHalfWidth = 2;
+  const tipHalfWidth = 1.3;
   const shape = new THREE.Shape();
   shape.moveTo(-halfLength, 0);
   shape.lineTo(halfLength, 0);
   shape.lineTo(halfLength, baseY);
-  const centers = [-24, -16, -8, 0, 8, 16, 24];
+  const centers = Array.from(
+    { length: RACK_TEETH },
+    (_, index) => (index - (RACK_TEETH - 1) / 2) * pitch,
+  );
   for (let i = centers.length - 1; i >= 0; i -= 1) {
     const center = centers[i];
-    shape.lineTo(center + 3, baseY);
-    shape.lineTo(center + 2, baseY + toothHeight);
-    shape.lineTo(center - 2, baseY + toothHeight);
-    shape.lineTo(center - 3, baseY);
+    shape.lineTo(center + rootHalfWidth, baseY);
+    shape.lineTo(center + tipHalfWidth, baseY + toothHeight);
+    shape.lineTo(center - tipHalfWidth, baseY + toothHeight);
+    shape.lineTo(center - rootHalfWidth, baseY);
   }
   shape.lineTo(-halfLength, baseY);
   shape.closePath();
-  const geometry = new THREE.ExtrudeGeometry(shape, { depth: 12, bevelEnabled: false });
-  geometry.translate(0, 0, -6);
+  const geometry = new THREE.ExtrudeGeometry(shape, { depth: RACK_DEPTH_MM, bevelEnabled: false });
+  geometry.translate(0, 0, -RACK_DEPTH_MM / 2);
   return geometry;
 }
 
@@ -1168,6 +1187,125 @@ function applyKinematics(nodes: SceneNode[], analysis: MotionAnalysis, dt: numbe
   return changed ? next : nodes;
 }
 
+function normalizeAngle(angle: number): number {
+  let result = angle % (Math.PI * 2);
+  if (result > Math.PI) result -= Math.PI * 2;
+  if (result <= -Math.PI) result += Math.PI * 2;
+  return result;
+}
+
+/** 给直齿轮摆一个竖直姿态：轴沿本地 Y 轴，齿在 XY 平面内；yaw 绕世界（父级）Y，spin 绕齿轮自身轴。 */
+function standingGearRotation(yaw: number, spin: number): Vec3 {
+  const qYaw = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), yaw);
+  const qStand = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), Math.PI / 2);
+  const qSpin = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), spin);
+  const quaternion = qYaw.multiply(qStand).multiply(qSpin);
+  const euler = new THREE.Euler().setFromQuaternion(quaternion, "XYZ");
+  return roundVec([euler.x, euler.y, euler.z], 5);
+}
+
+interface MateRepairPatch {
+  position?: Vec3;
+  rotation?: Vec3;
+}
+
+/**
+ * 建立齿轮/齿条配对时做机械对正：
+ * - 齿轮—齿轮：两齿轮立起来，轴平行等高，中心距 = 2×节圆半径，齿槽错开半个齿距
+ * - 齿轮—齿条：以齿条为基准，齿轮立在齿条上方，节圆与齿条节线相切，齿轮正下方的齿落进齿条齿槽
+ * 返回需要移动/旋转的零件的补丁；不在同一层级或类型不匹配时返回 null（不调整）。
+ */
+function computeMateRepair(
+  type: MateType,
+  partA: SceneNode,
+  partB: SceneNode,
+): Map<string, MateRepairPatch> | null {
+  if (partA.kind !== "part" || partB.kind !== "part") return null;
+  if (partA.parentId !== partB.parentId) return null;
+  const patches = new Map<string, MateRepairPatch>();
+
+  if (type === "gearGear") {
+    if (partA.type !== "spurGear" || partB.type !== "spurGear") return null;
+    let gearA = partA;
+    let gearB = partB;
+    if (gearB.fixed && !gearA.fixed) {
+      const swap = gearA;
+      gearA = gearB;
+      gearB = swap;
+    }
+    if (gearA.fixed && gearB.fixed) return null;
+    const direction = gearB.position[0] < gearA.position[0] - 1e-6 ? -1 : 1;
+    const alpha = direction === 1 ? 0 : Math.PI;
+    // 以第一个齿轮的一个齿正对接触点为基准，第二个齿轮的齿槽刚好接住它
+    const spinA = normalizeAngle(alpha - GEAR_TOOTH_CENTER_OFFSET);
+    const spinB = normalizeAngle(alpha + Math.PI + GEAR_TOOTH_CENTER_OFFSET);
+    const centerY = Math.max(gearA.position[1], GEAR_TIP_RADIUS_MM);
+    patches.set(gearA.id, {
+      position: [gearA.position[0], centerY, gearA.position[2]],
+      rotation: standingGearRotation(0, spinA),
+    });
+    patches.set(gearB.id, {
+      position: [
+        round(gearA.position[0] + direction * GEAR_PITCH_RADIUS_MM * 2),
+        centerY,
+        gearA.position[2],
+      ],
+      rotation: standingGearRotation(0, spinB),
+    });
+    return patches;
+  }
+
+  let gear: SceneNode | null = null;
+  let rack: SceneNode | null = null;
+  if (partA.type === "spurGear" && partB.type === "rack") {
+    gear = partA;
+    rack = partB;
+  } else if (partB.type === "spurGear" && partA.type === "rack") {
+    gear = partB;
+    rack = partA;
+  }
+  if (!gear || !rack) return null;
+  if (gear.fixed) return null;
+  if (rack.fixed && (Math.abs(rack.rotation[0]) > 1e-6 || Math.abs(rack.rotation[2]) > 1e-6)) return null;
+
+  const yaw = normalizeAngle(rack.rotation[1]);
+  const alongX = new THREE.Vector3(Math.cos(yaw), 0, -Math.sin(yaw));
+  const relative = new THREE.Vector3(
+    gear.position[0] - rack.position[0],
+    0,
+    gear.position[2] - rack.position[2],
+  );
+  const relativeAlong = relative.dot(alongX);
+  const gapOffsets = Array.from(
+    { length: RACK_TEETH - 1 },
+    (_, index) => (index - (RACK_TEETH - 2) / 2) * RACK_PITCH_MM,
+  );
+  let bestGap = gapOffsets[0] ?? 0;
+  let bestDistance = Infinity;
+  for (const offset of gapOffsets) {
+    const distance = Math.abs(offset - relativeAlong);
+    if (distance < bestDistance) {
+      bestDistance = distance;
+      bestGap = offset;
+    }
+  }
+  const gearPosition: Vec3 = [
+    round(rack.position[0] + alongX.x * bestGap),
+    round(rack.position[1] + RACK_PITCH_LINE_LOCAL_Y + GEAR_PITCH_RADIUS_MM),
+    round(rack.position[2] + alongX.z * bestGap),
+  ];
+  const spin = normalizeAngle(-Math.PI / 2 - GEAR_TOOTH_CENTER_OFFSET);
+  patches.set(rack.id, {
+    position: rack.position,
+    rotation: [0, yaw, 0],
+  });
+  patches.set(gear.id, {
+    position: gearPosition,
+    rotation: standingGearRotation(yaw, spin),
+  });
+  return patches;
+}
+
 /** 左侧场景树用的递归行渲染数据 */
 interface SceneTreeProps {
   childrenByParent: Map<string | null, SceneNode[]>;
@@ -1704,10 +1842,22 @@ export default function MechAssemblyPage() {
       setNotice("这两个零件已经配对过了。");
       return;
     }
+    const patches = computeMateRepair(type, partA, partB);
+    if (patches && patches.size > 0) {
+      setNodes((previous) =>
+        previous.map((node) => {
+          const patch = patches.get(node.id);
+          return patch ? { ...node, ...patch } : node;
+        }),
+      );
+      for (const partId of patches.keys()) cycleStateRef.current.delete(partId);
+    }
     setMates([...mates, { id: newId(), type, a, b }]);
     setMultiSelectMode(false);
     setNotice(
-      `已配对：${partA.name} ↔ ${partB.name}（${type === "gearGear" ? "齿轮–齿轮" : "齿轮–齿条"}）`,
+      `已配对：${partA.name} ↔ ${partB.name}（${type === "gearGear" ? "齿轮–齿轮" : "齿轮–齿条"}）${
+        patches && patches.size > 0 ? "，已自动对正啮合位置" : ""
+      }`,
     );
   };
 
@@ -2180,7 +2330,7 @@ export default function MechAssemblyPage() {
           ) : null}
           <div style={{ marginTop: 6 }}>{roots.length > 0 ? renderRows(null, 0) : <span className="toolbar-muted">还没有零件，点击上方按钮添加。</span>}</div>
           <div className="toolbar-muted" style={{ marginTop: 12, lineHeight: 1.6, fontSize: 11 }}>
-            电脑按住 Ctrl 点击、触屏点上方「多选」后依次点零件，可多选打组或配对；配对支持 直齿轮↔直齿轮、直齿轮↔齿条。
+            电脑按住 Ctrl 点击、触屏点上方「多选」后依次点零件，可多选打组或配对；配对支持 直齿轮↔直齿轮、直齿轮↔齿条，配对时会自动摆正到啮合位置。
           </div>
         </aside>
         <div style={viewportStyle}>
@@ -2287,8 +2437,8 @@ export default function MechAssemblyPage() {
                       </ToolButton>
                       <p className="toolbar-muted" style={{ margin: "8px 0 0", lineHeight: 1.6, fontSize: 11 }}>
                         {pairingType === "gearRack"
-                          ? "齿轮旋转会带动齿条平移；齿条平移也会带动齿轮旋转。"
-                          : "两个规格相同的直齿轮按 1:1 反向转动。"}
+                          ? "配对后自动把齿轮立在齿条上方并对齐齿槽；齿轮旋转会带动齿条平移。"
+                          : "配对后自动立起两齿轮，中心距按节圆半径对齐；两轮 1:1 反向转动。"}
                       </p>
                     </>
                   ) : (
