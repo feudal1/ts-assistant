@@ -84,3 +84,21 @@ test("手写批改先要求逐字转写、潦草处标（？）、不得从字�
   assert.match(String(system), /不要从潦草字形联想/);
   assert.match(String(system), /纸上没写的步骤一律算未作答/);
 });
+
+test("零基础讲解要求：草稿写疑问或不会时要正面回答并从定义推出每个公式", async () => {
+  calls.length = 0;
+  const { checkKaoyanWork } = await import("../server/kaoyanQuiz.mjs");
+  await checkKaoyanWork({
+    subject: "math",
+    stem: "设 X~N(0,1)，求 E(X^2+2X+1)。",
+    answer: "B. 2",
+    analysis: "",
+    draft: "这啥",
+  });
+  const body = JSON.parse(calls[0].init.body);
+  const system = body.messages.find((m) => m.role === "system")?.content ?? "";
+  assert.match(String(system), /零基础/);
+  assert.match(String(system), /先正面回答草稿里的疑问/);
+  assert.match(String(system), /禁止只写「由某某公式得」/);
+  assert.match(String(system), /期望线性性/);
+});
