@@ -167,10 +167,10 @@ export function jointAngles(layoutId: HexabotLayoutId, channels: ServoChannel[],
  *  在页面上「当前姿态设为 0」会用实机当前姿势覆盖它。 */
 export const DEFAULT_ZERO_POSES: Partial<Record<HexabotLayoutId, number[]>> = {
   quad: [
-    [0.7854, 0.3, 0],   // 左前：偏航向前，第二级髋放平，第三级膝保持中位 120°
-    [-0.7854, 0.3, 0],  // 右前
-    [-0.7854, 0.3, 0],  // 左后
-    [0.7854, 0.3, 0],   // 右后
+    [0.7854, 0.3, 0.197],   // 左前：偏航向前，第二级髋放平，第三级膝 120° 中位 + 连杆内角约 100°
+    [-0.7854, 0.3, 0.197],  // 右前
+    [-0.7854, 0.3, 0.197],  // 左后
+    [0.7854, 0.3, 0.197],   // 右后
   ].flat(),
 };
 
