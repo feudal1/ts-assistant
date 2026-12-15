@@ -8,20 +8,16 @@ import {
   servoAnglesFromJoints,
 } from "../src/hexabotGait";
 
-// 实机四足 0 位快照（页面 profile zeroPoses.quad）：偏航 ±45°、髋 +17°、膝 -8.7°。
-const BASE_Q = [
-  0.7854, 0.3, -0.1522,
-  -0.7854, 0.3, -0.1522,
-  -0.7854, 0.3, -0.1522,
-  0.7854, 0.3, -0.1522,
-];
+// 四足默认 0 位（CAD 零位）：偏航打开、髋/膝 0。
+const BASE_Q = new Array(12).fill(0);
 
-test("正逆运动学互换：零位足位在腿正前方/正后方", () => {
+test("正逆运动学互换：四足默认站姿足位在对角外侧", () => {
   for (let leg = 0; leg < 4; leg += 1) {
     const q = BASE_Q.slice(leg * 3, leg * 3 + 3) as [number, number, number];
     const foot = footPosition(leg, q);
-    assert.ok(Math.abs(Math.abs(foot[1]) - 0.3058) < 0.005, `腿 ${leg} 足端前后位置 ${foot[1]}`);
-    assert.ok(Math.abs(foot[2] + 0.2145) < 0.01, `腿 ${leg} 足端高度 ${foot[2]}`);
+    assert.ok(Math.abs(Math.abs(foot[0]) - 0.2632) < 0.005, `腿 ${leg} 足端左右位置 ${foot[0]}`);
+    assert.ok(Math.abs(Math.abs(foot[1]) - 0.2602) < 0.005, `腿 ${leg} 足端前后位置 ${foot[1]}`);
+    assert.ok(Math.abs(foot[2] + 0.1725) < 0.01, `腿 ${leg} 足端高度 ${foot[2]}`);
     const back = inverseLeg(leg, foot);
     for (let j = 0; j < 3; j += 1) {
       assert.ok(Math.abs(back[j] - q[j]) < 1e-6, `腿 ${leg} 关节 ${j} 逆解不一致`);
@@ -29,13 +25,13 @@ test("正逆运动学互换：零位足位在腿正前方/正后方", () => {
   }
 });
 
-test("爬行目标：12 路有限、偏航锁定在 0 位、髋膝不出限位", () => {
+test("爬行目标：12 路有限、偏航在 0 附近小范围摆动、髋膝不出限位", () => {
   for (let step = 0; step <= 40; step += 1) {
     const q = buildCrawlTargets(BASE_Q, (CRAWL_GAIT.periodS * step) / 40);
     assert.equal(q.length, 12);
     assert.ok(q.every(Number.isFinite));
     for (let leg = 0; leg < 4; leg += 1) {
-      assert.ok(Math.abs(q[leg * 3] - BASE_Q[leg * 3]) < 1e-4, `偏航不应变化（腿 ${leg}）`);
+      assert.ok(Math.abs(q[leg * 3]) < 0.15, `偏航应只在 0 附近小幅摆动（腿 ${leg}）：${q[leg * 3]}`);
       assert.ok(q[leg * 3 + 1] >= -1.4001 && q[leg * 3 + 1] <= 1.4001);
       assert.ok(q[leg * 3 + 2] >= -1.4001 && q[leg * 3 + 2] <= 1.4001);
     }
@@ -70,8 +66,8 @@ test("起步平滑：t=0 等于当前姿态，且过渡后步态保持低速", (
   const settled = buildCrawlTargets(BASE_Q, 20);
   for (let leg = 0; leg < 4; leg += 1) {
     const q = settled.slice(leg * 3, leg * 3 + 3) as [number, number, number];
-    assert.ok(q[1] > 0 && q[1] < 0.6, `髋角 ${q[1]} 应在小范围`);
-    assert.ok(q[2] > -0.6 && q[2] < 0.3, `膝角 ${q[2]} 应在小范围`);
+    assert.ok(Math.abs(q[1]) < 0.4, `髋角 ${q[1]} 应在小范围`);
+    assert.ok(Math.abs(q[2]) < 0.4, `膝角 ${q[2]} 应在小范围`);
   }
 });
 

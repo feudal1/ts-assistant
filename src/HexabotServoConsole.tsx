@@ -7,6 +7,7 @@ import { readScopedLocal, writeScopedLocal } from "./instanceScope";
 import { CRAWL_GAIT, buildCrawlTargets, servoAnglesFromJoints } from "./hexabotGait";
 import {
   ANGLE_MAX,
+  DEFAULT_QUAD_CENTERS,
   DEFAULT_ZERO_POSES,
   HEXABOT_LAYOUTS,
   JOINT_LABEL,
@@ -700,40 +701,6 @@ export default function HexabotServoConsole() {
     appendLog(updated ? `把 ${updated} 路实测角度设为机械中位（虚拟模型归零，不下发）` : "还没有读回数据，先点「读取」", updated ? "ok" : "warn");
   }, [appendLog, layoutId, reads]);
 
-  const setCurrentAsZero = useCallback(async () => {
-    if (mode === "real" && !connected) {
-      appendLog("设 0 位需要先连接实机，读取当前角度", "warn");
-      setStatus("设 0 位：先点「连接」读取实机当前角度。");
-      return;
-    }
-    let servos = reads;
-    if (mode === "real" && connected) {
-      try {
-        const ids = channels.map((channel) => channel.id).join(",");
-        const data = await callApi<{ servos: Record<string, number> }>(`/status?ids=${encodeURIComponent(ids)}`);
-        servos = { ...reads, ...(data.servos || {}) };
-        applyReadPositions(data.servos || {});
-      } catch (error) {
-        const message = error instanceof Error ? error.message : String(error);
-        appendLog(`读取当前角度失败，用最近一次读数：${message}`, "warn");
-      }
-    }
-    const currentChannels = channels.map((channel) => {
-      const tick = servos[channel.id];
-      if (tick === undefined) return channel;
-      return { ...channel, angle: clamp(angleFromTick(tick), 0, ANGLE_MAX) };
-    });
-    // 先按当前角度算出模型关节，作为新的 0 位；再把每路中心设成当前角度，
-    // 这样滑块偏移全部归 0，模型姿势保持不变，也不会下发任何动作。
-    const currentJoints = jointAngles(layoutId, currentChannels, zeroPoses[layoutId]);
-    const nextChannels = currentChannels.map((channel) =>
-      withChannel(layoutId, channel, { center: channel.angle, angle: channel.angle }));
-    setZeroPoses((previous) => ({ ...previous, [layoutId]: currentJoints }));
-    setChannels(nextChannels);
-    appendLog(`当前姿态已设为 0（${nextChannels.length} 路；模型保持当前姿势，不下发硬件）`, "ok");
-    setStatus("0 位已设定：全部舵机的当前状态 = 0，后续滑块相对它运动。");
-  }, [appendLog, applyReadPositions, callApi, channels, connected, layoutId, mode, reads, zeroPoses]);
-
   const scan = useCallback(async () => {
     if (mode !== "real") {
       setStatus("扫描 ID 需要树莓派实机连接。");
@@ -867,9 +834,12 @@ export default function HexabotServoConsole() {
       return next;
     });
     setCenter(120);
-    setChannels((previous) => previous.map((channel) => withChannel(layoutId, channel, { center: 120, angle: 120 })));
-    appendLog("已恢复默认 0 位（四足为照片里的站立姿势，不下发硬件）", "warn");
-    setStatus("已恢复默认 0 位：模型回到站立基准；要回零请再点「全部清零」。");
+    setChannels((previous) => previous.map((channel, index) => {
+      const centerAngle = layoutId === "quad" ? (DEFAULT_QUAD_CENTERS[index] ?? 120) : 120;
+      return withChannel(layoutId, channel, { center: centerAngle, angle: centerAngle });
+    }));
+    appendLog("已恢复默认 0 位（四足：偏航打开、髋/膝 0，不下发硬件）", "warn");
+    setStatus("已恢复默认 0 位：模型回到四足打开站姿；要实机过去点「默认站姿」。");
   }, [appendLog, layoutId]);
 
   // 虚拟步态演示：只改虚拟角度，绝不下发实机。
@@ -924,8 +894,8 @@ export default function HexabotServoConsole() {
     }
     const base = zeroPoses[layoutId] || DEFAULT_ZERO_POSES.quad;
     if (!base || base.length !== channels.length) {
-      appendLog("没有可用的四足 0 位，先设 0 位再爬行", "warn");
-      setStatus("缺少四足 0 位基准：先用「当前姿态设为 0」标定站姿。");
+      appendLog("没有可用的四足 0 位，先恢复默认 0 位再爬行", "warn");
+      setStatus("缺少四足 0 位基准：先到「ID/方向」里点「默认 0 位」。");
       return;
     }
     const seconds = CRAWL_GAIT.periodS.toFixed(1);
@@ -1087,9 +1057,6 @@ export default function HexabotServoConsole() {
             {SERVO_POSES.map((pose) => (
               <button key={pose.name} type="button" title={pose.hint} disabled={crawlOn} onClick={() => applyPose(pose)} style={tinyBtn()}>{pose.name}</button>
             ))}
-            <button type="button" title="把 12 路舵机当前角度设为 0 位；模型保持当前姿势，不下发硬件"
-              onClick={() => void setCurrentAsZero()} disabled={crawlOn}
-              style={tinyBtn(zeroPoses[layoutId] !== undefined)}>当前姿态设为 0</button>
             <button type="button" onClick={() => setGaitOn((value) => !value)} disabled={crawlOn} style={tinyBtn(gaitOn)}>虚拟步态</button>
             <button type="button" onClick={toggleCrawl} title="实机慢速爬行：只抬一条腿、迈小步；按时间轴连续下发 12 路角度"
               style={tinyBtn(crawlOn)}>{crawlOn ? "停止爬行" : "慢速爬行"}</button>
@@ -1122,7 +1089,7 @@ export default function HexabotServoConsole() {
             {scanIds.length > 0 && <span style={{ color: "#7ee2a0" }}>响应 {scanIds.join(",")}</span>}
             <button type="button" onClick={() => setShowAdvanced((value) => !value)} style={{ ...tinyBtn(), marginLeft: "auto" }}>{showAdvanced ? "收起设置" : "ID/方向"}</button>
             {showAdvanced && <button type="button" onClick={mirrorLegs} disabled={crawlOn} title="实物左右和列表相反时点这里" style={tinyBtn()}>左右互换</button>}
-            {showAdvanced && zeroPoses[layoutId] && <button type="button" onClick={clearZero} disabled={crawlOn} title="恢复默认 0 位（四足为照片里的站立姿势）" style={tinyBtn()}>默认 0 位</button>}
+            {showAdvanced && zeroPoses[layoutId] && <button type="button" onClick={clearZero} disabled={crawlOn} title="恢复默认 0 位（四足：偏航打开、髋/膝 0）" style={tinyBtn()}>默认 0 位</button>}
           </div>
           <div style={{ flex: 1, overflowY: "auto", padding: "4px 10px 8px" }}>
             {channels.map((channel, index) => {

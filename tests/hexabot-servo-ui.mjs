@@ -91,33 +91,39 @@ try {
   await sleep(800);
   console.log("slow crawl moved servos and stopped");
 
-  // 拖动第一路到 130°，等 90ms 合并下发
-  await sliders.first().evaluate((element) => {
+  const firstCenter = Number(originalConfig?.servo?.channels?.[0]?.center ?? 120);
+  const targetAngle = firstCenter + 10;
+
+  // 拖动第一路到 0 位 +10°，等 90ms 合并下发
+  await sliders.first().evaluate((element, value) => {
     const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set;
-    setter.call(element, "130");
+    setter.call(element, value);
     element.dispatchEvent(new Event("input", { bubbles: true }));
     element.dispatchEvent(new Event("change", { bubbles: true }));
-  });
+  }, String(targetAngle));
   await sleep(700);
   const after = await agentStatus("1");
   const position = after.servos?.["1"];
   console.log("servo 1 position after slider:", position);
   if (position === undefined) throw new Error("mock 代理没有读到 1 号舵机位置");
-  if (Math.abs(position - Math.round(130 * 1000 / 240)) > 12) {
-    throw new Error(`1 号舵机位置应约 542，实际 ${position}`);
+  if (Math.abs(position - Math.round(targetAngle * 1000 / 240)) > 12) {
+    throw new Error(`1 号舵机位置应约 ${Math.round(targetAngle * 1000 / 240)}，实际 ${position}`);
   }
 
-  // 当前姿态设为 0：滑块偏移归零，但不下发动作
+  // 默认站姿：实机一键回到 0 位（一级偏航打开、髋/膝 0）
   const offsetBefore = (await page.getByTestId("servo-offset-0").textContent())?.trim();
-  console.log("offset before zero:", offsetBefore);
+  console.log("offset before default stance:", offsetBefore);
   if (offsetBefore !== "+10°") throw new Error(`第一路偏移应为 +10°，实际 ${offsetBefore}`);
-  const movesBeforeZero = moveRequests;
-  await page.getByRole("button", { name: "当前姿态设为 0" }).click();
-  await sleep(500);
+  page.once("dialog", (dialog) => void dialog.accept());
+  await page.getByRole("button", { name: "默认站姿" }).click();
+  await sleep(800);
   const offsetAfter = (await page.getByTestId("servo-offset-0").textContent())?.trim();
-  console.log("offset after zero:", offsetAfter);
-  if (offsetAfter !== "0°") throw new Error(`设 0 后第一路偏移应为 0°，实际 ${offsetAfter}`);
-  if (moveRequests !== movesBeforeZero) throw new Error("设 0 位不应下发任何 move 请求");
+  console.log("offset after default stance:", offsetAfter);
+  if (offsetAfter !== "0°") throw new Error(`默认站姿后第一路偏移应为 0°，实际 ${offsetAfter}`);
+  const afterDefault = await agentStatus("1");
+  if (afterDefault.servos?.["1"] !== Math.round(firstCenter * 1000 / 240)) {
+    throw new Error(`默认站姿后 1 号舵机应在 ${Math.round(firstCenter * 1000 / 240)}，实际 ${afterDefault.servos?.["1"]}`);
+  }
 
   // 急停卸载
   await page.getByRole("button", { name: "急停 / 卸载" }).click();
@@ -128,13 +134,13 @@ try {
     throw error;
   }
 
-  // 刷新后 0 位与偏移仍保留
+  // 刷新后默认站姿与 0 位仍保留
   await page.reload({ waitUntil: "domcontentloaded" });
   await page.getByText("12 路舵机", { exact: false }).first().waitFor({ timeout: 30000 });
   await page.getByText("已设 0 位", { exact: false }).first().waitFor({ timeout: 5000 });
   const persistedOffset = (await page.getByTestId("servo-offset-0").textContent())?.trim();
   if (persistedOffset !== "0°") throw new Error(`刷新后第一路偏移应为 0°，实际 ${persistedOffset}`);
-  console.log("zero persisted");
+  console.log("default stance persisted");
 
   // 虚拟模式仍然能拖
   await page.getByRole("button", { name: "虚拟控制" }).click();

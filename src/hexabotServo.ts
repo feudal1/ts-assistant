@@ -75,6 +75,19 @@ export const DEFAULT_CENTER = 120;
 export const ANGLE_MAX = 240;
 export const TICKS_PER_DEG = 1000 / ANGLE_MAX;
 
+/**
+ * 四足默认站姿的 0 位角度（按通道顺序：左前/右前/左后/右后 × 偏航/髋/膝）。
+ * 对应模型 CAD 零位：偏航打开（四足对角外展），髋/膝都是 0。
+ * 由旧标定（中心 120°、零位偏航 ±45°、髋 0.3、膝 -0.1522 弧度）换算：
+ * 新的 0 位 = 120 + (0 - 旧零位) × 180/π。
+ */
+export const DEFAULT_QUAD_CENTERS = [
+  75, 102.81, 128.72,
+  165, 102.81, 128.72,
+  165, 102.81, 128.72,
+  75, 102.81, 128.72,
+];
+
 export function clamp(value: number, low: number, high: number): number {
   return Math.max(low, Math.min(high, value));
 }
@@ -96,7 +109,7 @@ export function makeChannels(layoutId: HexabotLayoutId, previous?: ServoChannel[
         ? (jointIndex === 0 ? legIndex + 1 : 5 + legIndex * 2 + (jointIndex - 1))
         : legIndex * layout.joints.length + jointIndex + 1;
       const dir: 1 | -1 = old?.dir === -1 ? -1 : 1;
-      const center = old?.center ?? DEFAULT_CENTER;
+      const center = old?.center ?? (layout.id === "quad" ? DEFAULT_QUAD_CENTERS[index] : DEFAULT_CENTER);
       const [minAngle, maxAngle] = angleRange(layout, jointIndex, center, dir);
       channels.push({
         id,
@@ -135,7 +148,7 @@ export function angleFromTick(tick: number): number {
 }
 
 /** 通道角度 → 模型关节弧度（按模型腿/关节顺序展开；六足偏航补 0）。
- *  zeroPose 是「当前姿态设为 0」捕获的基准关节角，滑块偏移都叠在它上面。 */
+ *  zeroPose 是 profile 里的基准关节角，滑块偏移都叠在它上面。 */
 export function jointAngles(layoutId: HexabotLayoutId, channels: ServoChannel[], zeroPose?: number[]): number[] {
   const layout = HEXABOT_LAYOUTS[layoutId];
   const offsetOf = (channel: ServoChannel) =>
@@ -163,23 +176,22 @@ export function jointAngles(layoutId: HexabotLayoutId, channels: ServoChannel[],
   return values;
 }
 
-/** 默认 0 位：四足按实机零位（偏航前后、髋/膝连杆放平）作为模型零位；
- *  在页面上「当前姿态设为 0」会用实机当前姿势覆盖它。 */
+/** 默认 0 位：四足是 CAD 零位——偏航打开（对角外展）、髋/膝 0；
+ *  不再需要手动「当前姿态设为 0」，默认 profile 的零位就是它。 */
 export const DEFAULT_ZERO_POSES: Partial<Record<HexabotLayoutId, number[]>> = {
-  quad: [
-    [0.7854, 0.3, -0.1522],   // 左前：偏航向前，第二级髋放平，第三级膝中位时连杆内角 120°
-    [-0.7854, 0.3, -0.1522],  // 右前
-    [-0.7854, 0.3, -0.1522],  // 左后
-    [0.7854, 0.3, -0.1522],   // 右后
-  ].flat(),
+  quad: theQuadZeroPose(),
 };
+
+function theQuadZeroPose(): number[] {
+  return new Array(12).fill(0);
+}
 
 export type ServoPose = { name: string; hint: string; angles: (channel: ServoChannel) => number };
 
 export const SERVO_POSES: ServoPose[] = [
   {
-    name: "全部清零",
-    hint: "12 路回到 500 刻度（120°中位），最安全的基准姿势",
+    name: "默认站姿",
+    hint: "四足：一级偏航打开（四足对角外展）、二级髋/三级膝都是 0；12 路回到各自的 0 位",
     angles: (channel) => channel.center,
   },
   {
@@ -208,7 +220,7 @@ export type StoredServoState = {
   port: number;
   center: number;
   channels: { id: number; angle: number; dir: 1 | -1; center: number; legIndex?: number }[];
-  /** 每种布局「当前姿态设为 0」捕获的基准关节角（弧度，按模型关节顺序） */
+  /** 每种布局的基准关节角（弧度，按模型关节顺序）；四足默认全为 0 = 打开站姿 */
   zeroPoses?: Partial<Record<HexabotLayoutId, number[]>>;
 };
 
@@ -229,10 +241,11 @@ export function restoreChannels(stored: Partial<StoredServoState>, layoutId: Hex
   const center = typeof stored.center === "number" ? clamp(stored.center, 0, ANGLE_MAX) : DEFAULT_CENTER;
   return base.map((channel, index) => {
     const old = stored.channels?.[index];
-    if (!old) return { ...channel, center };
+    if (!old) return layout.id === "quad" ? channel : { ...channel, center };
     const id = Number.isInteger(old.id) && old.id >= 1 && old.id <= 253 ? old.id : channel.id;
     const dir: 1 | -1 = old.dir === -1 ? -1 : 1;
-    const channelCenter = typeof old.center === "number" ? clamp(old.center, 0, ANGLE_MAX) : center;
+    const fallbackCenter = layout.id === "quad" ? channel.center : center;
+    const channelCenter = typeof old.center === "number" ? clamp(old.center, 0, ANGLE_MAX) : fallbackCenter;
     const [minAngle, maxAngle] = angleRange(layout, channel.jointIndex, channelCenter, dir);
     const storedLegIndex = typeof old.legIndex === "number" && Number.isInteger(old.legIndex) ? old.legIndex : undefined;
     const legIndex = storedLegIndex !== undefined && storedLegIndex >= 0 && storedLegIndex < layout.legs.length
