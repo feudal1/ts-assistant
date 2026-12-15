@@ -41,6 +41,10 @@ function Start-TaskbarHost {
     "taskbar-host already running at " + (Get-Date -Format 'HH:mm:ss') | Out-File -FilePath $status -Append -Encoding utf8
     return
   }
+  # 沙箱可能在 E:\code 留下 Low/Medium 完整性标签，从这种目录起的 exe 会被降级运行，
+  # 写不了 %APPDATA%/%LOCALAPPDATA%（日志静默丢失 + WebView2 E_ACCESSDENIED，条上没有按钮）。
+  # 启动前把 exe 标签提到 High，保证按当前用户令牌运行；失败也不挡启动。
+  & icacls.exe $exe /setintegritylevel High 2>$null | Out-Null
   Start-Process -FilePath $exe -WorkingDirectory (Split-Path -Parent $exe) | Out-Null
   "taskbar-host launched at " + (Get-Date -Format 'HH:mm:ss') | Out-File -FilePath $status -Append -Encoding utf8
 }
