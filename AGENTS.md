@@ -119,6 +119,11 @@
 - 凭证 = 扫码登录存 `.local/bili-msg.json`（含 refresh_token，官方 cookie 刷新流程已内置约6h一查）。扫码页 `http://localhost:8787/api/bili-msg/login`，状态 `GET /api/bili-msg/status`，全链路自测 `POST /api/bili-msg/test`。
 - 过滤：只报真人私信（`msg_source` 白名单 0/1/2/3/4/7，官方推送/自动回复/系统会话不算）；首次轮询只记基线不报历史未读；私信去重用 `session_ts`（微秒）——`msg_key` 超 JS 安全整数别碰。
 
+## 电视播放器（tv-player）后端接口
+
+- `server/cctvLive.mjs`：`GET /api/cctv.m3u` 央视直播播放列表（电视「片库」页顶 16 个台）。源 = `http://shangyan-livod-cdn.cmsrict.com/gitv_live/G_CCTV-<n>-HQ/<n>.m3u8`（CCTV-1~15、17；H.264 Main 1080p25 + AAC，10 秒一片 4~5MB，直播无 ENDLIST）。请求时并行探活（拉播放列表 + 首个分片，成功才算）并缓存 10 分钟；全部探活失败（本机网络抖动）退回完整列表，别让电视空页。CCTV-16 / CCTV-5+ 在这个 CDN 上是空列表，没放。改源只改文件顶部的 `CDN` 和 `CCTV_CHANNELS`。电视端 `tvplayer.conf` 里 `list=http://192.168.1.230:8787/api/cctv.m3u`，App 会把每个 m3u8 再包成 `/api/hls.m3u8?u=` 走预取加速；实测 HRA920L 连续播 2 分钟以上正常（`dur=-1`、pos 持续涨）。
+- `server/biliUp.mjs`：`GET /api/bili-up-videos?mid=` B站 UP 投稿列表（电视「收藏」页）。见 tv-player `AGENTS.md` 收藏页一节的风控参数说明。
+
 ## 股票页（已迁出）
 
 - 股票功能（股票行情 + 买卖模拟 + 模拟仓 + 经验记录 + AI自选跟盘账本展示）已整体迁到 **`E:\code\stock-sim-qqbot\web/`**，独立 Vite 应用（`cd web && npm run dev`，端口 5174），不再依赖本仓库；本仓库 `src/stock/`、相关 Vite 代理、chat-proxy 的 `/api/stock-experience`、`/api/self-sim-ledger`（原 `vite-self-sim-ledger.ts`）、`/api/stock-sim-detail` 及 Electron 侧 `stock:*` IPC 已随迁移删除。

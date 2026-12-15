@@ -24,6 +24,7 @@ import { handleBiliHd } from "./biliHdMux.mjs";
 import { handleHlsPrefetch } from "./hlsPrefetch.mjs";
 import { handleBmddmVod } from "./bmddmVod.mjs";
 import { handleBiliUpVideos } from "./biliUp.mjs";
+import { handleCctvLive } from "./cctvLive.mjs";
 let handleFeudal3dApi = async () => false;
 try {
   ({ handleFeudal3dApi } = await import("../../feudal3d/server/feudalApi.mjs"));
@@ -8137,6 +8138,9 @@ const server = createServer(async (req, res) => {
 
   // TVPlay 收藏页：B站 UP 主投稿列表（服务端带登录态 + 风控参数翻页，电视自己拉必被 -352）
   if (await handleBiliUpVideos(req, res, pathname, json)) return;
+
+  // TVPlay 央视直播：GET /api/cctv.m3u（探活后的 CCTV 频道播放列表）
+  if (await handleCctvLive(req, res, pathname)) return;
 
   if (await handleBiliHd(req, res, pathname)) return;
 
