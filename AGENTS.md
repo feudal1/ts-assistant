@@ -121,7 +121,7 @@
 
 ## 电视播放器（tv-player）后端接口
 
-- `server/cctvLive.mjs`：`GET /api/cctv.m3u` 央视直播播放列表（电视「片库」页顶 16 个台）。源 = `http://shangyan-livod-cdn.cmsrict.com/gitv_live/G_CCTV-<n>-HQ/<n>.m3u8`（CCTV-1~15、17；H.264 Main 1080p25 + AAC，10 秒一片 4~5MB，直播无 ENDLIST）。请求时并行探活（拉播放列表 + 首个分片，成功才算）并缓存 10 分钟；全部探活失败（本机网络抖动）退回完整列表，别让电视空页。CCTV-16 / CCTV-5+ 在这个 CDN 上是空列表，没放。改源只改文件顶部的 `CDN` 和 `CCTV_CHANNELS`。电视端 `tvplayer.conf` 里 `list=http://192.168.1.230:8787/api/cctv.m3u`，App 会把每个 m3u8 再包成 `/api/hls.m3u8?u=` 走预取加速；实测 HRA920L 连续播 2 分钟以上正常（`dur=-1`、pos 持续涨）。
+- `server/cctvLive.mjs`：`GET /api/cctv.m3u` 央视直播播放列表（16 个台：CCTV-1~15、17）。源 = `http://shangyan-livod-cdn.cmsrict.com/gitv_live/G_CCTV-<n>-HQ/<n>.m3u8`（H.264 Main 1080p25 + AAC，10 秒一片 4~5MB，直播无 ENDLIST；这个 CDN 只有 HQ，没有 720p 变体）。请求时并行探活（拉播放列表 + 首个分片，成功才算）并缓存 10 分钟；全部探活失败退回完整列表。改源只改文件顶部 `CDN`/`CCTV_CHANNELS`。**2026-12-15 起电视不再依赖这个接口**：频道表已内置 APK（`LIVE_CHANNELS`）并支持电视本地 `/sdcard/cctv.m3u` 覆盖，直播流由电视**直连 CDN**（不经 `/api/hls.m3u8` 预取），所以电脑关机也能看；这个接口留着给别的设备/临时探活用。
 - `server/biliUp.mjs`：`GET /api/bili-up-videos?mid=` B站 UP 投稿列表（电视「收藏」页）。见 tv-player `AGENTS.md` 收藏页一节的风控参数说明。
 
 ## 股票页（已迁出）
