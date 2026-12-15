@@ -1339,6 +1339,7 @@ export default function MechAssemblyPage() {
   const [mates, setMates] = useState<Mate[]>(initialScene.mates);
   const [running, setRunning] = useState(false);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [multiSelectMode, setMultiSelectMode] = useState(false);
   const [mode, setMode] = useState<TransformMode>("translate");
   const [snap, setSnap] = useState(true);
   const [snapStep, setSnapStep] = useState(5);
@@ -1704,6 +1705,7 @@ export default function MechAssemblyPage() {
       return;
     }
     setMates([...mates, { id: newId(), type, a, b }]);
+    setMultiSelectMode(false);
     setNotice(
       `已配对：${partA.name} ↔ ${partB.name}（${type === "gearGear" ? "齿轮–齿轮" : "齿轮–齿条"}）`,
     );
@@ -1750,6 +1752,7 @@ export default function MechAssemblyPage() {
     });
     setNodes([...next, group]);
     setSelectedIds([group.id]);
+    setMultiSelectMode(false);
   };
 
   const ungroupSelected = () => {
@@ -1828,10 +1831,16 @@ export default function MechAssemblyPage() {
 
   const handleSelect = (id: string, additive: boolean) => {
     setSelectedIds((previous) => {
-      if (!additive) return [id];
+      if (!additive && !multiSelectMode) return [id];
       if (previous.includes(id)) return previous.filter((item) => item !== id);
       return [...previous, id];
     });
+  };
+
+  const toggleMultiSelectMode = () => {
+    const next = !multiSelectMode;
+    setMultiSelectMode(next);
+    if (next) setSelectedIds([]);
   };
 
   useEffect(() => {
@@ -2041,7 +2050,7 @@ export default function MechAssemblyPage() {
       <div style={toolbarStyle}>
         <strong style={{ fontSize: 16, color: "#1d2129" }}>机械组合建模</strong>
         <span className="toolbar-muted" style={{ flex: "1 1 260px" }}>
-          点击左侧零件添加；Ctrl 多选可打组或配对。选中后在视口里拖坐标轴移动/旋转/缩放，加驱动会自动开始运动。
+          点击左侧零件添加；电脑按住 Ctrl 或触屏点「多选」后可依次点选零件来打组或配对。选中后在视口里拖坐标轴移动/旋转/缩放，加驱动会自动开始运动。
         </span>
         <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
           <ToolButton active={mode === "translate"} onClick={() => setMode("translate")}>
@@ -2143,15 +2152,35 @@ export default function MechAssemblyPage() {
               </button>
             ))}
           </div>
-          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginTop: 16 }}>
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginTop: 16, gap: 6 }}>
             <h3 style={{ ...panelTitleStyle, margin: 0 }}>场景</h3>
-            <button type="button" onClick={clearScene} disabled={nodes.length === 0} style={smallButtonStyle}>
-              清空
-            </button>
+            <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+              <button
+                type="button"
+                onClick={toggleMultiSelectMode}
+                title="触屏没有 Ctrl：打开后依次点选多个零件，再配对或打组"
+                style={{
+                  ...smallButtonStyle,
+                  background: multiSelectMode ? "#2f6fed" : "#ffffff",
+                  borderColor: multiSelectMode ? "#2f6fed" : "#cfd7e2",
+                  color: multiSelectMode ? "#ffffff" : "#4e5969",
+                }}
+              >
+                {multiSelectMode ? "退出多选" : "多选"}
+              </button>
+              <button type="button" onClick={clearScene} disabled={nodes.length === 0} style={smallButtonStyle}>
+                清空
+              </button>
+            </div>
           </div>
+          {multiSelectMode ? (
+            <div className="toolbar-muted" style={{ marginTop: 6, fontSize: 11, color: "#2f6fed", lineHeight: 1.6 }}>
+              多选中：依次点选要配对或打组的零件（再点一次取消），然后在右侧点「配对」。
+            </div>
+          ) : null}
           <div style={{ marginTop: 6 }}>{roots.length > 0 ? renderRows(null, 0) : <span className="toolbar-muted">还没有零件，点击上方按钮添加。</span>}</div>
           <div className="toolbar-muted" style={{ marginTop: 12, lineHeight: 1.6, fontSize: 11 }}>
-            按住 Ctrl 点击场景列表或视口里的零件可多选，再点「打组」或「配对」；配对支持 直齿轮↔直齿轮、直齿轮↔齿条。选中装配组后可整体变换。
+            电脑按住 Ctrl 点击、触屏点上方「多选」后依次点零件，可多选打组或配对；配对支持 直齿轮↔直齿轮、直齿轮↔齿条。
           </div>
         </aside>
         <div style={viewportStyle}>
@@ -2509,7 +2538,7 @@ export default function MechAssemblyPage() {
             <h3 style={panelTitleStyle}>配对（{mates.length}）</h3>
             {mates.length === 0 ? (
               <p className="toolbar-muted" style={{ margin: 0, lineHeight: 1.6 }}>
-                按住 Ctrl 选中 直齿轮 + 直齿轮，或 直齿轮 + 齿条，然后在上方点「配对」。
+                选中 直齿轮 + 直齿轮，或 直齿轮 + 齿条（电脑可按住 Ctrl 点选，触屏先在场景上方点「多选」），然后在上方点「配对」。
               </p>
             ) : (
               <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
