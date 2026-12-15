@@ -68,6 +68,29 @@ try {
   await page.getByText("已连接", { exact: false }).first().waitFor({ timeout: 15000 });
   await sleep(500);
 
+  // 实机慢速爬行（mock）：会持续下发 12 路 move，停止后恢复站姿。
+  const crawlIds = "1,5,6,7,8,9,10,11,12";
+  const beforeCrawl = await agentStatus(crawlIds);
+  page.once("dialog", (dialog) => void dialog.accept());
+  await page.getByRole("button", { name: "慢速爬行" }).click();
+  try {
+    await page.getByRole("button", { name: "停止爬行" }).waitFor({ timeout: 5000 });
+  } catch (error) {
+    console.log("PAGE TEXT AFTER CRAWL CLICK:\n" + (await page.locator("body").innerText()));
+    console.log("PAGE ERRORS:", errors);
+    throw error;
+  }
+  await sleep(2500);
+  const duringCrawl = await agentStatus(crawlIds);
+  const crawlChanged = Object.keys(beforeCrawl.servos || {}).some(
+    (id) => beforeCrawl.servos[id] !== duringCrawl.servos?.[id],
+  );
+  if (!crawlChanged) throw new Error("慢速爬行 2.5 秒后舵机角度没有变化");
+  await page.getByRole("button", { name: "停止爬行" }).click();
+  await page.getByRole("button", { name: "慢速爬行" }).waitFor({ timeout: 5000 });
+  await sleep(800);
+  console.log("slow crawl moved servos and stopped");
+
   // 拖动第一路到 130°，等 90ms 合并下发
   await sliders.first().evaluate((element) => {
     const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set;
@@ -98,7 +121,12 @@ try {
 
   // 急停卸载
   await page.getByRole("button", { name: "急停 / 卸载" }).click();
-  await page.getByText("已卸载", { exact: false }).first().waitFor({ timeout: 10000 });
+  try {
+    await page.getByText("已卸载", { exact: false }).first().waitFor({ timeout: 10000 });
+  } catch (error) {
+    console.log("PAGE TEXT AFTER UNLOAD CLICK:\n" + (await page.locator("body").innerText()));
+    throw error;
+  }
 
   // 刷新后 0 位与偏移仍保留
   await page.reload({ waitUntil: "domcontentloaded" });

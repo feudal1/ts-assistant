@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import * as THREE from "three";
 import { buildHexapod } from "./feudalworld/hexapod";
 import { readScopedLocal, writeScopedLocal } from "./instanceScope";
+import { CRAWL_GAIT, buildCrawlTargets, servoAnglesFromJoints } from "./hexabotGait";
 import {
   ANGLE_MAX,
   DEFAULT_ZERO_POSES,
@@ -184,6 +185,7 @@ export default function HexabotServoConsole() {
   const [discovered, setDiscovered] = useState<{ host: string; port: number; board?: string; mock?: boolean }[]>([]);
   const [discovering, setDiscovering] = useState(false);
   const [gaitOn, setGaitOn] = useState(false);
+  const [crawlOn, setCrawlOn] = useState(false);
   const [status, setStatus] = useState("虚拟舵机台：拖动滑块摆模型，不会连接硬件。");
   const [log, setLog] = useState<LogEntry[]>([]);
   const [showAdvanced, setShowAdvanced] = useState(false);
@@ -193,6 +195,12 @@ export default function HexabotServoConsole() {
   const [sending, setSending] = useState(false);
   const hostTouched = useRef(false);
   const portTouched = useRef(false);
+  const channelsRef = useRef(channels);
+  channelsRef.current = channels;
+  const crawlActiveRef = useRef(false);
+  const crawlSendingRef = useRef(false);
+  const crawlStartRef = useRef(0);
+  const crawlStartQRef = useRef<number[]>([]);
 
   const layout = HEXABOT_LAYOUTS[layoutId];
   const angles = useMemo(() => jointAngles(layoutId, channels, zeroPoses[layoutId]), [layoutId, channels, zeroPoses]);
@@ -305,6 +313,32 @@ export default function HexabotServoConsole() {
     if (!response.ok) throw new Error(data.message || `接口 HTTP ${response.status}`);
     return data as T;
   }, [connQuery]);
+
+  /** 停止实机慢速爬行；home=true 时再把四蹄缓动回 0 位站姿（急停/断开不发）。 */
+  const stopCrawl = useCallback((reason = "已停止慢速爬行（舵机保持当前姿势）", home = false) => {
+    const wasActive = crawlActiveRef.current;
+    crawlActiveRef.current = false;
+    setCrawlOn(false);
+    if (!wasActive) return;
+    setStatus(reason);
+    appendLog(reason, "warn");
+    if (!home || mode !== "real" || !connected) return;
+    const base = zeroPoses[layoutId] || DEFAULT_ZERO_POSES.quad;
+    const nowChannels = channelsRef.current;
+    if (!base || base.length !== nowChannels.length) return;
+    const angles = servoAnglesFromJoints(nowChannels, base, base);
+    const items = angles.map((angle, index) => ({ id: nowChannels[index].id, pos: tickFromAngle(angle) }));
+    void callApi("/move", { method: "POST", body: JSON.stringify({ items, ms: 600 }) })
+      .then(() => {
+        if (!crawlActiveRef.current) {
+          setChannels((previous) => previous.map((channel, index) => ({
+            ...channel,
+            angle: clamp(angles[index], channel.minAngle, channel.maxAngle),
+          })));
+        }
+      })
+      .catch(() => undefined);
+  }, [appendLog, callApi, connected, layoutId, mode, zeroPoses]);
 
   const applyReadPositions = useCallback((servos: Record<string, number>) => {
     setReads((previous) => {
@@ -484,19 +518,21 @@ export default function HexabotServoConsole() {
   }, [appendLog, connectWithRetry, host, port, scanAgents]);
 
   const disconnect = useCallback(() => {
+    stopCrawl("已断开树莓派连接", false);
     setConnected(false);
     setVoltage(null);
     setBoardLabel("");
     setStatus("已断开实机（虚拟模型仍可操作）。");
     appendLog("已断开树莓派连接", "warn");
-  }, [appendLog]);
+  }, [appendLog, stopCrawl]);
 
   useEffect(() => {
     if (mode !== "real" || !connected) return;
     let alive = true;
     let pollFails = 0;
     const timer = window.setInterval(async () => {
-      if (!alive || document.visibilityState === "hidden") return;
+      // 慢速爬行时暂停轮询：树莓派代理读 12 路角度要 ~2 秒并占住 I/O 锁，会卡住迈步指令。
+      if (!alive || document.visibilityState === "hidden" || crawlOn) return;
       const ids = channels.map((channel) => channel.id).join(",");
       try {
         const data = await callApi<{ voltage: number | null; servos: Record<string, number> }>(`/status?ids=${encodeURIComponent(ids)}`);
@@ -527,7 +563,7 @@ export default function HexabotServoConsole() {
       alive = false;
       window.clearInterval(timer);
     };
-  }, [appendLog, applyReadPositions, callApi, channels, connected, mode]);
+  }, [appendLog, applyReadPositions, callApi, channels, connected, crawlOn, mode]);
 
   const pending = useRef(new Map<number, number>());
   const sendTimer = useRef<number | undefined>(undefined);
@@ -576,12 +612,13 @@ export default function HexabotServoConsole() {
   }, []);
 
   const updateChannel = useCallback((index: number, patch: Partial<ServoChannel>, send = true) => {
+    if (crawlActiveRef.current) stopCrawl("手动调节，已停止慢速爬行", false);
     const channel = channels[index];
     const nextAngle = patch.angle ?? channel.angle;
     const nextId = patch.id ?? channel.id;
     setChannels((previous) => previous.map((item, position) => position === index ? withChannel(layoutId, item, patch) : item));
     if (send && mode === "real" && connected) queueMove(nextId, nextAngle);
-  }, [channels, connected, layoutId, mode, queueMove]);
+  }, [channels, connected, layoutId, mode, queueMove, stopCrawl]);
 
   const setAngle = useCallback((index: number, angle: number) => {
     const channel = channels[index];
@@ -589,6 +626,7 @@ export default function HexabotServoConsole() {
   }, [channels, updateChannel]);
 
   const switchMode = useCallback((next: "virtual" | "real") => {
+    stopCrawl("切换模式，已停止慢速爬行", next === "virtual");
     setMode(next);
     if (next === "virtual") {
       setConnected(false);
@@ -601,9 +639,10 @@ export default function HexabotServoConsole() {
     setStatus(`实机控制：连接 ${host.trim()}:${port} 后才能下发`);
     appendLog("切到实机控制", "warn");
     void connect();
-  }, [appendLog, connect, host, port]);
+  }, [appendLog, connect, host, port, stopCrawl]);
 
   const applyPose = useCallback((pose: ServoPose) => {
+    if (crawlActiveRef.current) stopCrawl("手动姿态操作，已停止慢速爬行", false);
     if (mode === "real" && connected && !window.confirm(`实机模式下把 12 路舵机摆到「${pose.name}」可能大幅移动，确认继续？`)) return;
     const next = poseAngles(pose, channels);
     setChannels(next);
@@ -616,7 +655,7 @@ export default function HexabotServoConsole() {
       appendLog(`虚拟摆出「${pose.name}」`, "ok");
     }
     setStatus(`姿态：${pose.name} · ${pose.hint}`);
-  }, [appendLog, channels, connected, mode, queueMove]);
+  }, [appendLog, channels, connected, mode, queueMove, stopCrawl]);
 
   const readOnce = useCallback(async (explicit = true) => {
     if (mode !== "real" || !connected) {
@@ -718,6 +757,9 @@ export default function HexabotServoConsole() {
 
   const unload = useCallback(async () => {
     setGaitOn(false);
+    // 急停不再发回站姿指令，直接松力。
+    crawlActiveRef.current = false;
+    setCrawlOn(false);
     pending.current.clear();
     if (mode !== "real" || !connected) {
       appendLog("急停：当前是虚拟控制，没有可卸载的实机舵机", "warn");
@@ -859,6 +901,122 @@ export default function HexabotServoConsole() {
     };
   }, [appendLog, connected, gaitOn, layoutId, mode]);
 
+  const startCrawl = useCallback(() => {
+    if (mode !== "real") {
+      appendLog("慢速爬行需要在实机控制里用", "warn");
+      setStatus("先切到「实机控制」并连接树莓派，才能慢速爬行。");
+      return;
+    }
+    if (!connected) {
+      appendLog("慢速爬行需要先连接树莓派", "warn");
+      setStatus("先点「连接」，确认实机在线后再慢速爬行。");
+      return;
+    }
+    if (layoutId !== "quad") {
+      appendLog("现阶段只有四足 4×3 有慢速爬行步态", "warn");
+      setStatus("慢速爬行只支持四足 4×3 布局；六足 6×2 还没有步态。");
+      return;
+    }
+    if (duplicateIds.length) {
+      appendLog(`舵机 ID 重复（${duplicateIds.join(", ")}），先改好再爬行`, "err");
+      setStatus("舵机 ID 重复：无法安全生成步态，先到「ID/方向」里改正。");
+      return;
+    }
+    const base = zeroPoses[layoutId] || DEFAULT_ZERO_POSES.quad;
+    if (!base || base.length !== channels.length) {
+      appendLog("没有可用的四足 0 位，先设 0 位再爬行", "warn");
+      setStatus("缺少四足 0 位基准：先用「当前姿态设为 0」标定站姿。");
+      return;
+    }
+    const seconds = CRAWL_GAIT.periodS.toFixed(1);
+    const speed = (CRAWL_GAIT.speedMps * 100).toFixed(1);
+    if (!window.confirm(
+      `实机四足准备「慢速爬行」：约 ${speed} cm/s，一个周期 ${seconds} 秒，每次只抬一条腿。\n` +
+      "确认机器人四蹄着地、前方和两侧没有障碍、急停在手边？",
+    )) return;
+    pending.current.clear();
+    if (sendTimer.current !== undefined) {
+      window.clearTimeout(sendTimer.current);
+      sendTimer.current = undefined;
+    }
+    crawlStartRef.current = performance.now();
+    crawlStartQRef.current = jointAngles(layoutId, channels, base);
+    crawlSendingRef.current = false;
+    crawlActiveRef.current = true;
+    setGaitOn(false);
+    setCrawlOn(true);
+    appendLog(`开始慢速爬行（约 ${speed} cm/s，一个周期 ${seconds} 秒，每次只抬一条腿）`, "ok");
+    setStatus("慢速爬行中：四足轮流抬腿迈小步；要停就点「急停 / 卸载」松力。");
+  }, [appendLog, channels, connected, duplicateIds, layoutId, mode, zeroPoses]);
+
+  const toggleCrawl = useCallback(() => {
+    if (crawlOn) {
+      stopCrawl("已停止慢速爬行，四蹄缓动回 0 位站姿", true);
+    } else {
+      startCrawl();
+    }
+  }, [crawlOn, startCrawl, stopCrawl]);
+
+  // 实机慢速爬行：按时间轴持续下发 12 路目标角，只在实机连接 + 四足布局下运行。
+  useEffect(() => {
+    if (!crawlOn) return;
+    if (mode !== "real" || !connected || layoutId !== "quad") {
+      crawlActiveRef.current = false;
+      setCrawlOn(false);
+      return;
+    }
+    let alive = true;
+    const timer = window.setInterval(async () => {
+      if (!alive || !crawlActiveRef.current || crawlSendingRef.current) return;
+      const base = zeroPoses[layoutId] || DEFAULT_ZERO_POSES.quad;
+      const nowChannels = channelsRef.current;
+      if (!base || base.length !== nowChannels.length || nowChannels.length !== 12) return;
+      const tSec = (performance.now() - crawlStartRef.current) / 1000;
+      const targets = buildCrawlTargets(base, tSec, crawlStartQRef.current);
+      const angles = servoAnglesFromJoints(nowChannels, base, targets);
+      const items = angles.map((angle, index) => ({
+        id: nowChannels[index].id,
+        pos: tickFromAngle(angle),
+      }));
+      crawlSendingRef.current = true;
+      try {
+        await callApi("/move", { method: "POST", body: JSON.stringify({ items, ms: 180 }) });
+        if (!alive) return;
+        // 左侧模型跟着实机走（只在没被手动改姿势时同步，避免覆盖用户操作）。
+        if (crawlActiveRef.current) {
+          setChannels((previous) => previous.map((channel, index) => ({
+            ...channel,
+            angle: clamp(angles[index], channel.minAngle, channel.maxAngle),
+          })));
+        }
+      } catch (error) {
+        if (!alive) return;
+        const message = error instanceof Error ? error.message : String(error);
+        crawlActiveRef.current = false;
+        setCrawlOn(false);
+        setConnected(false);
+        setStatus(`慢速爬行下发失败，已停止：${message}`);
+        appendLog(`慢速爬行下发失败，已停止：${message}`, "err");
+      } finally {
+        crawlSendingRef.current = false;
+      }
+    }, 100);
+    return () => {
+      alive = false;
+      window.clearInterval(timer);
+    };
+  }, [appendLog, callApi, connected, crawlOn, layoutId, mode, zeroPoses]);
+
+  useEffect(() => {
+    const onVisibility = () => {
+      if (document.visibilityState === "hidden" && crawlActiveRef.current) {
+        stopCrawl("页面切到后台，已停止慢速爬行（舵机保持当前姿势）", false);
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => document.removeEventListener("visibilitychange", onVisibility);
+  }, [stopCrawl]);
+
   const readFor = (id: number) => reads[id];
   const changed = channels.some((channel) => channel.angle !== channel.center);
 
@@ -880,7 +1038,7 @@ export default function HexabotServoConsole() {
           style={actionBtn(connected ? "#5a2320" : "#1d4d2f")}>
           {connecting ? "连接中…" : connected ? "断开" : "连接"}
         </button>
-        <button type="button" onClick={() => void discover()} disabled={discovering} style={actionBtn("#223029")}>
+        <button type="button" onClick={() => void discover()} disabled={discovering || crawlOn} style={actionBtn("#223029")}>
           {discovering ? "扫描中…" : "自动发现"}
         </button>
         <span style={{
@@ -917,22 +1075,24 @@ export default function HexabotServoConsole() {
           borderBottom: narrow ? "1px solid #2a3a34" : "none",
         }}>
           <div style={{ display: "flex", gap: 8, alignItems: "center", padding: "7px 12px", borderBottom: "1px solid #2a3a34", flexWrap: "wrap" }}>
-            <select value={layoutId} onChange={(event) => changeLayout(event.target.value as HexabotLayoutId)}
+            <select value={layoutId} disabled={crawlOn} onChange={(event) => changeLayout(event.target.value as HexabotLayoutId)}
               style={{ background: "#0d1310", color: "#cfe0d8", border: "1px solid #35504a", borderRadius: 4, padding: "3px 6px", fontSize: 12 }}>
               {Object.values(HEXABOT_LAYOUTS).map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
             </select>
             <label style={{ fontSize: 11, color: "#7d9188" }}>
               中位角
-              <input type="number" min={0} max={ANGLE_MAX} value={center} onChange={(event) => changeCenter(Number(event.target.value))}
+              <input type="number" min={0} max={ANGLE_MAX} value={center} disabled={crawlOn} onChange={(event) => changeCenter(Number(event.target.value))}
                 style={{ marginLeft: 4, width: 52, background: "#0d1310", color: "#cfe0d8", border: "1px solid #35504a", borderRadius: 4, padding: "2px 4px" }} />
             </label>
             {SERVO_POSES.map((pose) => (
-              <button key={pose.name} type="button" title={pose.hint} onClick={() => applyPose(pose)} style={tinyBtn()}>{pose.name}</button>
+              <button key={pose.name} type="button" title={pose.hint} disabled={crawlOn} onClick={() => applyPose(pose)} style={tinyBtn()}>{pose.name}</button>
             ))}
             <button type="button" title="把 12 路舵机当前角度设为 0 位；模型保持当前姿势，不下发硬件"
-              onClick={() => void setCurrentAsZero()}
+              onClick={() => void setCurrentAsZero()} disabled={crawlOn}
               style={tinyBtn(zeroPoses[layoutId] !== undefined)}>当前姿态设为 0</button>
-            <button type="button" onClick={() => setGaitOn((value) => !value)} style={tinyBtn(gaitOn)}>虚拟步态</button>
+            <button type="button" onClick={() => setGaitOn((value) => !value)} disabled={crawlOn} style={tinyBtn(gaitOn)}>虚拟步态</button>
+            <button type="button" onClick={toggleCrawl} title="实机慢速爬行：只抬一条腿、迈小步；按时间轴连续下发 12 路角度"
+              style={tinyBtn(crawlOn)}>{crawlOn ? "停止爬行" : "慢速爬行"}</button>
             <button type="button" onClick={() => setCameraView((value) => value === "photo" ? "rear" : "photo")} style={tinyBtn(cameraView === "photo")}>
               {cameraView === "photo" ? "照片视角" : "后视"}
             </button>
@@ -950,6 +1110,7 @@ export default function HexabotServoConsole() {
               {cameraView === "photo" ? "↖ 机器人前方" : "↑ 机器人前方"}
             </div>
             {gaitOn && <div style={{ position: "absolute", right: 12, bottom: 10, fontSize: 11, color: "#ffd27a", background: "rgba(13,19,16,.8)", padding: "4px 8px", borderRadius: 4 }}>虚拟步态演示中（不下发实机）</div>}
+            {crawlOn && <div style={{ position: "absolute", right: 12, bottom: 10, fontSize: 11, color: "#ffb3a8", background: "rgba(40,13,13,.85)", padding: "4px 8px", borderRadius: 4 }}>实机慢速爬行中 · 约 {(CRAWL_GAIT.speedMps * 100).toFixed(1)} cm/s · 停 = 急停/卸载</div>}
           </div>
         </div>
 
@@ -960,8 +1121,8 @@ export default function HexabotServoConsole() {
             {zeroPoses[layoutId] && <span style={{ color: "#7ee2a0" }}>已设 0 位</span>}
             {scanIds.length > 0 && <span style={{ color: "#7ee2a0" }}>响应 {scanIds.join(",")}</span>}
             <button type="button" onClick={() => setShowAdvanced((value) => !value)} style={{ ...tinyBtn(), marginLeft: "auto" }}>{showAdvanced ? "收起设置" : "ID/方向"}</button>
-            {showAdvanced && <button type="button" onClick={mirrorLegs} title="实物左右和列表相反时点这里" style={tinyBtn()}>左右互换</button>}
-            {showAdvanced && zeroPoses[layoutId] && <button type="button" onClick={clearZero} title="恢复默认 0 位（四足为照片里的站立姿势）" style={tinyBtn()}>默认 0 位</button>}
+            {showAdvanced && <button type="button" onClick={mirrorLegs} disabled={crawlOn} title="实物左右和列表相反时点这里" style={tinyBtn()}>左右互换</button>}
+            {showAdvanced && zeroPoses[layoutId] && <button type="button" onClick={clearZero} disabled={crawlOn} title="恢复默认 0 位（四足为照片里的站立姿势）" style={tinyBtn()}>默认 0 位</button>}
           </div>
           <div style={{ flex: 1, overflowY: "auto", padding: "4px 10px 8px" }}>
             {channels.map((channel, index) => {
@@ -971,7 +1132,7 @@ export default function HexabotServoConsole() {
                   <span style={{ width: 64, fontSize: 12, color: "#cfe0d8", flexShrink: 0 }}>{channel.name}</span>
                   <span title={`ID ${channel.id}`} style={{ width: 30, fontSize: 10, color: "#5f7a70", flexShrink: 0 }}>#{channel.id}</span>
                   <div style={{ flex: 1, position: "relative", minWidth: 80, display: "flex", alignItems: "center" }}>
-                    <input type="range" min={channel.minAngle} max={channel.maxAngle} step={1} value={Math.round(channel.angle)}
+                    <input type="range" min={channel.minAngle} max={channel.maxAngle} step={1} value={Math.round(channel.angle)} disabled={crawlOn}
                       onChange={(event) => setAngle(index, Number(event.target.value))}
                       style={{ width: "100%", accentColor: mode === "real" && connected ? "#e05f4f" : "#59b98c" }} />
                     <div title={`0 位 = ${Math.round(channel.center)}°`}
@@ -991,7 +1152,7 @@ export default function HexabotServoConsole() {
                     {read === undefined ? "读—" : `读${read}`}
                   </span>
                   <button type="button" onClick={() => void unloadOne(channel.id)}
-                    title="卸载这一路舵机（松力，可用手掰）"
+                    title="卸载这一路舵机（松力，可用手掰）" disabled={crawlOn}
                     style={{ ...tinyBtn(), padding: "1px 5px", fontSize: 10, color: "#ffb27a" }}>松</button>
                   {showAdvanced && (
                     <>
@@ -1013,13 +1174,15 @@ export default function HexabotServoConsole() {
             })}
           </div>
           <div style={{ display: "flex", gap: 6, flexWrap: "wrap", padding: "7px 10px", borderTop: "1px solid #2a3a34" }}>
-            <button type="button" onClick={() => void readOnce()} style={actionBtn("#223029")}>读取角度</button>
-            <button type="button" onClick={applyReadToTargets} style={actionBtn("#223029")}>实测→滑块</button>
-            <button type="button" onClick={applyReadToCenter} title="把当前读回角度设成该路机械中位；只改虚拟零位，不动实机" style={actionBtn("#223029")}>实测→中位</button>
-            <button type="button" onClick={() => void scan()} style={actionBtn("#223029")}>扫描 ID</button>
+            <button type="button" onClick={() => void readOnce()} disabled={crawlOn} style={actionBtn("#223029")}>读取角度</button>
+            <button type="button" onClick={applyReadToTargets} disabled={crawlOn} style={actionBtn("#223029")}>实测→滑块</button>
+            <button type="button" onClick={applyReadToCenter} disabled={crawlOn} title="把当前读回角度设成该路机械中位；只改虚拟零位，不动实机" style={actionBtn("#223029")}>实测→中位</button>
+            <button type="button" onClick={() => void scan()} disabled={crawlOn} style={actionBtn("#223029")}>扫描 ID</button>
             <button type="button" onClick={() => void unload()} style={{ ...actionBtn("#5a2320"), fontWeight: 700 }}>急停 / 卸载</button>
             <span style={{ fontSize: 11, color: changed ? "#ffd27a" : "#5f7a70", alignSelf: "center" }}>
-              {mode === "real" ? (connected ? "拖动即下发（90ms 合并）" : "未连接，滑块只改虚拟模型") : "虚拟模式：不会动实机"}
+              {mode === "real"
+                ? (crawlOn ? "慢速爬行中：滑块已锁定；急停/卸载 立即松力" : connected ? "拖动即下发（90ms 合并）" : "未连接，滑块只改虚拟模型")
+                : "虚拟模式：不会动实机"}
             </span>
           </div>
           <div style={{ height: narrow ? 84 : 132, overflowY: "auto", borderTop: "1px solid #2a3a34", padding: "5px 12px", fontSize: 11, fontFamily: "Consolas, monospace", background: "#101713" }}>
