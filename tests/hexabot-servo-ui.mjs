@@ -1,5 +1,5 @@
 // 蜘蛛机器人「舵机控制」页自验：虚拟模型 + 实机代理（mock）两条链路。
-// 需要 5173 / 8787 在跑；测试自己拉起 mock 舵机代理（默认 8791），不碰真实硬件。
+// 需要 5173 / 8787 在跑；测试自己拉起 mock 舵机代理（默认 8795），不碰真实硬件。
 import { spawn } from "node:child_process";
 import path from "node:path";
 import { chromium } from "playwright";
@@ -16,11 +16,11 @@ const agent = spawn(process.env.HEXABOT_PYTHON || "python", [agentPath], {
 });
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-let originalProfile = null;
+let originalConfig = null;
 try {
-  originalProfile = await (await fetch("http://127.0.0.1:8787/api/hexabot/profile")).json();
+  originalConfig = await (await fetch("http://127.0.0.1:8787/api/hexabot/config")).json();
 } catch {
-  originalProfile = null;
+  originalConfig = null;
 }
 
 async function agentStatus(ids) {
@@ -146,13 +146,32 @@ try {
 } finally {
   await browser?.close();
   agent.kill();
-  try {
-    await fetch("http://127.0.0.1:8787/api/hexabot/profile", {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ servo: originalProfile?.servo ?? null }),
-    });
-  } catch {
-    /* 恢复失败不影响测试结论 */
+  // 页面连接 mock 时会把 host/port 写进本机配置，测试结束必须连同 0 位配置一起恢复，
+  // 否则真实页面会一直指着 127.0.0.1:8795，mock 一停就报「拒绝连接」。
+  if (originalConfig) {
+    try {
+      await fetch("http://127.0.0.1:8787/api/hexabot/config", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          host: originalConfig.host || "",
+          port: originalConfig.port,
+          servo: originalConfig.servo ?? null,
+        }),
+      });
+    } catch {
+      /* 恢复失败不影响测试结论 */
+    }
+  } else {
+    // 没读到原配置时，至少别让 mock 地址留在真实配置里。
+    try {
+      await fetch("http://127.0.0.1:8787/api/hexabot/config", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ host: "", port: 8770 }),
+      });
+    } catch {
+      /* 恢复失败不影响测试结论 */
+    }
   }
 }

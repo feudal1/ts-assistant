@@ -213,7 +213,12 @@ async function discover(port) {
   const config = await readHexabotConfig();
   const collect = (host) => {
     const match = /^(\d{1,3}\.\d{1,3}\.\d{1,3})\.\d{1,3}$/.exec(host || "");
-    if (match) prefixes.add(match[1]);
+    if (!match) return;
+    const [a, b] = match[1].split(".").map(Number);
+    // 回环、APIPA 169.254.x.x（蓝牙/虚拟网卡常挂这种地址）、Tailscale 100.64/10 都不是树莓派所在局域网，
+    // 每多扫一个 /24 就多等几秒，而且会让页面误以为局域网没扫完。
+    if (a === 0 || a === 127 || (a === 169 && b === 254) || (a === 100 && b >= 64 && b <= 127)) return;
+    prefixes.add(match[1]);
   };
   collect(config.host);
   for (const entries of Object.values(os.networkInterfaces())) {
