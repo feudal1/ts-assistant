@@ -39,7 +39,7 @@ export const HEXABOT_LAYOUTS: Record<HexabotLayoutId, ServoLayout> = {
   quad: {
     id: "quad",
     name: "四足 4×3 · 12 舵机",
-    detail: "偏航 1-4 / 髋 5-8 / 膝 9-12（默认 ID，可在 ID/方向里改）",
+    detail: "偏航 1-4 / 第二级髋 5,7,9,11 / 第三级膝 6,8,10,12（默认 ID，可在 ID/方向里改）",
     modelUrl: "/api/endfield/quad",
     legs: ["左前", "右前", "左后", "右后"],
     joints: ["yaw", "hip", "knee"],
@@ -91,8 +91,10 @@ export function makeChannels(layoutId: HexabotLayoutId, previous?: ServoChannel[
     layout.joints.forEach((joint, jointIndex) => {
       const index = legIndex * layout.joints.length + jointIndex;
       const old = previous?.[index];
-      // 默认按关节分组：1..4 偏航，5..8 髋，9..12 膝（四足）
-      const id = jointIndex * layout.legs.length + legIndex + 1;
+      // 实机接线：1-4 偏航；5-6/7-8/9-10/11-12 是四条腿的「第二级髋 + 第三级膝」
+      const id = layout.id === "quad"
+        ? (jointIndex === 0 ? legIndex + 1 : 5 + legIndex * 2 + (jointIndex - 1))
+        : legIndex * layout.joints.length + jointIndex + 1;
       const dir: 1 | -1 = old?.dir === -1 ? -1 : 1;
       const center = old?.center ?? DEFAULT_CENTER;
       const [minAngle, maxAngle] = angleRange(layout, jointIndex, center, dir);
@@ -165,10 +167,10 @@ export function jointAngles(layoutId: HexabotLayoutId, channels: ServoChannel[],
  *  在页面上「当前姿态设为 0」会用实机当前姿势覆盖它。 */
 export const DEFAULT_ZERO_POSES: Partial<Record<HexabotLayoutId, number[]>> = {
   quad: [
-    [0.7854, 0.3, -1.4994],   // 左前：偏航向前，髋/膝连杆放平
-    [-0.7854, 0, 0],          // 右前：0 位是中位 120°，不折平
-    [-0.7854, 0.3, -1.4994],  // 左后
-    [0.7854, 0, 0],           // 右后
+    [0.7854, 0.3, 0],   // 左前：偏航向前，第二级髋放平，第三级膝保持中位 120°
+    [-0.7854, 0.3, 0],  // 右前
+    [-0.7854, 0.3, 0],  // 左后
+    [0.7854, 0.3, 0],   // 右后
   ].flat(),
 };
 
