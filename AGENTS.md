@@ -31,6 +31,7 @@
 - 开机：`start-on-boot.ps1` 的 `Start-DshWeb` 起网关（走完 302→303→200 才算 ready，写 `boot-status.log` 的「dsh-web ready at …」）；网关守护 dsh，崩了 3 秒重启，3080 已被占用则不重复起。防火墙规则「dsh-web lan tcp 3080」放行 TCP 3080。
 - 掉线守护：`keep-chat-proxy.ps1` 的 8 秒巡检同时 `Ensure-DshWeb`——3080 没监听且没有 `dshWebGateway.mjs` 进程就重新拉起网关（日志 `%TEMP%\chat-proxy-watchdog.log`）；网关进程还在但 15 秒仍不监听则按 CommandLine 找到并 taskkill 后续起。
 - 日志：`.local/dsh-web-gateway.log`（网关、重启、trusted-host 列表）、`%USERPROFILE%\Documents\Default Project\deepseek-harness\dsh-web.log`（dsh 本体输出与 token 行）。手动起/重启：`node server\dshWebGateway.mjs`。
+- **OpenCode Go 用量卡片（DSH 侧栏）**：`dsh-plugins/opencode-usage` 是本地 DSH 插件（host 半用 `ctx.webServer.register` 注册 `GET /api/opencode-go-usage`，读 `~/.local/share/opencode/auth.json` 的 `opencode-go.key`（env `OPENCODE_GO_API_KEY` 优先）请求 `https://opencode.ai/zen/go/v1/usage`，45 秒缓存；client 半用 `sidebar.footer.action` 插槽在「更多」上方显示 5小时/本周/本月剩余，图标用 DSH 内置 `FishLogo`（大肥鱼），侧栏收起时不显示；Key 不下发浏览器）。profile 注册：`~/.dsh/profiles/web/package.json` 的 dependencies 加 `"dsh-opencode-usage": "link:E:/code/ts-assistant/dsh-plugins/opencode-usage"`、`dsh.profile.bundles` 加 `"dsh-opencode-usage"`，再在该目录 `pnpm install`，重启 dsh web（结束 `bin.js web` 进程，网关 3 秒后拉起）。详见插件 README。
 
 ## 文件浏览器
 

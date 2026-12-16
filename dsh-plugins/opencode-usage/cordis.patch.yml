@@ -1,0 +1,5 @@
+# dsh-opencode-usage bundle 层：把一个 host+client 插件插进 profile 根。
+- insert:
+    - id: dsh-opencode-usage
+      name: dsh-opencode-usage
+      config: {}
