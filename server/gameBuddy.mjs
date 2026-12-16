@@ -19,6 +19,9 @@
 //   GET  /api/game-buddy/mobile/events?since= → SSE 透传 8797（陪玩手机 APK 实时字幕/历史）
 //   GET  /api/game-buddy/mobile/poll?since=&wait= → 长轮询兜底
 //   GET  /api/game-buddy/mobile/audio/<id> → WAV 透传（手机播津风语音）
+//   GET  /context · /api/context-monitor[/<id>] → 陪玩上下文监控（8797 只绑 127，这里给局域网入口；
+//                                    接口去掉 CORS 头，仍只让同源页面读）
+//   GET  /game-buddy-context/ → 同一页面（相对路径版，可被手机/反代直接打开）
 // 正本在 game-buddy/app/main.py（_idle_cam_status / _push_server）；这里只做转发，不存状态。
 import net from "node:net";
 import { execFile, spawn } from "node:child_process";
@@ -146,6 +149,55 @@ function pipeUpstreamGet(req, res, upstreamPath, contentTypeHint) {
         online: false,
         message: error instanceof Error ? error.message : String(error),
       });
+    });
+}
+
+/** 同源反代（不追加 Access-Control-Allow-Origin）：上下文监控接口只让同源页面读。 */
+function pipeUpstreamGetSameOrigin(res, upstreamPath, contentTypeHint) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 30_000);
+  fetch(`http://127.0.0.1:${GB_PAGE_PORT}${upstreamPath}`, { signal: ctrl.signal })
+    .then(async (r) => {
+      clearTimeout(timer);
+      if (!r.ok) {
+        res.writeHead(r.status === 404 ? 404 : 502, {
+          "Content-Type": "text/plain; charset=utf-8",
+          "Cache-Control": "no-store",
+        });
+        res.end(`game-buddy HTTP ${r.status}`);
+        return;
+      }
+      const ct = r.headers.get("content-type") || contentTypeHint || "application/octet-stream";
+      res.writeHead(200, { "Content-Type": ct, "Cache-Control": "no-store" });
+      if (!r.body) {
+        res.end();
+        return;
+      }
+      const reader = r.body.getReader();
+      const pump = async () => {
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          res.write(Buffer.from(value));
+        }
+        res.end();
+      };
+      pump().catch(() => {
+        try {
+          res.end();
+        } catch {
+          /* client gone */
+        }
+      });
+    })
+    .catch((error) => {
+      clearTimeout(timer);
+      try {
+        res.writeHead(503, { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" });
+        res.end(`game-buddy 离线：${error instanceof Error ? error.message : String(error)}`);
+      } catch {
+        /* client gone */
+      }
     });
 }
 
@@ -547,6 +599,40 @@ export function startGameBuddyWatcher() {
 
 export async function handleGameBuddy(req, res, options = {}) {
   const url = new URL(req.url || "/", "http://127.0.0.1");
+  // 陪玩上下文监控的局域网入口（手机/平板）：页面在 /game-buddy-context/，
+  // 页面内用相对 fetch → /game-buddy-context/api/context-monitor[...]，
+  // 反代到只绑 127.0.0.1 的 game-buddy 8797；手机直连不到 8797。
+  if (req.method === "GET" && url.pathname === "/game-buddy-context") {
+    res.writeHead(302, { Location: "/game-buddy-context/", "Cache-Control": "no-store" });
+    res.end();
+    return true;
+  }
+  if (req.method === "GET" && url.pathname === "/game-buddy-context/") {
+    pipeUpstreamGetSameOrigin(res, "/context", "text/html; charset=utf-8");
+    return true;
+  }
+  if (req.method === "GET" && url.pathname.startsWith("/game-buddy-context/api/context-monitor")) {
+    pipeUpstreamGetSameOrigin(
+      res,
+      url.pathname.slice("/game-buddy-context".length) + url.search,
+      "application/json; charset=utf-8",
+    );
+    return true;
+  }
+  // 短入口 http://<电脑IP>:8787/context ：页面仍按同源 /api/context-monitor 取数。
+  // 上下文监控接口保持只让同源页面读：全局 /api/* 的 CORS 头在这里摘掉。
+  if (req.method === "GET" && url.pathname === "/context") {
+    pipeUpstreamGetSameOrigin(res, "/context", "text/html; charset=utf-8");
+    return true;
+  }
+  if (
+    req.method === "GET" &&
+    (url.pathname === "/api/context-monitor" || url.pathname.startsWith("/api/context-monitor/"))
+  ) {
+    res.removeHeader("Access-Control-Allow-Origin");
+    pipeUpstreamGetSameOrigin(res, url.pathname + url.search, "application/json; charset=utf-8");
+    return true;
+  }
   if (url.pathname === "/api/game-buddy/aiped-state" && req.method === "POST") {
     let body;
     try {

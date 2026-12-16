@@ -57,6 +57,19 @@ function lanHosts() {
   return hosts;
 }
 
+/**
+ * dsh 广播 / 打印 / DSH_WEB_URL 用的地址（`--public-url`）。
+ * 手机/平板是经局域网访问的，不能广播 127.0.0.1（那会指到访客设备自己）；
+ * 优先 RFC1918 局域网网卡，没有才退 Tailscale 等其它地址；DSH_PUBLIC_HOST 可覆盖。
+ * 该地址只影响广播与打印，信任判定仍由 --trusted-host 负责。
+ */
+function advertisedHost(hosts) {
+  const forced = String(process.env.DSH_PUBLIC_HOST || "").trim();
+  if (forced) return forced;
+  const privateLan = hosts.find((h) => /^(?:192\.168\.|10\.|172\.(?:1[6-9]|2\d|3[01])\.)/.test(h));
+  return privateLan || hosts[0] || "127.0.0.1";
+}
+
 /** dsh 是本仓库依赖；旧机器上残留的全局安装只作兜底。 */
 function dshBinPath() {
   const local = path.join(REPO_ROOT, "node_modules", "@deepseek-ai", "dsh", "lib", "bin.js");
@@ -159,6 +172,9 @@ function startDsh() {
     return false;
   }
   const hosts = lanHosts();
+  const publicHost = advertisedHost(hosts);
+  const publicUrl = `http://${publicHost}:${PUBLIC_PORT}/`;
+  if (!hosts.includes(publicHost)) hosts.push(publicHost);
   const args = [
     bin,
     "web",
@@ -167,7 +183,7 @@ function startDsh() {
     "--port",
     String(DSH_PORT),
     "--public-url",
-    `http://127.0.0.1:${PUBLIC_PORT}/`,
+    publicUrl,
   ];
   for (const host of hosts) args.push("--trusted-host", `${host}:${PUBLIC_PORT}`);
   args.push("--no-open");
@@ -196,7 +212,7 @@ function startDsh() {
         startDsh();
       }, 3000);
     });
-    log(`dsh 已启动 pid=${dshChild.pid}，trusted-host=${hosts.join(",") || "（无局域网地址）"}`);
+    log(`dsh 已启动 pid=${dshChild.pid}，trusted-host=${hosts.join(",") || "（无局域网地址）"}，public-url=${publicUrl}`);
     return true;
   } catch (err) {
     log(`dsh 启动失败：${err instanceof Error ? err.message : String(err)}`);
@@ -332,7 +348,7 @@ async function main() {
   const ready = await waitForDsh();
   log(
     ready
-      ? `dsh 就绪，入口 http://${lanHosts()[0] || "127.0.0.1"}:${PUBLIC_PORT}/`
+      ? `dsh 就绪，入口 http://${advertisedHost(lanHosts())}:${PUBLIC_PORT}/`
       : `dsh ${READY_TIMEOUT_MS / 1000} 秒内未就绪`,
   );
 }
