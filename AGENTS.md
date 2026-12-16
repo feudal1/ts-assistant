@@ -29,6 +29,7 @@
 - 从外站（如 `https://feudal.ifree.page/` 的按钮）点进来时，「token → cookie」的 303 是跨站导航，dsh 的 `SameSite=Strict` cookie 不会被紧跟的 `/` 请求带上，会 302/303 死循环（`ERR_TOO_MANY_REDIRECTS`）。反代把这次 303 换成一个带着 `Set-Cookie` 的同源落地页，再由页面 `location.replace("/")` 自跳，cookie 就是同站带上；token 本身过期时给一个 1.5 秒后自动重进的提示页，不再循环。
 - **安全**：反代后同网段任何人都能操作这个 AI（2026-12-14 用户明确选择免 token 直开），不可信网络里别开着。
 - 开机：`start-on-boot.ps1` 的 `Start-DshWeb` 起网关（走完 302→303→200 才算 ready，写 `boot-status.log` 的「dsh-web ready at …」）；网关守护 dsh，崩了 3 秒重启，3080 已被占用则不重复起。防火墙规则「dsh-web lan tcp 3080」放行 TCP 3080。
+- 掉线守护：`keep-chat-proxy.ps1` 的 8 秒巡检同时 `Ensure-DshWeb`——3080 没监听且没有 `dshWebGateway.mjs` 进程就重新拉起网关（日志 `%TEMP%\chat-proxy-watchdog.log`）；网关进程还在但 15 秒仍不监听则按 CommandLine 找到并 taskkill 后续起。
 - 日志：`.local/dsh-web-gateway.log`（网关、重启、trusted-host 列表）、`%USERPROFILE%\Documents\Default Project\deepseek-harness\dsh-web.log`（dsh 本体输出与 token 行）。手动起/重启：`node server\dshWebGateway.mjs`。
 
 ## 文件浏览器

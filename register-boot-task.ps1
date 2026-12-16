@@ -36,7 +36,7 @@ function Register-BootTask([string]$Name, [string]$Arguments, [bool]$AtLogOn) {
 Register-BootTask '工作项目助手-开机启动' `
   "--headless `"$psExe`" -NoProfile -ExecutionPolicy Bypass -File `"$ps1`"" $true
 
-# Watchdog: loops every 8s and re-runs the two service tasks when a port dies.
+# Watchdog: loops every 8s, re-runs the two service tasks when a port dies, and restarts the DSH web gateway (3080) if it is gone.
 Register-BootTask '工作项目助手-chat-proxy巡检' `
   "--headless `"$psExe`" -NoProfile -ExecutionPolicy Bypass -File `"$keep`" -Loop" $true
 
