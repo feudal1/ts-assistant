@@ -27,7 +27,10 @@ const POLL_SCRIPT = fileURLToPath(new URL("./email163_poll.py", import.meta.url)
 const GB_REPO = fileURLToPath(new URL("../../game-buddy", import.meta.url));
 const GB_PUSH_PORT = 8796;
 
-const DEFAULT_SETTINGS = { enabled: true, poll_sec: 90, auto_start: true };
+const DEFAULT_SETTINGS = { enabled: true, poll_sec: 45, auto_start: true };
+/** 交给陪玩 AI 的单封邮件正文上限（只截正文，保留发件人/主题） */
+const BUDDY_BODY_CHARS = 6000;
+const BUDDY_PENDING_CHARS = 16000;
 
 let taskbarNotifyHook = null;
 
@@ -73,7 +76,7 @@ function mergePrivateDataCredential() {
       from_private_data: true,
     };
     if (typeof raw?.enabled === "boolean") store.settings.enabled = raw.enabled;
-    if (raw?.poll_sec != null) store.settings.poll_sec = Math.max(30, Number(raw.poll_sec) || 90);
+    if (raw?.poll_sec != null) store.settings.poll_sec = Math.max(30, Number(raw.poll_sec) || 45);
   } catch (e) {
     console.log(`[email-163] 读取 private-data 失败: ${e?.message || e}`);
   }
@@ -109,21 +112,76 @@ function eventToText(msg) {
   return `【163邮件】${from} 发来新邮件，主题：「${subj}」`;
 }
 
-async function execImapPy(args, { timeoutMs = 45_000, maxBuffer = 8 * 1024 * 1024 } = {}) {
+/** 给陪玩 AI 的完整新邮件通知：发件人 + 真实主题 + 正文（任务栏仍用短版）。 */
+export function eventToBuddyText(msg) {
+  const from = msg.from || "未知发件人";
+  const subj = msg.subject || "（无主题）";
+  const body = String(msg.body_text || msg.body || "")
+    .replace(/\r\n?/g, "\n")
+    .replace(/[ \t]+\n/g, "\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+  const clipped = body.length > BUDDY_BODY_CHARS ? `${body.slice(0, BUDDY_BODY_CHARS - 1)}…` : body;
+  const lines = [`【163邮件】${from} 发来新邮件`, `主题：${subj}`];
+  lines.push("正文：", clipped || "（没取到正文，只有主题信息）");
+  return lines.join("\n");
+}
+
+/** execFile 失败时带上 Python 输出的真实原因（之前只有笼统的 Command failed）。 */
+function imapErrorDetail(err) {
+  const stdout = String(err?.stdout || "").trim();
+  try {
+    const data = JSON.parse(stdout || "{}");
+    if (data?.error) return String(data.error);
+  } catch {
+    // 不是 JSON：看 stderr
+  }
+  const stderr = String(err?.stderr || "").trim();
+  const tail = stderr.split(/\r?\n/).filter(Boolean).slice(-3).join(" ");
+  return tail || String(err?.message || err || "IMAP 失败");
+}
+
+function isTransientImapError(detail) {
+  const d = String(detail || "");
+  // 轮询/读信都是只读幂等操作：除凭证类错误外都值得马上重试（163 会偶发
+  // CAPABILITY EOF、FETCH 返回失败，隔 90s 再试就把新信提醒拖成几分钟）。
+  if (/LOGIN failed|AUTHENTICATIONFAILED|Unsafe Login|invalid credentials|授权码|未配置/i.test(d)) return false;
+  return true;
+}
+
+async function execImapPy(
+  args,
+  { timeoutMs = 45_000, maxBuffer = 8 * 1024 * 1024, retries = 2, retryDelays = [2000, 5000] } = {},
+) {
   const cred = loadStore().credential;
   if (!cred?.user || !cred?.auth_code) {
     throw new Error("未配置邮箱或授权码");
   }
-  const { stdout } = await execFileAsync("python", args, {
-    timeout: timeoutMs,
-    maxBuffer,
-    windowsHide: true,
-    encoding: "utf8",
-    env: { ...process.env, PYTHONIOENCODING: "utf-8", PYTHONUTF8: "1" },
-  });
-  const data = JSON.parse(String(stdout || "{}").trim() || "{}");
-  if (!data.ok) throw new Error(data.error || "IMAP 失败");
-  return data;
+  let lastErr = null;
+  for (let attempt = 0; attempt <= retries; attempt += 1) {
+    try {
+      const { stdout } = await execFileAsync("python", args, {
+        timeout: timeoutMs,
+        maxBuffer,
+        windowsHide: true,
+        encoding: "utf8",
+        env: { ...process.env, PYTHONIOENCODING: "utf-8", PYTHONUTF8: "1" },
+      });
+      const data = JSON.parse(String(stdout || "{}").trim() || "{}");
+      if (!data.ok) throw new Error(data.error || "IMAP 失败");
+      return data;
+    } catch (e) {
+      const detail = imapErrorDetail(e);
+      lastErr = new Error(detail);
+      lastErr.transient = isTransientImapError(detail);
+      lastErr.attempts = attempt + 1;
+      if (attempt >= retries || !lastErr.transient) throw lastErr;
+      const delay = retryDelays[Math.min(attempt, retryDelays.length - 1)] ?? 3000;
+      console.log(`[email-163] 临时失败（第${attempt + 1}次），${delay}ms 后重试: ${detail}`);
+      await new Promise((r) => setTimeout(r, delay));
+    }
+  }
+  throw lastErr;
 }
 
 async function runImapPoll({ baseline = false } = {}) {
@@ -136,7 +194,7 @@ async function runImapPoll({ baseline = false } = {}) {
     String(Number(st.state.last_uid) || 0),
     ...(baseline ? ["--baseline"] : []),
   ];
-  return execImapPy(args);
+  return execImapPy(args, { timeoutMs: 30_000 });
 }
 
 async function readMailByUid(uid) {
@@ -235,7 +293,7 @@ async function flushPending() {
   const text =
     list.length === 1
       ? list[0].text
-      : `攒了${list.length}封新邮件一起说：${list.map((p) => p.text).join("；")}`.slice(0, 900);
+      : `攒了${list.length}封新邮件一起说：\n${list.map((p) => p.text).join("\n\n")}`.slice(0, BUDDY_PENDING_CHARS);
   try {
     await pushGameBuddy({ cmd: "email_msg", text });
     saveStore();
@@ -275,9 +333,9 @@ async function pollTick() {
     const messages = Array.isArray(data.messages) ? data.messages : [];
     if (messages.length) {
       for (const m of messages) {
-        const text = eventToText(m);
+        const text = eventToBuddyText(m);
         st.state.pending.push({ id: Date.now(), ts: new Date().toISOString(), text, uid: m.uid });
-        pushTaskbarNotice(text);
+        pushTaskbarNotice(eventToText(m));
       }
       st.state.pending = st.state.pending.slice(-20);
       const maxSeen = Math.max(...messages.map((m) => Number(m.uid) || 0), st.state.last_uid);
@@ -300,7 +358,7 @@ export function startEmail163Watcher(opts = {}) {
   if (pollTimer) return;
   taskbarNotifyHook = typeof opts.onTaskbarNotice === "function" ? opts.onTaskbarNotice : null;
   loadStore();
-  const sec = Math.max(30, Number(loadStore().settings.poll_sec) || 90);
+  const sec = Math.max(30, Number(loadStore().settings.poll_sec) || 45);
   void pollTick();
   pollTimer = setInterval(() => void pollTick(), sec * 1000);
   pollTimer.unref();
@@ -334,14 +392,14 @@ const SETUP_HTML = `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8
 <p>在网易邮箱设置里开启 IMAP，生成<strong>客户端授权码</strong>（不是登录密码）。保存后 chat-proxy 会轮询新邮件并让陪玩口语提醒。</p>
 <label>邮箱地址</label><input id="user" placeholder="you@163.com"/>
 <label>授权码</label><input id="auth" type="password" placeholder="16 位授权码"/>
-<label>轮询间隔（秒，≥30）</label><input id="poll" type="number" value="90"/>
+<label>轮询间隔（秒，≥30）</label><input id="poll" type="number" value="45"/>
 <p><label><input type="checkbox" id="en" checked/> 启用监听</label></p>
 <button onclick="save()">保存</button> <button type="button" onclick="test()">发测试提醒</button>
 <pre id="out"></pre>
 <script>
 async function load(){const r=await fetch('/api/email-163/status').then(x=>x.json());document.getElementById('out').textContent=JSON.stringify(r,null,2);
 if(r.user_hint)document.getElementById('user').placeholder=r.user_hint;}
-async function save(){const body={user:document.getElementById('user').value.trim(),authCode:document.getElementById('auth').value.trim(),enabled:document.getElementById('en').checked,poll_sec:Number(document.getElementById('poll').value)||90};
+async function save(){const body={user:document.getElementById('user').value.trim(),authCode:document.getElementById('auth').value.trim(),enabled:document.getElementById('en').checked,poll_sec:Number(document.getElementById('poll').value)||45};
 const r=await fetch('/api/email-163/config',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}).then(x=>x.json());
 document.getElementById('out').textContent=JSON.stringify(r,null,2);if(r.ok)load();}
 async function test(){const r=await fetch('/api/email-163/test',{method:'POST'}).then(x=>x.json());document.getElementById('out').textContent=JSON.stringify(r,null,2);}
@@ -391,7 +449,7 @@ export async function handleEmail163(req, res) {
       st.credential.savedAt = new Date().toISOString();
     }
     if (typeof body?.enabled === "boolean") st.settings.enabled = body.enabled;
-    if (body?.poll_sec != null) st.settings.poll_sec = Math.max(30, Number(body.poll_sec) || 90);
+    if (body?.poll_sec != null) st.settings.poll_sec = Math.max(30, Number(body.poll_sec) || 45);
     if (body?.reset_baseline) {
       st.state.baseline = false;
       st.state.last_uid = 0;

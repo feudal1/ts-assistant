@@ -175,7 +175,7 @@ def imap_connect(user: str, auth: str) -> imaplib.IMAP4_SSL:
 def fetch_uid_headers(mail: imaplib.IMAP4_SSL, uid: int) -> dict:
     typ, fetched = mail.uid("FETCH", str(uid), "(BODY.PEEK[HEADER.FIELDS (FROM SUBJECT DATE)])")
     if typ != "OK" or not fetched or not fetched[0]:
-        raise imaplib.IMAP4.error(f"FETCH header uid {uid} failed")
+        raise imaplib.IMAP4.error(f"FETCH header uid {uid} failed (typ={typ}, resp={str(fetched)[:200]})")
     blob = fetched[0]
     header_bytes = blob[1] if isinstance(blob, tuple) and len(blob) > 1 else blob
     if isinstance(header_bytes, str):
@@ -192,7 +192,7 @@ def fetch_uid_headers(mail: imaplib.IMAP4_SSL, uid: int) -> dict:
 def fetch_uid_body(mail: imaplib.IMAP4_SSL, uid: int) -> str:
     typ, fetched = mail.uid("FETCH", str(uid), "(BODY.PEEK[])")
     if typ != "OK" or not fetched or not fetched[0]:
-        raise imaplib.IMAP4.error(f"FETCH body uid {uid} failed")
+        raise imaplib.IMAP4.error(f"FETCH body uid {uid} failed (typ={typ}, resp={str(fetched)[:200]})")
     blob = fetched[0]
     raw = blob[1] if isinstance(blob, tuple) and len(blob) > 1 else blob
     if isinstance(raw, str):
@@ -227,6 +227,12 @@ def run_poll(user: str, auth: str, last_uid: int, baseline: bool) -> int:
         messages = []
         for uid in uids:
             meta = fetch_uid_headers(mail, uid)
+            # 通知要把正文直接交给陪玩 AI（不要只给主题）；单封正文失败不影响其他新邮件。
+            try:
+                meta["body_text"] = fetch_uid_body(mail, uid)
+            except imaplib.IMAP4.error as e:
+                meta["body_text"] = ""
+                meta["body_error"] = str(e)
             messages.append(meta)
 
         mail.logout()

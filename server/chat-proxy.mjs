@@ -10599,6 +10599,15 @@ if (existsSync(OLED_TODO_DB)) {
   });
 }
 
+server.on("error", (err) => {
+  // 端口已被别的 chat-proxy 占用时直接退出，别留下一个“监听失败但还活着”的
+  // 僵尸进程（它仍会跑模块级定时器/监听器，和正常实例抢邮箱轮询、重复提醒）。
+  if (err && err.code === "EADDRINUSE") {
+    console.error(`[chat-proxy] 端口 ${PORT} 已被占用，退出: ${err.message}`);
+    process.exit(1);
+  }
+  console.error("[chat-proxy] server error:", err);
+});
 server.listen(PORT, HOST, () => {
   const lan = listLanIpv4Addresses();
   const lanHint =
