@@ -17,7 +17,7 @@ import os from "node:os";
 import net from "node:net";
 import { createHash } from "node:crypto";
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync, appendFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { readDailySchedule } from "../server/dailyScheduleStore.mjs";
@@ -150,13 +150,14 @@ async function writeGistLatest(token, gistId, data) {
 
 function ftpArgs(ifree, extra) {
   // --max-time 防止 FTP 抽风把整轮同步（含状态心跳）卡死；--ftp-pasv 显式被动模式。
+  // 国际路由偶发 0 字节超时，单次卡 120s 会让下一轮心跳延后；心跳文件优先、单次最多 60s。
   return [
     "-sS",
     "--ftp-pasv",
     "--connect-timeout",
     "25",
     "--max-time",
-    "120",
+    "60",
     "-u",
     `${ifree.user}:${ifree.pass}`,
     ...extra,
@@ -270,6 +271,17 @@ function uploadIfreeFile(ifree, fileName, data) {
   );
 }
 
+/** 后台任务没有可见控制台：把失败写到 .local/lan-gist-watch.log，方便事后查心跳为什么断。 */
+function watchLog(message) {
+  try {
+    const dir = join(root, ".local");
+    mkdirSync(dir, { recursive: true });
+    appendFileSync(join(dir, "lan-gist-watch.log"), `[${new Date().toISOString()}] ${message}\n`, "utf8");
+  } catch {
+    /* 日志写不进去不影响同步 */
+  }
+}
+
 function probePort(port, timeoutMs = 800) {
   return new Promise((resolve) => {
     const socket = net.connect({ host: "127.0.0.1", port: Number(port) });
@@ -348,13 +360,16 @@ function syncIfreeIcons(ifree, menu) {
 }
 
 /**
- * 菜单结构（本地改了才传）+ 状态心跳（每分钟传：更新时间戳，PHP 超过 5 分钟没收到就当本机离线，
+ * 菜单结构（本地改了才传）+ 状态心跳（每分钟传：更新时间戳，PHP 超过 10 分钟没收到就当本机离线，
  * 自动把依赖本机的按钮藏起来）。
  */
 async function syncIfreeMenu(ifree) {
   if (!ifree.user || !ifree.pass) return [];
   const writes = [];
   const menu = buildMenuFromSource();
+  // 先传状态心跳：后面的最新地址/日程/菜单上传都可能卡在 FTP 上，心跳必须抢在最前面。
+  const status = await buildMenuStatus(menu.ports || []);
+  uploadIfreeFile(ifree, "ifree-menu-status.json", status);
   const statePath = join(root, ".local", "ifree-menu-state.json");
   const prev = loadJsonFile(statePath);
   const menuHash = sha256(JSON.stringify({ sections: menu.sections, ports: menu.ports }));
@@ -375,8 +390,6 @@ async function syncIfreeMenu(ifree) {
     }
     writeFileSync(statePath, JSON.stringify({ menuHash, uploadedAt: Math.floor(Date.now() / 1000) }), "utf8");
   }
-  const status = await buildMenuStatus(menu.ports || []);
-  uploadIfreeFile(ifree, "ifree-menu-status.json", status);
   return writes;
 }
 
@@ -396,8 +409,17 @@ async function syncOnce() {
   const lanUrl = `http://${picked.ip}:${port}`;
   const device = os.hostname().toLowerCase();
 
-  let existing = token ? await readAuthedGistLatest(token, gistId) : await readPublicGistLatest(gistId);
   const ifree = resolveIfree();
+  const writes = [];
+  // 菜单/状态心跳先走：这是页面按钮显隐的依据，不能排在一长串可能卡住的 FTP 操作后面。
+  try {
+    writes.push(...(await syncIfreeMenu(ifree)));
+  } catch (err) {
+    console.error(`[sync-lan-gist] menu: ${err?.message || err}`);
+    watchLog(`[sync-lan-gist] menu: ${err?.message || err}`);
+  }
+
+  let existing = token ? await readAuthedGistLatest(token, gistId) : await readPublicGistLatest(gistId);
   const remote = downloadIfreeLatest(ifree);
   if (!Object.keys(existing).length) existing = remote;
 
@@ -411,7 +433,6 @@ async function syncOnce() {
     lanNote: "same-LAN direct entry; no tunnel traffic",
   };
 
-  const writes = [];
   if (token && !sameLanEntry(existing, lanUrl, device)) {
     await writeGistLatest(token, gistId, merged);
     writes.push("gist");
@@ -425,12 +446,7 @@ async function syncOnce() {
     if (await syncTodaySchedule(ifree)) writes.push("schedule");
   } catch (err) {
     console.error(`[sync-lan-gist] schedule: ${err?.message || err}`);
-  }
-
-  try {
-    writes.push(...(await syncIfreeMenu(ifree)));
-  } catch (err) {
-    console.error(`[sync-lan-gist] menu: ${err?.message || err}`);
+    watchLog(`[sync-lan-gist] schedule: ${err?.message || err}`);
   }
 
   if (!writes.length) {
@@ -455,6 +471,7 @@ async function main() {
       await syncOnce();
     } catch (err) {
       console.error(`[sync-lan-gist] ${err?.message || err}`);
+      watchLog(`[sync-lan-gist] ${err?.message || err}`);
     } finally {
       running = false;
     }

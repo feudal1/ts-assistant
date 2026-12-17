@@ -663,6 +663,13 @@ function showDirectHome(): void
     // 由本机 scripts/sync-lan-gist.mjs 每分钟生成/上传：菜单来自 src/rootTabs.ts，状态来自端口探测。
     // 本机离线或某个服务没开时，依赖它的按钮自动隐藏；没有同步文件时退回上面的静态清单。
     $hiddenLocalButtons = 0;
+    // 心跳文件每分钟上传一次，FTP 偶发超时时会晚一两分钟：给 10 分钟宽限，避免电脑开着却把按钮全藏了。
+    $menuStatusMaxAgeSeconds = 600;
+    $statusFresh = false;
+    $statusData = null;
+    $hubOnline = false;
+    $portsOnline = [];
+    $statusSignature = 'offline';
     $menuFile = __DIR__ . '/ifree-menu.json';
     $statusFile = __DIR__ . '/ifree-menu-status.json';
     if (is_file($menuFile)) {
@@ -671,7 +678,7 @@ function showDirectHome(): void
         $statusFresh = is_array($statusData)
             && isset($statusData['updatedAt'])
             && (int) $statusData['updatedAt'] > 0
-            && (time() - (int) $statusData['updatedAt']) <= 300;
+            && (time() - (int) $statusData['updatedAt']) <= $menuStatusMaxAgeSeconds;
         $hubOnline = $statusFresh && !empty($statusData['hub']);
         $portsOnline = $statusFresh && isset($statusData['ports']) && is_array($statusData['ports'])
             ? $statusData['ports']
@@ -723,6 +730,21 @@ function showDirectHome(): void
                 $sections = $syncedSections;
             }
         }
+    }
+
+    // 前端轮询 ifree-menu-status.json 用：状态签名与当前渲染时一致（离线 / hub + 各端口在线位）。
+    // 页面打开时可能正好在电脑离线或同步卡顿期间，之后电脑开机/服务起来时自动刷新，不用手动刷。
+    if ($statusFresh) {
+        $sigPorts = [];
+        foreach ($portsOnline as $sigPort => $sigUp) {
+            $sigPorts[(string) $sigPort] = !empty($sigUp);
+        }
+        ksort($sigPorts, SORT_STRING);
+        $sigParts = [];
+        foreach ($sigPorts as $sigPort => $sigUp) {
+            $sigParts[] = $sigPort . '=' . ($sigUp ? '1' : '0');
+        }
+        $statusSignature = 'online|hub=' . ($hubOnline ? '1' : '0') . '|' . implode('&', $sigParts);
     }
 
     echo '<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">';
@@ -803,7 +825,7 @@ html,body{margin:0;min-height:100dvh;background:#f0f2f5}
     echo '<input type="search" class="menu-home-search" id="webSearchQ" name="q" placeholder="必应搜索…（回车新标签页打开）" enterkeyhint="search" autocomplete="off">';
     echo '<button type="submit" class="menu-home-search-btn">搜索</button>';
     echo '</div></form>';
-    echo '<p class="menu-home-hint">用本地网络打开。本机页面和端口服务默认使用服务器同步的当前局域网 IP；同步失败时才回退组网地址。</p>';
+    echo '<p class="menu-home-hint">用本地网络打开。本机页面和端口服务默认使用服务器同步的当前局域网 IP；同步失败时才回退组网地址。本机服务状态变化后本页会自动刷新。</p>';
     if ($hiddenLocalButtons > 0) {
         echo '<p class="menu-home-hint">本机有 ' . (int) $hiddenLocalButtons . ' 个入口当前不可用（服务未启动或电脑离线），已暂时隐藏。</p>';
     }
@@ -957,6 +979,25 @@ html,body{margin:0;min-height:100dvh;background:#f0f2f5}
     echo 'body.innerHTML=html;if(window.__ifreeHubApplySvcHosts)window.__ifreeHubApplySvcHosts();}';
     echo 'function refresh(){fetch("/today-schedule.json?t="+Date.now(),{cache:"no-store"}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(d)render(d);}).catch(function(){});}';
     echo 'setInterval(refresh,60000);';
+    echo '})();';
+    // 本机状态心跳变化时自动重载：电脑开机/服务升起后，早先打开的标签页也能自动找回按钮。
+    echo 'var MENU_STATUS_SIG=' . json_encode($statusSignature, JSON_UNESCAPED_SLASHES) . ';';
+    echo 'var MENU_STATUS_SERVER_NOW=' . time() . ';';
+    echo 'var MENU_STATUS_CLIENT_NOW=Date.now();';
+    echo '(function(){';
+    echo 'if(!window.fetch)return;';
+    echo 'function sig(d){';
+    echo 'var serverNow=MENU_STATUS_SERVER_NOW+(Date.now()-MENU_STATUS_CLIENT_NOW)/1000;';
+    echo 'if(!d||typeof d.updatedAt!=="number"||(serverNow-d.updatedAt)>' . $menuStatusMaxAgeSeconds . ')return "offline";';
+    echo 'var ports={};if(d.ports&&typeof d.ports==="object"){Object.keys(d.ports).sort().forEach(function(k){ports[k]=d.ports[k]?1:0;});}';
+    echo 'var parts=Object.keys(ports).map(function(k){return k+"="+ports[k];}).join("&");';
+    echo 'return "online|hub="+(d.hub?1:0)+"|"+parts;';
+    echo '}';
+    echo 'function check(){fetch("/ifree-menu-status.json?t="+Date.now(),{cache:"no-store"}).then(function(r){return r.ok?r.json():null;}).then(function(d){';
+    echo 'var tag=((document.activeElement||{}).tagName||"").toUpperCase();';
+    echo 'if(sig(d)!==MENU_STATUS_SIG&&tag!=="INPUT"&&tag!=="TEXTAREA"&&tag!=="SELECT"){location.reload();}';
+    echo '}).catch(function(){});}';
+    echo 'setInterval(check,60000);';
     echo '})();';
     echo '</script></body></html>';
 
