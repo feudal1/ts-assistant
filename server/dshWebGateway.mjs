@@ -175,6 +175,7 @@ function startDsh() {
   const publicHost = advertisedHost(hosts);
   const publicUrl = `http://${publicHost}:${PUBLIC_PORT}/`;
   if (!hosts.includes(publicHost)) hosts.push(publicHost);
+  const adminHosts = hosts.map((host) => `${host}:${PUBLIC_PORT}`);
   const args = [
     bin,
     "web",
@@ -199,7 +200,13 @@ function startDsh() {
       cwd: WORKSPACE,
       windowsHide: true,
       stdio: ["ignore", outFd, outFd],
-      env: process.env,
+      env: {
+        ...process.env,
+        // 小鲸鱼挂件的写接口默认只认回环 Host；把网关信任的局域网入口也放进来，
+        // 从 192.168.x:3080 打开页面才能保存模型/设置。暴露面与 --trusted-host 一致。
+        DSHW_ADMIN_HOSTS: process.env.DSHW_ADMIN_HOSTS || adminHosts.join(","),
+        DSHW_TRUSTED_HOSTS: process.env.DSHW_TRUSTED_HOSTS || adminHosts.join(","),
+      },
     });
     dshChild.on("error", (err) => log(`dsh 进程错误：${err instanceof Error ? err.message : String(err)}`));
     dshChild.on("exit", (code) => {
